@@ -121,6 +121,10 @@ public final class FileMcpService extends Service {
                     });
                 }
                 currentLink = linkPort;
+                if (linkPort != null) {
+                    StationFeatures.noteCapabilities(this);
+                    LinkLiveEvents.flush();
+                }
                 openRemote();
                 server = McpHttp.open(PORT, token, files, bridge, versionName(), linkPort);
                 serverRevision = RemoteStore.permissionRevision(this);

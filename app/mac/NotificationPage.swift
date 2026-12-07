@@ -14,7 +14,7 @@ struct NotificationPage: View {
                             isOn: Binding(get: { notifications.receiving }, set: { notifications.setReceiving($0) }),
                             enabled: !notifications.busy)
                     }.elevatedGroup()
-                    Text(StationL10n.text(station.phoneFeatures?.master == false ? "手机工位已暂停；在手机首页恢复后接收新通知。" : notifications.summary)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(StationL10n.text(station.isPhonePaused ? "手机工位已暂停；在手机首页恢复后接收新通知。" : notifications.summary)).font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let blocker = station.remoteBlocker([.notifications]) {
                         RemotePermissionHint(station: station, blocker: blocker)

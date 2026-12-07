@@ -220,6 +220,16 @@ final class LinkEventTest {
         if (other.contains("\"topic\":\"grants\"") || !other.contains("\"topic\":\"capabilities\"")) {
             throw new AssertionError("scope");
         }
+        first.messages.clear();
+        byte[] pausedCap = LinkSnapshots.capabilities(false, true, true, Map.of("shell", true));
+        if (!new String(pausedCap, StandardCharsets.UTF_8).contains("\"master\":false")) {
+            throw new AssertionError("paused master");
+        }
+        LinkLiveEvents.state("capabilities", null, pausedCap);
+        LinkLiveEvents.flush();
+        if (!texts(first.messages).contains(java.util.Base64.getEncoder().encodeToString(pausedCap))) {
+            throw new AssertionError("paused flush");
+        }
         boolean rejected = false;
         try {
             LinkSnapshots.device(101, false, "wifi", true, true, false);

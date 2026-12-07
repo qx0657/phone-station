@@ -23,7 +23,7 @@ struct ClipboardPage: View {
                         RemotePermissionHint(station: station, blocker: blocker)
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(StationL10n.text(station.phoneFeatures?.master == false ? "手机工位已暂停" : clipboard.summary), systemImage: statusSymbol)
+                        Label(StationL10n.text(station.isPhonePaused ? "手机工位已暂停" : clipboard.summary), systemImage: statusSymbol)
                             .font(.subheadline).foregroundStyle(statusColor)
                             .accessibilityAddTraits(.updatesFrequently)
                         if clipboard.shared, let blocker = clipboard.blocker {

@@ -37,12 +37,17 @@ final class LinkSnapshots {
     }
 
     static byte[] capabilities(boolean shizuku, boolean verified, Map<String, Boolean> features) {
+        return capabilities(true, shizuku, verified, features);
+    }
+
+    static byte[] capabilities(boolean master, boolean shizuku, boolean verified, Map<String, Boolean> features) {
         Json selected = Json.obj();
         for (String key : FeaturePolicy.KEYS) {
             Boolean value = features == null ? null : features.get(key);
             selected.put(key, value != null && value);
         }
         return Json.obj()
+                .put("master", master)
                 .put("shizuku", shizuku)
                 .put("verified", verified)
                 .put("features", selected)

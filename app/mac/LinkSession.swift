@@ -33,6 +33,8 @@ final class LinkSession: ObservableObject {
     @Published private(set) var battery: BatteryReport.Reading?
     @Published private(set) var stayAwake = false
     @Published private(set) var isReconnecting = false
+    @Published private(set) var isManualConnecting = false
+    @Published private(set) var phonePaused = false
     @Published private(set) var remoteConnected = false
     @Published private(set) var remoteChecking = false
     @Published private var link: Link = .checking
@@ -60,7 +62,7 @@ final class LinkSession: ObservableObject {
     private var tidying = false
     private var pairedDeviceName = ""
     private var decision = ReconnectDecision()
-    private var connectIsManual = false
+    private var gatewayPhonePaused = false
     /// 断开进行中时又点了连接，晚到的断开结果不要把暂停写回去。
     private var connectGeneration = 0
     private var reconnectTask: Task<Void, Never>?
@@ -99,9 +101,11 @@ final class LinkSession: ObservableObject {
     }
 
     var isConnected: Bool { link == .connected || remoteConnected }
-    var isChecking: Bool { link == .checking && !remoteConnected }
+    var isPausedOffline: Bool { phonePaused && !isConnected }
+    var isChecking: Bool { link == .checking && !remoteConnected && !phonePaused }
     var isUnverified: Bool { link == .unverified }
     var statusLabel: String {
+        if phonePaused { return "已暂停" }
         if isConnected { return "已连接" }
         if isReconnecting { return "正在重新连接" }
         if remoteChecking { return "确认连接中" }
@@ -113,6 +117,7 @@ final class LinkSession: ObservableObject {
         }
     }
     var headline: String {
+        if isPausedOffline { return "手机工位已暂停" }
         if remoteConnected && link != .connected {
             return pairedDeviceName.isEmpty ? "已配对手机" : pairedDeviceName
         }
@@ -129,10 +134,15 @@ final class LinkSession: ObservableObject {
         if remoteConnected && link != .connected { return "远程连接" }
         switch link {
         case .checking:
-            return ""
+            return isPausedOffline ? "在手机上恢复使用后会自动重新连接。" : ""
         case .connected, .unverified:
             return transport + (remoteConnected ? " · 远程连接" : "")
         case .offline:
+            if phonePaused {
+                return decision.holdOffline
+                    ? "已断开无线。再点「连接手机」，之后才会自动重连。"
+                    : "在手机上恢复使用后会自动重新连接。"
+            }
             if needsWirelessPairing {
                 return "这台电脑尚未配对。用手机扫描二维码即可连接。"
             }
@@ -146,6 +156,7 @@ final class LinkSession: ObservableObject {
         }
     }
     var statusTone: StationTone {
+        if phonePaused { return .neutral }
         if isConnected { return .ready }
         if isReconnecting { return .caution }
         if remoteChecking { return .caution }
@@ -158,11 +169,47 @@ final class LinkSession: ObservableObject {
 
     var adbStatusLabel: String {
         if serial != nil { return "已连接" }
-        if isReconnecting || connectIsManual { return "重新连接中" }
+        if isManualConnecting { return "重新连接中" }
+        if phonePaused { return "已暂停" }
+        if isReconnecting { return "重新连接中" }
         if link == .checking { return "检查中" }
         if link == .unverified { return "未验证" }
         if needsWirelessPairing { return "未配对" }
         return decision.holdOffline ? "已断开" : "未连接"
+    }
+
+    func notePhonePaused(_ paused: Bool) {
+        gatewayPhonePaused = paused
+        if paused {
+            if phoneFeatures?.master == true { phoneFeatures = nil }
+        } else if phoneFeatures?.master == false {
+            phoneFeatures = nil
+        }
+        guard phonePaused != paused else { return }
+        phonePaused = paused
+        if paused && needsWirelessPairing { needsWirelessPairing = false }
+        notifyMenuIcon()
+    }
+
+    func notePhoneFeatures(_ features: PhoneFeatureState?, fromAdb: Bool = false) {
+        guard let features else { return }
+        if !features.master {
+            if !phonePaused {
+                phonePaused = true
+                if needsWirelessPairing { needsWirelessPairing = false }
+                notifyMenuIcon()
+            }
+        } else if fromAdb || !gatewayPhonePaused {
+            gatewayPhonePaused = false
+            if phonePaused {
+                phonePaused = false
+                notifyMenuIcon()
+            }
+        }
+    }
+
+    private func notifyMenuIcon() {
+        onMenuIcon?(isConnected && !phonePaused)
     }
 
     /// 只合并显示状态；adb 操作仍须持有已验证的序列号。
@@ -170,7 +217,10 @@ final class LinkSession: ObservableObject {
         let resumed = connected && !remoteConnected
         guard remoteConnected != connected else { return }
         remoteConnected = connected
-        onMenuIcon?(isConnected)
+        if resumed && phoneFeatures?.master != false && !gatewayPhonePaused && phonePaused {
+            phonePaused = false
+        }
+        notifyMenuIcon()
         if resumed { resumeLocalAfterPhone() }
     }
 
@@ -179,7 +229,7 @@ final class LinkSession: ObservableObject {
         guard serial == nil, !decision.holdOffline, rememberedWirelessPeer() else { return }
         if needsWirelessPairing { needsWirelessPairing = false }
         guard decision.beginManual() else { return }
-        connectIsManual = false
+        isManualConnecting = false
         setReconnecting(true)
         logger.notice("Phone resumed, local connect started")
         launchConnect()
@@ -188,7 +238,7 @@ final class LinkSession: ObservableObject {
     func noteRemoteChecking(_ checking: Bool) {
         guard remoteChecking != checking else { return }
         remoteChecking = checking
-        onMenuIcon?(isConnected)
+        notifyMenuIcon()
     }
 
     /// 设备增减来自 track-devices。不再每秒执行 adb devices 或 settings get。
@@ -232,7 +282,10 @@ final class LinkSession: ObservableObject {
                    link: reading.link, serial: reading.serial, readingControls: controls,
                    reconnectable: reading.reconnectable, listedPhones: reading.phones)
             if revision == statusRevision {
-                if reading.features != nil { phoneFeatures = reading.features }
+                if let features = reading.features {
+                    phoneFeatures = features
+                    notePhoneFeatures(features, fromAdb: true)
+                }
                 if reading.preferences != nil { connectionPreferences = reading.preferences }
             }
         } while probeAgain
@@ -289,7 +342,7 @@ final class LinkSession: ObservableObject {
         guard feedback.activity == nil else { return }
         connectGeneration += 1
         feedback.notice = nil
-        connectIsManual = true
+        isManualConnecting = true
         setReconnecting(false)
         if decision.beginManual() {
             feedback.activity = "正在连接手机…"
@@ -445,6 +498,10 @@ final class LinkSession: ObservableObject {
             if needsWirelessPairing { needsWirelessPairing = false }
         } else {
             trustedSerial = nil
+            if linkValue == .unverified && phonePaused {
+                gatewayPhonePaused = false
+                phonePaused = false
+            }
         }
         if let serialValue {
             if (readingControls || serialChanged), feedback.activity == nil {
@@ -454,7 +511,7 @@ final class LinkSession: ObservableObject {
         } else if stayAwake {
             stayAwake = false
         }
-        onMenuIcon?(isConnected)
+        notifyMenuIcon()
         onSerial(serialValue)
         considerReconnect(reconnectable: reconnect)
     }
@@ -521,7 +578,7 @@ final class LinkSession: ObservableObject {
         guard start else { return }
         reconnectTask?.cancel()
         reconnectTask = nil
-        connectIsManual = false
+        isManualConnecting = false
         setReconnecting(true)
         logger.notice("Automatic connect started")
         launchConnect()
@@ -530,7 +587,7 @@ final class LinkSession: ObservableObject {
     private func setReconnecting(_ value: Bool) {
         guard isReconnecting != value else { return }
         isReconnecting = value
-        onMenuIcon?(isConnected)
+        notifyMenuIcon()
     }
 
     private func launchConnect() {
@@ -543,8 +600,8 @@ final class LinkSession: ObservableObject {
     }
 
     private func finishConnect(_ result: CommandResult) {
-        let manual = connectIsManual
-        connectIsManual = false
+        let manual = isManualConnecting
+        isManualConnecting = false
         if manual { feedback.activity = nil }
         setReconnecting(false)
         let held = decision.holdOffline
@@ -559,7 +616,7 @@ final class LinkSession: ObservableObject {
         if result.succeeded {
             needsWirelessPairing = false
             feedback.notice = nil
-        } else if !result.timedOut && WirelessConnectFailure.pausesAutomaticReconnect(
+        } else if !phonePaused && !result.timedOut && WirelessConnectFailure.pausesAutomaticReconnect(
             result.output, alreadyPaired: !pairedDeviceName.isEmpty || rememberedWirelessPeer()) {
             needsWirelessPairing = true
             if manual { feedback.notice = nil }
@@ -639,7 +696,10 @@ final class LinkSession: ObservableObject {
         let read = featureShell
         let output = await Task.detached { read(serial) }.value
         guard self.serial == serial else { return }
-        if let features = PhoneFeatureState.adb(output) { phoneFeatures = features }
+        if let features = PhoneFeatureState.adb(output) {
+            phoneFeatures = features
+            notePhoneFeatures(features, fromAdb: true)
+        }
         if let preferences = PhoneConnectionPreferences.adb(output) {
             connectionPreferences = preferences
             noteLocalMcp(preferences.localMcp)

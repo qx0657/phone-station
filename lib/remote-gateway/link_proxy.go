@@ -325,6 +325,11 @@ func (g *gateway) ensureRelayLocked(value config) (*link.LocalSession, error) {
 		}
 	}
 	armShare(session)
+	subCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if _, err := session.Subscribe(subCtx, []string{"capabilities"}, nil); err == nil {
+		go g.readRelayEvents(session)
+	}
+	cancel()
 	g.relaySession = session
 	g.relayKey = key
 	return session, nil
@@ -442,9 +447,36 @@ func (g *gateway) readLinkEvents(session *link.LocalSession) {
 	}
 }
 
+func (g *gateway) readRelayEvents(session *link.LocalSession) {
+	for {
+		ev, err := session.NextEvent(context.Background())
+		if err != nil {
+			return
+		}
+		if ev.Topic == "capabilities" {
+			g.noteCapabilitiesPause(ev.Body)
+		}
+	}
+}
+
+func (g *gateway) noteCapabilitiesPause(body []byte) {
+	var payload struct {
+		Master *bool `json:"master"`
+	}
+	if json.Unmarshal(body, &payload) != nil || payload.Master == nil {
+		return
+	}
+	g.state.mu.Lock()
+	g.state.phonePaused = !*payload.Master
+	g.state.mu.Unlock()
+}
+
 // acceptLinkEvent keeps device, grants, and capabilities bodies for the Mac
 // waiter. Clipboard and notification counts stay on the existing event.wait path.
 func (g *gateway) acceptLinkEvent(ev link.LinkEvent) bool {
+	if ev.Topic == "capabilities" {
+		g.noteCapabilitiesPause(ev.Body)
+	}
 	if g.live == nil {
 		return false
 	}

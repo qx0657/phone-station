@@ -18,7 +18,7 @@ struct MorePage: View {
                             StationRows.navigationRow(StationL10n.text("MCP 服务"), symbol: "point.3.connected.trianglepath.dotted", detail: station.mcpPresentation.summary,
                                                       needsAttention: station.mcpPresentation.needsAttention) { station.page = .mcp }
                             StationRows.groupDivider.padding(.leading, 38)
-                            StationRows.navigationRow(StationL10n.text("手机功能管理"), symbol: "switch.2", detail: station.phoneFeatures?.master == false ? StationL10n.text("手机工位已暂停") : nil) { station.openFeatures() }
+                            StationRows.navigationRow(StationL10n.text("手机功能管理"), symbol: "switch.2", detail: station.isPhonePaused ? StationL10n.text("手机工位已暂停") : nil) { station.openFeatures() }
                             StationRows.groupDivider.padding(.leading, 38)
                             StationRows.navigationRow(StationL10n.text("手机权限"), symbol: "checkmark.shield") { station.setup.openPermissions(serial: station.link.serial) }
                             StationRows.groupDivider.padding(.leading, 38)
@@ -69,7 +69,7 @@ struct MorePage: View {
     }
 
     @ViewBuilder private var phoneStatus: some View {
-        if station.phoneFeatures?.master != false && (!station.health.issues.isEmpty || station.health.failure != nil) {
+        if !station.isPhonePaused && (!station.health.issues.isEmpty || station.health.failure != nil) {
             VStack(alignment: .leading, spacing: 8) {
                 StationRows.sectionTitle(StationL10n.text("手机权限与状态"))
                 if !station.health.issues.isEmpty {

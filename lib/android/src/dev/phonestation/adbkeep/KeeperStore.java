@@ -9,6 +9,7 @@ final class KeeperStore {
     private static final String FAILURES = "failures";
     private static final String LAST_ATTEMPT = "last_attempt";
     private static final String LAST_HANDLE = "last_handle";
+    private static final String PAUSED_WIRELESS = "paused_wireless";
     private static final String ALERT_POPUP = "alert_popup";
     private static final String ALERT_SOUND = "alert_sound";
     private static final String ALERT_STACK = "alert_stack";
@@ -47,6 +48,15 @@ final class KeeperStore {
 
     static void setLastHandle(Context context, long handle) {
         prefs(context).edit().putLong(LAST_HANDLE, handle).commit();
+    }
+
+    /** 暂停手机工位前无线调试原本是开着的，恢复时按原状态尝试打开。 */
+    static boolean pausedWireless(Context context) {
+        return prefs(context).getBoolean(PAUSED_WIRELESS, false);
+    }
+
+    static boolean setPausedWireless(Context context, boolean value) {
+        return prefs(context).edit().putBoolean(PAUSED_WIRELESS, value).commit();
     }
 
     /** 会话提醒是否在屏幕上弹出。默认弹出。 */

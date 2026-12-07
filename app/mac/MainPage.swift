@@ -13,7 +13,7 @@ struct MainPage: View {
                     Spacer()
                     Button { station.page = .more } label: {
                         HStack(spacing: 5) {
-                            if station.phoneFeatures?.master != false && !station.health.issues.isEmpty {
+                            if !station.isPhonePaused && !station.health.issues.isEmpty {
                                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(StationPalette.caution)
                                     .accessibilityHidden(true)
                             }
@@ -26,7 +26,7 @@ struct MainPage: View {
                 header
                 VStack(alignment: .leading, spacing: 12) {
                     actionRow
-                    if station.phoneFeatures?.master == false {
+                    if station.isPhonePaused {
                         Button(StationL10n.text("已暂停 · 查看恢复方法")) { station.openFeatures() }
                             .buttonStyle(.borderless).font(.subheadline).foregroundStyle(StationPalette.caution)
                     } else if station.link.serial == nil && station.link.remoteConnected {
@@ -41,7 +41,7 @@ struct MainPage: View {
                         }.buttonStyle(.borderless).disabled(!station.remoteControls.canRecoverCapture)
                         Text(StationL10n.format("截图编号：{0}", "\(pending.id)")).font(.caption.monospaced()).textSelection(.enabled)
                     }
-                    if station.phoneFeatures?.master != false && (!station.featureAllows("screen") || !station.featureAllows("capture")) {
+                    if !station.isPhonePaused && (!station.featureAllows("screen") || !station.featureAllows("capture")) {
                         Button(StationL10n.text("管理屏幕功能")) { station.openFeatures(.screen) }
                             .buttonStyle(.borderless).font(.subheadline)
                     }
@@ -56,12 +56,12 @@ struct MainPage: View {
                             detail: StationL10n.text(station.mcpPresentation.summary) + StationL10n.text(" · 文件、命令与屏幕"),
                             needsAttention: station.mcpPresentation.needsAttention) { station.page = .mcp }
                         StationRows.groupDivider.padding(.horizontal, 10)
-                        StationRows.navigationRow(StationL10n.text("共享剪贴板"), symbol: "doc.on.clipboard", detail: station.phoneFeatures?.master == false ? StationL10n.text("手机工位已暂停") : station.clipboard.summary,
-                                                  needsAttention: station.phoneFeatures?.master != false && station.clipboard.shared && station.clipboard.blocker != nil) {
+                        StationRows.navigationRow(StationL10n.text("共享剪贴板"), symbol: "doc.on.clipboard", detail: station.isPhonePaused ? StationL10n.text("手机工位已暂停") : station.clipboard.summary,
+                                                  needsAttention: !station.isPhonePaused && station.clipboard.shared && station.clipboard.blocker != nil) {
                             station.page = .clipboard
                         }
                         StationRows.groupDivider.padding(.horizontal, 10)
-                        StationRows.navigationRow(StationL10n.text("手机通知"), symbol: "bell.badge", detail: station.phoneFeatures?.master == false ? StationL10n.text("手机工位已暂停") : station.notifications.summary,
+                        StationRows.navigationRow(StationL10n.text("手机通知"), symbol: "bell.badge", detail: station.isPhonePaused ? StationL10n.text("手机工位已暂停") : station.notifications.summary,
                                                   needsAttention: notificationsNeedAttention) {
                             station.page = .notifications
                         }
@@ -112,7 +112,7 @@ struct MainPage: View {
     }
 
     private var notificationsNeedAttention: Bool {
-        if station.phoneFeatures?.master == false { return false }
+        if station.isPhonePaused { return false }
         if station.notifications.receiving, station.notifications.snapshot?.enabled == true,
            station.remoteBlocker([.notifications])?.canResolve == true { return true }
         if station.health.issues.contains(where: { $0.destination == "notifications" }) { return true }
@@ -122,7 +122,7 @@ struct MainPage: View {
     }
 
     private var settingsDetail: String {
-        if station.phoneFeatures?.master != false && !station.health.issues.isEmpty { return StationL10n.format("{0} 项需要处理", "\(station.health.issues.count)") }
+        if !station.isPhonePaused && !station.health.issues.isEmpty { return StationL10n.format("{0} 项需要处理", "\(station.health.issues.count)") }
         if station.health.failure != nil { return StationL10n.text("手机状态暂未确认") }
         if station.remoteControls.failure != nil || (station.remoteControls.reading != nil && station.remoteControls.reason != nil) {
             return StationL10n.text("查看远程控制状态")
@@ -213,7 +213,7 @@ struct MainPage: View {
     private var header: some View {
         Button { station.page = .connection } label: {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: station.link.isConnected ? "iphone" : "iphone.slash")
+                Image(systemName: station.link.isConnected && !station.isPhonePaused ? "iphone" : "iphone.slash")
                     .font(.system(size: 23)).foregroundStyle(statusTint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(StationL10n.text(station.link.headline))
@@ -221,12 +221,12 @@ struct MainPage: View {
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
-                        connectionIndicator(station.link.serial != nil ? (station.link.transport == "USB 连接" ? "USB" : StationL10n.text("无线")) : StationL10n.text("本地未连接"),
+                        connectionIndicator(station.link.serial != nil ? (station.link.transport == "USB 连接" ? "USB" : StationL10n.text("无线")) : station.isPhonePaused ? StationL10n.text("本地已暂停") : StationL10n.text("本地未连接"),
                             symbol: station.link.transport == "USB 连接" ? "cable.connector" : station.link.serial != nil ? "wifi" : "wifi.slash",
-                            online: station.link.serial != nil, checking: station.link.serial == nil && (station.link.isChecking || station.link.isReconnecting))
-                        connectionIndicator(station.mcp.remoteOnline ? StationL10n.text("远程") : station.mcp.remoteChecking ? StationL10n.text("远程确认中") : StationL10n.text("远程未连接"),
+                            online: station.link.serial != nil, checking: station.link.serial == nil && !station.isPhonePaused && (station.link.isChecking || station.link.isReconnecting))
+                        connectionIndicator(station.mcp.remoteOnline ? StationL10n.text("远程") : station.isPhonePaused ? StationL10n.text("远程已暂停") : station.mcp.remoteChecking ? StationL10n.text("远程确认中") : StationL10n.text("远程未连接"),
                             symbol: "network",
-                            online: station.mcp.remoteOnline, checking: station.mcp.remoteChecking)
+                            online: station.mcp.remoteOnline, checking: !station.isPhonePaused && station.mcp.remoteChecking)
                     }
                     if !station.link.isConnected && !station.link.connectionLine.isEmpty {
                         Text(StationL10n.text(station.link.connectionLine)).font(.caption).foregroundStyle(.secondary)

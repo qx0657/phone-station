@@ -9,9 +9,9 @@ struct FeaturesPage: View {
             StationRows.subpageHeader(station.featureGroup?.title ?? StationL10n.text("手机功能管理"), backTitle: station.backPageTitle) { station.goBack() }
             StationPageScroll(maxHeight: 560) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(station.phoneFeatures.map { $0.master ? StationL10n.text("手机工位已开启") : StationL10n.text("手机工位已暂停") } ?? StationL10n.text("手机功能状态尚未确认"))
+                    Text(station.isPhonePaused ? StationL10n.text("手机工位已暂停") : station.phoneFeatures != nil ? StationL10n.text("手机工位已开启") : StationL10n.text("手机功能状态尚未确认"))
                         .font(.headline)
-                    Text(station.phoneFeatures?.master == false
+                    Text(station.isPhonePaused
                          ? StationL10n.text("在手机首页点「恢复使用」。功能选择与配对会保留，暂停期间可调整选择。")
                          : StationL10n.text("在手机「设置 → 功能管理」中选择功能。服务可用后，仍需对应功能与权限就绪。"))
                         .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

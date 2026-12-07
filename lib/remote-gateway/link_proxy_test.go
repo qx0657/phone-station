@@ -161,6 +161,52 @@ func TestStateBodiesReachMacWaiter(t *testing.T) {
 	}
 }
 
+func TestGatewayTracksPhonePauseFromCapabilities(t *testing.T) {
+	cfg := config{GatewayToken: "token"}
+	g := testGateway("http://127.0.0.1:9", nil)
+	g.state.mu.Lock()
+	g.noteLocalLocked(probeResult{ok: true, rtt: time.Millisecond}, true)
+	g.state.mu.Unlock()
+	if g.snapshot(cfg).PhonePaused {
+		t.Fatal("starts unpaused")
+	}
+	g.acceptLinkEvent(link.LinkEvent{Topic: "capabilities", Body: []byte(`{"master":false,"shizuku":true,"verified":true}`)})
+	pausedSnap := g.snapshot(cfg)
+	if !pausedSnap.PhonePaused || pausedSnap.Mode != "offline" || pausedSnap.LocalOnline || pausedSnap.RemoteOnline || pausedSnap.RemoteChecking {
+		t.Fatalf("pause event should report offline paused snapshot immediately: %+v", pausedSnap)
+	}
+	// An in-flight probe returning ok while still online must not wipe the just-received pause event.
+	g.state.mu.Lock()
+	g.noteLocalLocked(probeResult{ok: true, rtt: time.Millisecond}, true)
+	g.state.mu.Unlock()
+	if !g.snapshot(cfg).PhonePaused {
+		t.Fatal("in-flight online probe cleared pause")
+	}
+	// Dropping offline keeps phonePaused remembered for the Mac UI.
+	g.state.mu.Lock()
+	g.noteLocalLocked(probeResult{ok: false}, false)
+	g.state.mu.Unlock()
+	if !g.snapshot(cfg).PhonePaused {
+		t.Fatal("offline transition cleared pause")
+	}
+	// Coming back online from offline clears phonePaused.
+	g.state.mu.Lock()
+	g.noteLocalLocked(probeResult{ok: true, rtt: time.Millisecond}, true)
+	g.state.mu.Unlock()
+	if g.snapshot(cfg).PhonePaused {
+		t.Fatal("reconnecting online should clear pause")
+	}
+	// Explicit master:true event also clears phonePaused even without dropping offline.
+	g.acceptLinkEvent(link.LinkEvent{Topic: "capabilities", Body: []byte(`{"master":false}`)})
+	if !g.snapshot(cfg).PhonePaused {
+		t.Fatal("second pause")
+	}
+	g.acceptLinkEvent(link.LinkEvent{Topic: "capabilities", Body: []byte(`{"master":true}`)})
+	if g.snapshot(cfg).PhonePaused {
+		t.Fatal("master:true should clear pause")
+	}
+}
+
 func TestProxyRemoteUsesRelayLink(t *testing.T) {
 	g := testGateway("http://127.0.0.1:9", nil)
 	g.relayLink = true

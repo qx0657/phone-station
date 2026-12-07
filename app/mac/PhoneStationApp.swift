@@ -23,6 +23,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var pageSubscription: AnyCancellable?
     private var menuBarShowsConnected: Bool?
+    private var menuBarShowsPaused: Bool?
     private var appearanceSubscription: AnyCancellable?
     /// Clicks in other apps never reach an `LSUIElement` popover, so `.transient` stays open.
     private var outsideClickMonitor: Any?
@@ -67,6 +68,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 let connected = self.menuBarShowsConnected ?? false
                 self.menuBarShowsConnected = nil
+                self.menuBarShowsPaused = nil
                 self.applyMenuBar(connected: connected)
                 self.settingsWindow?.title = self.station.windowTitle
                 NotificationBannerCenter.shared.refreshAppearance()
@@ -130,10 +132,13 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     private func applyMenuBar(connected: Bool) {
         guard let button = statusItem?.button else { return }
-        if menuBarShowsConnected != connected {
-            menuBarShowsConnected = connected
-            button.image = menuBarImage(connected: connected)
-            logger.notice("Menu bar icon tracks link, connected: \(connected, privacy: .public), status: \(self.station.link.statusLabel, privacy: .public)")
+        let paused = station.isPhonePaused
+        let showConnected = connected && !paused
+        if menuBarShowsConnected != showConnected || menuBarShowsPaused != paused {
+            menuBarShowsConnected = showConnected
+            menuBarShowsPaused = paused
+            button.image = menuBarImage(connected: showConnected, paused: paused)
+            logger.notice("Menu bar icon tracks link, connected: \(showConnected, privacy: .public), paused: \(paused, privacy: .public), status: \(self.station.link.statusLabel, privacy: .public)")
         }
         let line = StationL10n.text(station.link.connectionLine)
         let name = StationL10n.text(station.link.headline)
@@ -145,9 +150,9 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     /// Do not assign `size` on this image. A 12×12 box clips the symbol and the slot looks empty.
     /// Both symbols share a point size so the status item does not jump when the link changes.
-    private func menuBarImage(connected: Bool) -> NSImage {
+    private func menuBarImage(connected: Bool, paused: Bool) -> NSImage {
         let symbolName = connected ? "iphone" : "iphone.slash"
-        let description = connected ? StationL10n.text("手机已连接") : StationL10n.text("手机未连接")
+        let description = paused ? StationL10n.text("手机已暂停") : connected ? StationL10n.text("手机已连接") : StationL10n.text("手机未连接")
         let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)?
             .withSymbolConfiguration(config) {

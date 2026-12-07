@@ -53,6 +53,7 @@ struct McpStatus {
     let gatewayReady: Bool
     let remoteConfigured: Bool?
     let remoteChecking: Bool
+    let phonePaused: Bool
 
     let listening: Bool
     let requestAvailable: Bool
@@ -60,26 +61,29 @@ struct McpStatus {
     init(_ output: String) {
         if let data = output.data(using: .utf8),
            let value = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            let remoteVerified = value.remoteOnline && (value.remoteVerified ?? true)
-            let available = value.ready && ((value.mode == "local" && value.localOnline)
+            let paused = value.ready && (value.phonePaused ?? false)
+            let remoteVerified = !paused && value.remoteOnline && (value.remoteVerified ?? true)
+            let available = !paused && value.ready && ((value.mode == "local" && value.localOnline)
                 || (value.mode == "remote" && remoteVerified))
             // A busy relay can lose freshness without losing its actual route.
-            let dispatchable = available || (value.ready && value.mode == "remote" && value.remoteOnline && value.remoteChecking == true)
+            let dispatchable = !paused && (available || (value.ready && value.mode == "remote" && value.remoteOnline && value.remoteChecking == true))
             gatewayReady = value.ready
             endpoint = dispatchable ? (value.endpoint ?? "") : ""
             token = dispatchable ? (value.token ?? "") : ""
             channel = dispatchable ? value.mode : ""
             listening = available && !endpoint.isEmpty
             requestAvailable = dispatchable && !endpoint.isEmpty && !token.isEmpty
-            remoteConnected = value.ready && value.remoteOnline && (value.remoteVerified ?? true)
+            remoteConnected = !paused && value.ready && value.remoteOnline && (value.remoteVerified ?? true)
             remoteConfigured = value.remoteConfigured
-            remoteChecking = value.ready && (value.remoteChecking ?? false)
-            localOnline = value.ready ? value.localOnline : nil
+            remoteChecking = !paused && value.ready && (value.remoteChecking ?? false)
+            phonePaused = paused
+            localOnline = value.ready ? (!paused && value.localOnline) : nil
             return
         }
         localOnline = nil
         remoteConfigured = nil
         remoteChecking = false
+        phonePaused = false
         gatewayReady = output.contains("http://")
         let lines = output.split(separator: "\n").map(String.init)
         let fields = lines.first { $0.hasPrefix("channel=") }?.split(separator: " ") ?? []
@@ -113,5 +117,6 @@ struct McpStatus {
         var remoteConfigured: Bool?
         var remoteVerified: Bool?
         var remoteChecking: Bool?
+        var phonePaused: Bool?
     }
 }

@@ -1098,5 +1098,9 @@
   "核对邀请码": "Check invite code",
   "已识别手机邀请，并保存在这台手机上。中继 6 还没部署，这一页不拨公网。": "The phone invite was recognized and saved on this phone. Relay 6 is not deployed, and this page does not call the public network.",
   "已识别电脑邀请，并保存在这台手机上。中继 6 还没部署，这一页不拨公网。": "The computer invite was recognized and saved on this phone. Relay 6 is not deployed, and this page does not call the public network.",
-  "这台 Mac 已允许。": "This Mac is allowed."
+  "这台 Mac 已允许。": "This Mac is allowed.",
+  "手机已暂停": "Phone paused",
+  "本地已暂停": "Local paused",
+  "远程已暂停": "Remote paused",
+  "在手机上恢复使用后会自动重新连接。": "Reconnects automatically after you resume on the phone."
 }

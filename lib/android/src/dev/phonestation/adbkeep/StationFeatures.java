@@ -70,6 +70,12 @@ final class StationFeatures {
         publish(context);
         RemoteStore.invalidate(context);
         if (!enabled) {
+            boolean hadLink = FileMcpService.listening() || FileMcpService.linkRemoteOnline();
+            noteCapabilities(context);
+            LinkLiveEvents.flush();
+            if (hadLink) {
+                try { Thread.sleep(150L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }
             ShizukuTorch.close();
             FindPhone.close(context);
             SharedClipboard.close(); PhoneNotifications.state(context);
@@ -78,20 +84,29 @@ final class StationFeatures {
             KeeperAlarm.cancel(context); FileMcpService.stop(context);
             // Restore only the snapshot created by this application.
             StayAwakeController.release(context);
+            WirelessControl.Result wireless = KeeperEngine.pauseWireless(context);
+            if (wireless != WirelessControl.Result.APPLIED && wireless != WirelessControl.Result.UNCHANGED) {
+                android.util.Log.w(KeeperEngine.TAG, "pause wireless skipped: " + wireless);
+            }
         } else {
+            WirelessControl.Result wireless = KeeperEngine.resumeWireless(context);
+            if (wireless != WirelessControl.Result.APPLIED && wireless != WirelessControl.Result.UNCHANGED) {
+                android.util.Log.w(KeeperEngine.TAG, "resume wireless skipped: " + wireless);
+            }
             if (KeeperStore.isEnabled(context)) { KeeperService.start(context); }
             if (KeeperStore.mcpEnabled(context) || RemoteStore.enabled(context)) { FileMcpService.start(context); }
+            noteCapabilities(context);
         }
         StationNotifications.connectionChanged();
-        noteCapabilities(context);
+        StationTileService.refresh(context);
         return true;
     }
 
-    private static void noteCapabilities(Context context) {
+    static void noteCapabilities(Context context) {
         try {
             boolean shizuku = ShizukuLink.read(context) == PermissionCopy.ShizukuState.GRANTED;
             LinkLiveEvents.state("capabilities", null, LinkSnapshots.capabilities(
-                    shizuku, VerifiedDevice.current(), selections(context)));
+                    master(context), shizuku, VerifiedDevice.current(), selections(context)));
         } catch (RuntimeException ignored) {
             // 状态推送失败不影响开关本身。
         }

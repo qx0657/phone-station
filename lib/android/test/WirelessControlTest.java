@@ -39,7 +39,71 @@ final class WirelessControlTest {
         phone = new Fake(); phone.keeping = false; phone.writeWorks = false;
         expect(WirelessControl.Result.WRITE_FAILED, WirelessControl.change(phone, false));
         check(!phone.keeping, "失败不打开原本关闭的自动保持");
+
+        // 暂停与恢复无线调试（保留自动保持与 USB 调试，不替用户多开）
+        FakePause pause = new FakePause();
+        expect(WirelessControl.Result.APPLIED, WirelessControl.pause(pause));
+        check(!pause.wireless && pause.pausedWireless && pause.writes == 1 && !pause.lastAttemptEnabled,
+                "暂停关闭原本开启的无线调试并记住原状态");
+        expect(WirelessControl.Result.UNCHANGED, WirelessControl.pause(pause));
+        check(pause.pausedWireless && pause.writes == 1, "重复暂停不覆盖已记住的恢复标记");
+
+        expect(WirelessControl.Result.APPLIED, WirelessControl.resume(pause));
+        check(pause.wireless && !pause.pausedWireless && pause.writes == 2 && pause.lastAttemptEnabled,
+                "恢复时按原状态打开无线调试并清掉标记");
+
+        pause = new FakePause(); pause.wireless = false;
+        expect(WirelessControl.Result.UNCHANGED, WirelessControl.pause(pause));
+        check(!pause.pausedWireless && pause.writes == 0, "暂停前原本关着不写系统也不记恢复");
+        expect(WirelessControl.Result.UNCHANGED, WirelessControl.resume(pause));
+        check(!pause.wireless && pause.writes == 0, "恢复时不打开暂停前原本关闭的无线调试");
+
+        pause = new FakePause(); pause.permission = false;
+        expect(WirelessControl.Result.NO_PERMISSION, WirelessControl.pause(pause));
+        check(pause.wireless && !pause.pausedWireless && pause.writes == 0, "无权限暂停不改标记也不写系统");
+
+        pause = new FakePause(); pause.storeWorks = false;
+        expect(WirelessControl.Result.STORE_FAILED, WirelessControl.pause(pause));
+        check(pause.wireless && !pause.pausedWireless && pause.writes == 0, "保存标记失败时不关闭无线调试");
+
+        pause = new FakePause(); pause.writeWorks = false;
+        expect(WirelessControl.Result.WRITE_FAILED, WirelessControl.pause(pause));
+        check(pause.wireless && !pause.pausedWireless, "关闭写入失败回滚恢复标记");
+
+        pause = new FakePause(); pause.wireless = false; pause.pausedWireless = true; pause.adb = false;
+        expect(WirelessControl.Result.ADB_OFF, WirelessControl.resume(pause));
+        check(!pause.wireless && !pause.pausedWireless && pause.writes == 0, "USB 调试关闭时不强开无线调试");
+
+        pause = new FakePause(); pause.wireless = false; pause.pausedWireless = true; pause.wifi = false;
+        expect(WirelessControl.Result.NO_WIFI, WirelessControl.resume(pause));
+        check(!pause.wireless && !pause.pausedWireless && pause.writes == 0, "无 Wi-Fi 时不写无线调试");
+
+        pause = new FakePause(); pause.wireless = true; pause.pausedWireless = true;
+        expect(WirelessControl.Result.UNCHANGED, WirelessControl.resume(pause));
+        check(pause.wireless && !pause.pausedWireless && pause.writes == 0, "已手动开启时仅清标记不重复写入");
+
         System.out.println("WirelessControlTest ok");
+    }
+
+    private static final class FakePause implements WirelessControl.PauseBackend {
+        boolean permission = true, adb = true, wifi = true, wireless = true, pausedWireless = false;
+        boolean storeWorks = true, writeWorks = true, lastAttemptEnabled;
+        int writes;
+        public boolean canWrite() { return permission; }
+        public boolean adbEnabled() { return adb; }
+        public boolean wifiConnected() { return wifi; }
+        public boolean wirelessOn() { return wireless; }
+        public boolean pausedWireless() { return pausedWireless; }
+        public boolean setPausedWireless(boolean value) {
+            if (!storeWorks) { return false; }
+            pausedWireless = value; return true;
+        }
+        public void recordAttempt(boolean enabled) { lastAttemptEnabled = enabled; }
+        public boolean writeWireless(boolean enabled) {
+            writes++;
+            if (!writeWorks) { return false; }
+            wireless = enabled; return true;
+        }
     }
 
     private static final class Fake implements WirelessControl.Backend {

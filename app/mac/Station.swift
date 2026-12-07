@@ -153,6 +153,10 @@ final class Station: ObservableObject {
         if mcp.requestAvailable, let readiness = remoteControls.reading?.features { return readiness }
         return link.phoneFeatures
     }
+    var isPhonePaused: Bool {
+        if link.phonePaused { return true }
+        return phoneFeatures?.master == false
+    }
     func featureAllows(_ key: String) -> Bool { phoneFeatures?.allows(key) ?? true }
     private var controlPreferences: PhoneConnectionPreferences? {
         guard let reading = remoteControls.reading, reading.localMcp != nil || reading.remoteEnabled != nil else { return nil }
@@ -162,13 +166,13 @@ final class Station: ObservableObject {
         let preferences = (mcp.requestAvailable ? controlPreferences : nil) ?? link.connectionPreferences
         let local = mcp.localOnline && preferences?.localMcp != false
         let remote = mcp.remoteOnline && preferences?.remote != false
-        return McpServicePresentation(paused: phoneFeatures?.master == false, gatewayReady: mcp.gatewayReady,
+        return McpServicePresentation(paused: isPhonePaused, gatewayReady: mcp.gatewayReady,
             listening: mcp.listening && (local || remote), localOnline: local, localExpected: preferences?.localMcp == true,
             remoteOnline: remote, remoteConfigured: preferences?.remote == false ? false : mcp.remoteConfigured,
             remoteChecking: preferences?.remote != false && mcp.remoteChecking,
             closed: preferences?.localMcp == false && preferences?.remote == false)
     }
-    var canOperate: Bool { link.serial != nil && feedback.activity == nil && (phoneFeatures?.master ?? true) }
+    var canOperate: Bool { link.serial != nil && feedback.activity == nil && !isPhonePaused }
     var canStartScreen: Bool { featureAllows("screen") && (canOperate || remoteControls.canScreen) && (!screen.isMirroring || screen.usingRemote) && !screen.isRecording }
     var canScreenshot: Bool { featureAllows("capture") && (canOperate || remoteControls.canCapture) }
     var canStayAwake: Bool { featureAllows("awake") && (canOperate || remoteControls.canStayAwake) }
@@ -318,8 +322,10 @@ final class Station: ObservableObject {
             if serial != nil { self.refreshAdbFeaturesIfNeeded() }
         }
         remoteControls.onUpdated = { [weak self] in
-            self?.publishEventIdentity()
-            self?.syncLocalMcp()
+            guard let self else { return }
+            self.link.notePhoneFeatures(self.remoteControls.reading?.features)
+            self.publishEventIdentity()
+            self.syncLocalMcp()
         }
         mcp.onRemoteConnection = { [weak self] connected in
             guard let self else { return }
@@ -344,6 +350,9 @@ final class Station: ObservableObject {
         }
         mcp.onLocalOnline = { [weak self] online in
             self?.link.noteGatewayLocal(online)
+        }
+        mcp.onPhonePaused = { [weak self] paused in
+            self?.link.notePhonePaused(paused)
         }
         mcp.onRoute = { [weak self] in
             self?.localEvents.consider()

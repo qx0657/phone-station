@@ -121,8 +121,11 @@ struct ConnectionStatusTest {
         precondition(snapshot.remoteConnected && snapshot.channel == "remote" && snapshot.localOnline == false)
         precondition(snapshot.endpoint == endpoint && snapshot.token == "test")
         let offline = McpStatus("{\"ready\":true,\"mode\":\"offline\",\"localOnline\":false,\"remoteOnline\":false}")
-        precondition(!offline.listening && !offline.remoteConnected && offline.gatewayReady)
-        precondition(!McpStatus("off").gatewayReady)
+        precondition(!offline.listening && !offline.remoteConnected && offline.gatewayReady && !offline.phonePaused)
+        let pausedSnap = McpStatus("{\"ready\":true,\"mode\":\"remote\",\"localOnline\":true,\"remoteOnline\":true,\"remoteChecking\":true,\"phonePaused\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
+        precondition(!pausedSnap.listening && !pausedSnap.requestAvailable && !pausedSnap.remoteConnected && !pausedSnap.remoteChecking && pausedSnap.localOnline == false && pausedSnap.gatewayReady && pausedSnap.phonePaused,
+                     "phonePaused overrides stale online gateway fields immediately")
+        precondition(!McpStatus("off").gatewayReady && !McpStatus("off").phonePaused)
         let stale = McpStatus("{\"ready\":true,\"mode\":\"remote\",\"localOnline\":false,\"remoteOnline\":true,\"remoteVerified\":false,\"remoteChecking\":true,\"remoteConfigured\":true}")
         precondition(!stale.listening && !stale.remoteConnected && stale.remoteChecking)
         let busy = McpStatus("{\"ready\":true,\"mode\":\"remote\",\"localOnline\":false,\"remoteOnline\":true,\"remoteVerified\":false,\"remoteChecking\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
@@ -178,6 +181,7 @@ struct ConnectionStatusTest {
         racing.stopWatch()
         precondition(racing.serial == nil && enabledSerials.isEmpty, "断线事件后的旧探测不能重新启用操作")
         await reconnectWithoutDeviceChangesTest()
+        await pausedOfflineLinkTest()
         await livenessTest()
         surfaceObservationTest()
         await findPhoneStopPollingTest()
@@ -229,6 +233,66 @@ struct ConnectionStatusTest {
         precondition(attempts.count == 2, "unchanged empty device list still retries after backoff")
         precondition(!link.needsWirelessPairing, "network failure does not demand pairing")
         link.stopWatch()
+    }
+
+    @MainActor static func pausedOfflineLinkTest() async {
+        final class Box<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: T
+            init(_ value: T) { storage = value }
+            var value: T {
+                get { lock.lock(); defer { lock.unlock() }; return storage }
+                set { lock.lock(); storage = newValue; lock.unlock() }
+            }
+        }
+        let online = Box(true)
+        var icons: [Bool] = []
+        var pairingPrompted = false
+        let link = LinkSession(feedback: StationFeedback(), reader: { _ in
+            online.value
+                ? LinkReading(name: "PGT-AN20", detail: "", transport: "无线连接", link: .connected, serial: "wifi-phone")
+                : LinkReading(name: "手机未连接", detail: "", link: .offline, reconnectable: true)
+        }, connectCommand: {
+            CommandResult(code: 1, output: "failed to connect to 192.0.2.10:37000", timedOut: false)
+        }, rememberedWirelessPeer: { false })
+        link.onMenuIcon = { icons.append($0) }
+        link.onPairingNeeded = { pairingPrompted = true }
+
+        await link.probe(readingControls: false)
+        precondition(link.serial == "wifi-phone" && link.isConnected && icons.last == true)
+        link.notePhonePaused(true)
+        precondition(link.phonePaused && link.statusLabel == "已暂停" && icons.last == false,
+                     "pause immediately updates status and menu bar icon")
+        // Wireless debugging turns off and adb disconnects; pause stays remembered and never triggers pairing.
+        online.value = false
+        await link.probe(readingControls: false)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        precondition(link.serial == nil && link.phonePaused && link.isPausedOffline)
+        precondition(link.headline == "手机工位已暂停" && link.statusLabel == "已暂停" && link.adbStatusLabel == "已暂停")
+        precondition(link.statusTone == .neutral && link.connectionLine == "在手机上恢复使用后会自动重新连接。")
+        precondition(!link.needsWirelessPairing && !pairingPrompted, "pause never demands QR pairing")
+
+        // Resuming via gateway clears paused state.
+        link.notePhonePaused(false)
+        precondition(!link.phonePaused && !link.isPausedOffline)
+        link.stopWatch()
+
+        // USB stays online while phone is paused; resuming clears pause via projected features.
+        let usbPaused = (["0"] + Array(repeating: "1", count: PhoneFeatureState.keys.count) + ["0", "0"]).joined(separator: "\n")
+        let usbResumed = (["1"] + Array(repeating: "1", count: PhoneFeatureState.keys.count) + ["0", "0"]).joined(separator: "\n")
+        let shellOut = Box(usbPaused)
+        let usb = LinkSession(feedback: StationFeedback(), reader: { _ in
+            LinkReading(name: "PGT-AN20", detail: "", transport: "USB 连接", link: .connected, serial: "usb-serial")
+        }, featureShell: { _ in shellOut.value })
+        var usbIcons: [Bool] = []
+        usb.onMenuIcon = { usbIcons.append($0) }
+        await usb.probe(readingControls: false)
+        await usb.readProjectedFeatures()
+        precondition(usb.serial == "usb-serial" && usb.phonePaused && usb.statusLabel == "已暂停" && usbIcons.last == false)
+        shellOut.value = usbResumed
+        await usb.readProjectedFeatures()
+        precondition(usb.serial == "usb-serial" && !usb.phonePaused && usb.statusLabel == "已连接" && usbIcons.last == true)
+        usb.stopWatch()
     }
 
     @MainActor static func livenessTest() async {

@@ -15,10 +15,10 @@ struct McpPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text(StationL10n.text(station.mcpPresentation.detail)).font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if !station.mcp.listening && station.phoneFeatures?.master != false {
+                        if !station.mcp.listening && !station.isPhonePaused {
                             Button(StationL10n.text("连接 MCP 服务")) { station.mcp.start() }
                                 .buttonStyle(.borderedProminent).disabled(station.feedback.activity != nil || station.mcp.remoteChecking)
-                        } else if station.phoneFeatures?.master == false {
+                        } else if station.isPhonePaused {
                             Button(StationL10n.text("查看恢复方法")) { station.openFeatures() }.buttonStyle(.bordered)
                         }
                         StationOperationFeedback(station: station)

@@ -66,6 +66,7 @@ type health struct {
 	remoteProfile    string
 	remoteCheckedAt  time.Time
 	remoteBusy       bool
+	phonePaused      bool
 	localRevision    uint64
 	localRequests    map[uint64]context.CancelFunc
 	nextRequest      uint64
@@ -1085,6 +1086,8 @@ func (g *gateway) noteLocalLocked(result probeResult, sample bool) {
 		for _, cancel := range state.localRequests {
 			cancel()
 		}
+	} else if !wasOnline {
+		state.phonePaused = false
 	}
 	state.selectMode(sample)
 }
@@ -1101,6 +1104,9 @@ func (g *gateway) noteRemote(value config, result probeResult) {
 	}
 	wasOnline := g.state.remoteOnline
 	g.state.remoteOnline, g.state.remoteRTT = result.ok, result.rtt
+	if !wasOnline && result.ok {
+		g.state.phonePaused = false
+	}
 	g.usage.noteLink("remote", wasOnline, result.ok)
 	g.state.remoteCheckedAt = time.Now()
 	g.state.selectMode(false)
@@ -1614,6 +1620,7 @@ type statusReply struct {
 	RemoteConfigured bool   `json:"remoteConfigured"`
 	RemoteVerified   bool   `json:"remoteVerified"`
 	RemoteChecking   bool   `json:"remoteChecking"`
+	PhonePaused      bool   `json:"phonePaused,omitempty"`
 	LocalRTTMs       int64  `json:"localRttMs"`
 	RemoteRTTMs      int64  `json:"remoteRttMs"`
 	Endpoint         string `json:"endpoint,omitempty"`
@@ -1631,6 +1638,12 @@ func (g *gateway) snapshot(value config) statusReply {
 	defer g.state.mu.RUnlock()
 	s := &g.state
 	configured := value.RemoteURL != "" && value.RemotePin != ""
+	if s.phonePaused {
+		return statusReply{
+			Ready: value.GatewayToken != "", Mode: "offline",
+			RemoteConfigured: configured, PhonePaused: true,
+		}
+	}
 	verified := s.remoteOnline && (s.remoteCheckedAt.IsZero() || time.Since(s.remoteCheckedAt) <= remoteFresh)
 	return statusReply{
 		Ready: value.GatewayToken != "", Mode: s.mode,

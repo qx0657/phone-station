@@ -16,7 +16,7 @@ struct ConnectionPage: View {
                             StationRows.connectionRow(station.link.transport == "USB 连接" ? "USB" : StationL10n.text("无线调试"),
                                 symbol: station.link.transport == "USB 连接" ? "cable.connector" : "wifi",
                                 status: station.link.adbStatusLabel, online: station.link.serial != nil,
-                                checking: station.link.serial == nil && (station.link.isChecking || station.link.isReconnecting))
+                                checking: station.link.serial == nil && (!station.isPhonePaused || station.link.isManualConnecting) && (station.link.isChecking || station.link.isReconnecting))
                             VStack(alignment: .leading, spacing: 10) {
                                 if station.link.isUnverified {
                                     Text(StationL10n.text(station.link.deviceDetail)).font(.subheadline).foregroundStyle(StationPalette.caution)
@@ -26,9 +26,10 @@ struct ConnectionPage: View {
                                     pairingPrompt
                                 }
                                 if station.link.serial == nil {
-                                    Button(station.link.isReconnecting ? StationL10n.text("正在连接…") : StationL10n.text("连接本地手机")) { station.link.connect() }
+                                    let connecting = station.isPhonePaused ? station.link.isManualConnecting : station.link.isReconnecting
+                                    Button(connecting ? StationL10n.text("正在连接…") : StationL10n.text("连接本地手机")) { station.link.connect() }
                                         .buttonStyle(.borderedProminent)
-                                        .disabled(station.feedback.activity != nil || station.link.isChecking || station.link.isReconnecting)
+                                        .disabled(station.feedback.activity != nil || station.link.isChecking || connecting)
                                 } else if station.link.transport == "无线连接" {
                                     Button(StationL10n.text("断开无线连接")) { station.link.disconnect() }
                                         .buttonStyle(.bordered).disabled(station.feedback.activity != nil)
@@ -51,7 +52,8 @@ struct ConnectionPage: View {
                     VStack(alignment: .leading, spacing: 8) {
                         StationRows.sectionTitle(StationL10n.text("远程连接"))
                         VStack(spacing: 0) {
-                            StationRows.navigationRow(StationL10n.text("远程接入"), symbol: "network", detail: station.mcp.remoteStatusLabel) {
+                            StationRows.navigationRow(StationL10n.text("远程接入"), symbol: "network",
+                                detail: !station.mcp.remoteOnline && station.isPhonePaused ? StationL10n.text("已暂停") : station.mcp.remoteStatusLabel) {
                                 station.page = .remoteRelay
                             }
                             StationRows.groupDivider.padding(.horizontal, 10)
@@ -66,8 +68,9 @@ struct ConnectionPage: View {
                             StationRows.connectionRow(StationL10n.text("本地 MCP"), symbol: "cable.connector",
                                 status: station.mcp.localOnline ? StationL10n.text("可用") : StationL10n.text("未连通"), online: station.mcp.localOnline)
                             StationRows.groupDivider.padding(.horizontal, 10)
-                            StationRows.connectionRow(StationL10n.text("远程 MCP"), symbol: "network", status: station.mcp.remoteStatusLabel,
-                                online: station.mcp.remoteOnline, checking: station.mcp.remoteChecking)
+                            StationRows.connectionRow(StationL10n.text("远程 MCP"), symbol: "network",
+                                status: !station.mcp.remoteOnline && station.isPhonePaused ? StationL10n.text("已暂停") : station.mcp.remoteStatusLabel,
+                                online: station.mcp.remoteOnline, checking: !station.isPhonePaused && station.mcp.remoteChecking)
                             StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.navigationRow(StationL10n.text("MCP 服务"), symbol: "point.3.connected.trianglepath.dotted",
                                 detail: station.mcpPresentation.summary, needsAttention: station.mcpPresentation.needsAttention) {

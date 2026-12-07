@@ -14,6 +14,7 @@ final class McpSession: ObservableObject {
     @Published private(set) var remoteOnline = false
     @Published private(set) var remoteChecking = false
     @Published private(set) var remoteConfigured: Bool?
+    @Published private(set) var phonePaused = false
     @Published var configurePhone = false
     @Published private(set) var remoteProfile = RemoteRelayProfile()
     @Published private(set) var remoteProfileLoading = false
@@ -23,6 +24,7 @@ final class McpSession: ObservableObject {
     var onRemoteConnection: (Bool) -> Void = { _ in }
     var onRemoteChecking: (Bool) -> Void = { _ in }
     var onLocalOnline: (Bool) -> Void = { _ in }
+    var onPhonePaused: (Bool) -> Void = { _ in }
     var onRoute: () -> Void = {}
     var allowRemotePair: () -> Bool = { false }
     var wantsLocal: () -> Bool = { true }
@@ -345,6 +347,10 @@ final class McpSession: ObservableObject {
         if remoteOnline != status.remoteConnected { remoteOnline = status.remoteConnected }
         if remoteChecking != status.remoteChecking { remoteChecking = status.remoteChecking }
         if remoteConfigured != status.remoteConfigured { remoteConfigured = status.remoteConfigured }
+        if status.gatewayReady && phonePaused != status.phonePaused {
+            phonePaused = status.phonePaused
+            onPhonePaused(status.phonePaused)
+        }
         // 启动脚本只返回访问地址和令牌，接着读 status 才有通道探测结果。
         if !status.listening || !status.channel.isEmpty {
             onRemoteConnection(status.remoteConnected)
