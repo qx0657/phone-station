@@ -34,6 +34,8 @@ MAC_TESTS = {
     "InstallTask": ["InstallTask"],
     "StationRunner": ["StationRunner", "UsageCounters"],
     "AdbDeviceStream": ["AdbDeviceStream"],
+    "MicrophonePhone": ["MicrophonePhone", "AdbDeviceStream", "PhoneRoster", "StationRunner", "UsageCounters", "ClipboardProtocol"],
+    "MicrophoneSession": ["MicrophoneSession", "MicrophoneAudio", "MicrophonePhone", "AdbDeviceStream", "PhoneRoster", "StationRunner", "UsageCounters", "ClipboardProtocol"],
     "PairingPrompt": ["PairingPrompt"],
     "UsageCounters": ["UsageCounters", "ClipboardProtocol"],
     "LocalEventSession": ["ClipboardProtocol", "LocalEventSession"],
@@ -170,6 +172,7 @@ def main():
         terminal_env = {**os.environ, "GOOS": "android", "GOARCH": "arm64", "CGO_ENABLED": "0"}
         run(["go", "-C", ROOT / "lib/android/terminal", "build", "-trimpath", "-o", work / "terminal-arm64", "."], env=terminal_env)
         run(["go", "-C", ROOT / "lib/android/screen", "build", "-trimpath", "-o", work / "screen-arm64", "."], env=terminal_env)
+        run(["go", "-C", ROOT / "lib/android/screen", "build", "-trimpath", "-o", work / "microphone-arm64", "./cmd/microphone"], env=terminal_env)
         run(["go", "-C", ROOT / "lib/remote-gateway", "test", "-race", "-tags", "relaycontract", "-run", "^(TestRelayContractHarness|TestRepositoryRelayContract)$", "."])
         gateway = work / "phone-relay-gateway"
         run(["go", "-C", ROOT / "lib/remote-gateway", "build", "-o", gateway, "."])
@@ -188,6 +191,11 @@ def main():
             print("跨平台检查通过；--core 未验证 Swift。")
             return
         mac = ROOT / "app/mac"
+        driver = mac / "microphone"
+        run(["xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+             "-framework", "CoreFoundation", "-framework", "CoreAudio", driver / "Driver.c", driver / "PCMBuffer.c",
+             driver / "DriverTest.c", "-o", work / "MicrophoneDriverTest"])
+        run([work / "MicrophoneDriverTest"])
         expected = {name + "Test.swift" for name in MAC_TESTS} | {"ConnectionStatusTest.swift"}
         actual = {file.name for file in mac.glob("*Test.swift")}
         if expected != actual:
@@ -197,10 +205,10 @@ def main():
         command = [swift, "-parse-as-library", "-swift-version", "5", "-target", platform.machine() + "-apple-macosx13.0", "-sdk", sdk]
         for name, sources in MAC_TESTS.items():
             binary = work / (name + "Test")
-            run([*command, "-framework", "UserNotifications", "-framework", "Security", "-framework", "CryptoKit", *[mac / (source + ".swift") for source in dict.fromkeys(["StationLocalization", *sources])], mac / (name + "Test.swift"), "-o", binary])
+            run([*command, "-framework", "AppKit", "-framework", "CoreAudio", "-framework", "UserNotifications", "-framework", "Security", "-framework", "CryptoKit", *[mac / (source + ".swift") for source in dict.fromkeys(["StationLocalization", *sources])], mac / (name + "Test.swift"), "-o", binary])
             run([binary])
         sources = sorted(file for file in mac.glob("*.swift") if not file.name.endswith("Test.swift") and file.name != "MakeIcon.swift")
-        for framework in ("SwiftUI", "AppKit", "ServiceManagement", "QuartzCore", "AVFoundation", "ImageIO", "UserNotifications", "Security", "CryptoKit"):
+        for framework in ("SwiftUI", "AppKit", "ServiceManagement", "QuartzCore", "AVFoundation", "ImageIO", "UserNotifications", "Security", "CryptoKit", "CoreAudio"):
             command += ["-framework", framework]
         run([*command, *[file for file in sources if file.name != "PhoneStationApp.swift"], mac / "ConnectionStatusTest.swift", "-o", work / "ConnectionStatusTest"])
         run([work / "ConnectionStatusTest"])

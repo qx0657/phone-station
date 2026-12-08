@@ -312,13 +312,15 @@ final class LinkSession: ObservableObject {
         }
         let trusted = trustedSerial
         let preferred = PhoneRoster.remembered(defaults: .standard)
-        let onlineCount = devices.filter { $0.state == "device" }.count
         Task {
             let reading = await Task.detached(priority: .utility) {
                 Self.describe(devices, trustedSerial: trusted, preferred: preferred, adb: StationRunner.executable("adb"))
             }.value
             guard revision == self.statusRevision else { return }
-            if onlineCount > 1, reading.phones.count == 1, !self.tidying {
+            let duplicateWireless = reading.phones.contains { seat in
+                seat.aliases.filter { Self.isWirelessSerial($0) }.count > 1
+            }
+            if duplicateWireless, !self.tidying {
                 self.tidying = true
                 Task.detached(priority: .utility) {
                     UsageCounters.noteReconnect("link")
@@ -455,9 +457,12 @@ final class LinkSession: ObservableObject {
                            transport: transportLabel(only), link: .unverified, phones: seats)
     }
 
+    private nonisolated static func isWirelessSerial(_ serial: String) -> Bool {
+        serial.contains(":") || serial.contains("._adb-tls-connect._tcp")
+    }
+
     private nonisolated static func transportLabel(_ serial: String) -> String {
-        let wireless = serial.contains(":") || serial.contains("._adb-tls-connect._tcp")
-        return wireless ? "无线连接" : "USB 连接"
+        isWirelessSerial(serial) ? "无线连接" : "USB 连接"
     }
 
     private func accept(_ revision: Int, name: String, detail: String, transport: String = "",

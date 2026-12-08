@@ -76,7 +76,8 @@ struct MainPage: View {
                 .padding(.bottom, 14)
             }
             .onAppear {
-                showsControls = station.remoteControls.findingPhone || stayAwakeBinding.wrappedValue || torchBinding.wrappedValue || beatBinding.wrappedValue
+                showsControls = station.remoteControls.findingPhone || stayAwakeBinding.wrappedValue ||
+                    torchBinding.wrappedValue || beatBinding.wrappedValue || station.microphone.reading
             }
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                 guard let provider = providers.first else { return false }
@@ -189,6 +190,8 @@ struct MainPage: View {
                 StationRows.toggleRow(StationL10n.text("灯光跟随声音"), symbol: "waveform",
                                       subtitle: StationL10n.text("跟随 Mac 播放的声音，需要本地连接"),
                                       isOn: beatBinding, enabled: (station.link.serial != nil && station.canTorch) || station.torch.torchBeat)
+                StationRows.groupDivider.padding(.leading, 38).padding(.trailing, 10)
+                microphoneControl
             }
         } label: {
             HStack {
@@ -207,7 +210,87 @@ struct MainPage: View {
         if stayAwakeBinding.wrappedValue { active.append(StationL10n.text("亮屏")) }
         if torchBinding.wrappedValue { active.append(StationL10n.text("手电筒")) }
         if beatBinding.wrappedValue { active.append(StationL10n.text("声音灯光")) }
-        return active.isEmpty ? StationL10n.text("亮屏、灯光与找手机") : active.joined(separator: " · ")
+        if station.microphone.status == .receiving {
+            active.append(StationL10n.text("麦克风正在使用"))
+        } else if station.microphone.reading,
+                  station.microphone.status != .connecting,
+                  station.microphone.status != .checking {
+            active.append(StationL10n.text("麦克风已静音"))
+        }
+        return active.isEmpty ? StationL10n.text("亮屏、灯光、找手机与麦克风") : active.joined(separator: " · ")
+    }
+
+    private var microphoneControl: some View {
+        let microphone = station.microphone
+        let isBlocked: Bool = {
+            switch microphone.status {
+            case .updateDriver, .issue: return true
+            default: return false
+            }
+        }()
+        let iconTint: Color = microphone.status == .receiving
+            ? StationPalette.connected
+            : isBlocked ? StationPalette.caution : Color.primary
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: microphone.status == .receiving ? "mic.fill" : "mic")
+                    .foregroundStyle(iconTint)
+                    .frame(width: 20).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(StationL10n.text("手机工位麦克风"))
+                    Text(StationL10n.text(microphone.subtitle)).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                Group {
+                    switch microphone.status {
+                    case .install, .updateDriver:
+                        Button(StationL10n.text("安装音频组件")) { microphone.openInstaller() }
+                    case .waiting:
+                        Button(StationL10n.text("声音输入设置")) { microphone.openSoundInput() }
+                    case .issue(.disabled):
+                        Button(StationL10n.text("打开手机功能管理")) {
+                            station.openMicrophoneSettingsOnPhone()
+                        }.disabled(station.feedback.activity != nil)
+                    case .issue(.paused):
+                        Button(StationL10n.text("查看恢复方法")) { station.openFeatures() }
+                    case .issue(.wireless):
+                        Button(StationL10n.text("连接设置")) { station.page = .connection }
+                    case .issue(.selectPhone) where station.link.phones.count > 1:
+                        Menu(StationL10n.text("选择手机")) {
+                            ForEach(station.link.phones, id: \.serial) { seat in
+                                Button(StationL10n.text(seat.transport) + " · " + seat.identity) {
+                                    station.link.selectPhone(seat.serial)
+                                }
+                            }
+                        }
+                    case .issue(.updatePhone):
+                        Button(StationL10n.text("查看更新")) { station.page = .more }
+                    case .issue(.unavailable), .issue(.muted), .issue(.inUse), .issue(.otherPhone):
+                        Button(StationL10n.text("重试")) { microphone.retryNow() }
+                    default:
+                        EmptyView()
+                    }
+                }.buttonStyle(.bordered)
+            }
+            if microphone.driverReady {
+                Picker(StationL10n.text("收音内容"), selection: Binding(
+                    get: { microphone.mode },
+                    set: { microphone.setMode($0) }
+                )) {
+                    ForEach(MicrophoneCaptureMode.allCases, id: \.self) { mode in
+                        Text(StationL10n.text(mode.title)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel(StationL10n.text("收音内容"))
+                Text(StationL10n.text(microphone.mode.detail))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.vertical, 8).padding(.horizontal, 4)
     }
 
     private var header: some View {

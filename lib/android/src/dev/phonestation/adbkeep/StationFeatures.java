@@ -10,6 +10,7 @@ import java.util.Map;
 /** Phone-owned master switch. Turning it off never rewrites child selections. */
 final class StationFeatures {
     static final String MASTER_SETTING = "phonestation_enabled";
+    static final String MICROPHONE = "microphone";
     private static SharedPreferences prefs(Context context) { return context.getSharedPreferences("station_features", Context.MODE_PRIVATE); }
     static synchronized void initialize(Context context) {
         if (prefs(context).getBoolean("initialized", false)) { return; }
@@ -30,6 +31,7 @@ final class StationFeatures {
     static boolean selected(Context context, String key) {
         if ("clipboard".equals(key)) { return SharedClipboard.shared(context); }
         if ("notifications".equals(key)) { return PhoneNotifications.enabled(context); }
+        if (MICROPHONE.equals(key)) { return prefs(context).getBoolean(key, false); }
         return prefs(context).getBoolean(key, legacy(context));
     }
     static boolean active(Context context, String key) { return master(context) && selected(context, key); }
@@ -54,6 +56,12 @@ final class StationFeatures {
         }
     }
     static boolean set(Context context, String key, boolean enabled) {
+        if (MICROPHONE.equals(key)) {
+            if (!prefs(context).edit().putBoolean(key, enabled).commit()) { return false; }
+            if (!enabled) { MicrophoneProvider.revoke(); }
+            StationConnectionEvents.changed();
+            return true;
+        }
         if (!java.util.Arrays.asList(FeaturePolicy.KEYS).contains(key)) { throw new IllegalArgumentException("未知功能"); }
         boolean saved;
         if ("clipboard".equals(key)) { SharedClipboard.configure(context, Json.obj().put("shared", enabled)); saved = true; }
@@ -67,6 +75,7 @@ final class StationFeatures {
     }
     static boolean setMaster(Context context, boolean enabled) {
         if (!prefs(context).edit().putBoolean("master", enabled).commit()) { return false; }
+        if (!enabled) { MicrophoneProvider.revoke(); }
         publish(context);
         RemoteStore.invalidate(context);
         if (!enabled) {

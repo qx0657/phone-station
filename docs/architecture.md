@@ -24,6 +24,7 @@ flowchart LR
 | 组件 | 源码 | 职责与交付 |
 |---|---|---|
 | Mac App | `app/mac/` | 原生菜单栏界面与会话协调；打包脚本、网关、钥匙串助手及 APK |
+| 手机麦克风 | `app/mac/microphone/`、`lib/android/screen/cmd/microphone/` | Core Audio 输入设备与 adb 采集程序。手机 App 管理共享授权，Mac App 按输入使用状态启动采集 |
 | Mac 网关 | `lib/remote-gateway/` | 本机客户端鉴权、权限过滤、共享队列、通道选择；不能当公网中继部署 |
 | Android App | `lib/android/` | MCP 分发、普通文件、通知、剪贴板、任务回执与权限界面 |
 | 公网中继 | `server/relay/` | 手机/电脑角色隔离、持久操作状态、请求转发与短期结果恢复 |
@@ -37,6 +38,7 @@ flowchart LR
 | 交互式 shell | adb 终端 | MCP PTY 会话 | 手机 61+，Shizuku 已运行且授权；Mac 22+ 提供菜单入口 |
 | 投屏、录屏 | adb / scrcpy | 独立 WSS 与原生 Mac 播放/MP4 保存 | Android 63、Mac 25、中继 3；已授权 Shizuku，见 [远程屏幕](history/remote-screen.md) |
 | 灯光跟随声音 | adb | 不提供 | 本机 adb 在线；声音采集另需 macOS 授权 |
+| 手机麦克风 | 本机无线 adb | 不提供 | Mac 专用音频组件、手机授权，见 [手机麦克风](microphone.md) |
 | 自动剪贴板 | MCP | 同一 MCP | 手机后台读取需要 Shizuku；Mac App 持续运行 |
 
 机型相关操作目前只在荣耀 PGT-AN20 / Android 15 验证。远程机型检查使用 `station_controls_status`，不为核实型号强行连接 adb。

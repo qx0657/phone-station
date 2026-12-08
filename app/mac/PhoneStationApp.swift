@@ -81,6 +81,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        station.microphone.stop(synchronous: true)
         station.link.stopWatch()
         station.mcp.stopWatch()
         station.stopLocalEvents()
@@ -126,6 +127,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
             self?.station.page = .notifications
         }
         station.link.startWatch()
+        station.microphone.start()
         station.mcp.startWatch()
         station.startLocalEvents()
     }

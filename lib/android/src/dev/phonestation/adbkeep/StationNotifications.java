@@ -548,6 +548,7 @@ final class StationNotifications {
         settingObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange) {
+                MicrophoneProvider.recheck(context);
                 connectionChanged();
                 scheduleHostExpiry(context);
             }

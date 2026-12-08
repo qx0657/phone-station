@@ -36,6 +36,9 @@ public final class MainActivity extends StationActivity {
     private StationChrome.Link clipboardLink;
     private StationChrome.Link notificationLink;
     private LinearLayout healthIssues;
+    private LinearLayout microphoneBanner;
+    private Button stopMicrophoneButton;
+    private boolean stoppingMicrophone;
     private String shownHealth;
     private boolean active;
     private final Runnable connectionChanged = () -> { if (active) { render(); } };
@@ -101,6 +104,17 @@ public final class MainActivity extends StationActivity {
         healthIssues.setOrientation(LinearLayout.VERTICAL);
         healthIssues.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         overview.addView(healthIssues, matchWrap());
+        microphoneBanner = new LinearLayout(this);
+        microphoneBanner.setOrientation(LinearLayout.VERTICAL);
+        microphoneBanner.setVisibility(View.GONE);
+        microphoneBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.hairline(microphoneBanner, 16);
+        StationChrome.Link micLink = ui.statusLinkRow(microphoneBanner, R.drawable.ic_status_mic,
+                "麦克风正在使用", "电脑正在使用这台手机的麦克风",
+                view -> startActivity(new Intent(this, FeaturesActivity.class)));
+        ui.paintOn(micLink.mark, true);
+        stopMicrophoneButton = ui.action(microphoneBanner, "停止共享", false, view -> stopMicrophoneSharing());
+        overview.addView(microphoneBanner, matchWrap());
 
         LinearLayout collaboration = ui.card();
         mcpLink = ui.statusLinkRow(collaboration, R.drawable.ic_status_mcp, "MCP 服务", "文件、命令、屏幕与手机控制",
@@ -205,7 +219,29 @@ public final class MainActivity extends StationActivity {
             shownMasterIcon = masterIcon;
             ui.setActionIcon(master, masterIcon);
         }
-        paintMcp(); paintClipboard(); paintNotification(); paintHealth();
+        paintMcp(); paintClipboard(); paintNotification(); paintHealth(); paintMicrophone();
+    }
+
+    private void paintMicrophone() {
+        boolean recording = MicrophoneProvider.isRecording();
+        microphoneBanner.setVisibility(recording ? View.VISIBLE : View.GONE);
+        if (stopMicrophoneButton != null) {
+            stopMicrophoneButton.setEnabled(!stoppingMicrophone);
+            stopMicrophoneButton.setText(StationText.translate(stoppingMicrophone ? "正在保存…" : "停止共享"));
+        }
+    }
+
+    private void stopMicrophoneSharing() {
+        if (stoppingMicrophone) { return; }
+        stoppingMicrophone = true;
+        paintMicrophone();
+        new Thread(() -> {
+            StationFeatures.set(this, StationFeatures.MICROPHONE, false);
+            handler.post(() -> {
+                stoppingMicrophone = false;
+                if (!isDestroyed()) { render(); }
+            });
+        }, "station-mic-home-stop").start();
     }
 
     private void paintMcp() {

@@ -49,17 +49,31 @@ public final class FeaturesActivity extends StationActivity {
                 ui.paragraph(card, "使用已启动并授权的 Shizuku 执行命令和安装应用。远程安装还需允许文件读取和修改。");
             }
         }
+        if (!focused) {
+            LinearLayout local = ui.card();
+            ui.groupTitle(local, "本地无线调试");
+            add(local, StationFeatures.MICROPHONE);
+            ui.paragraph(local, "Mac 应用使用这支麦克风时开始收音，释放后停止。");
+        }
         LinearLayout access = ui.card();
         ui.linkRow(access, R.drawable.ic_status_permission, "远程访问范围", v -> startActivity(RemotePermissionsActivity.intent(this, "")));
-        ui.paragraph(access, "功能开关对本地 MCP 和远程通道都生效。远程访问范围决定可信远程电脑可以调用哪些已开启功能；系统权限只决定功能是否就绪。");
+        ui.paragraph(access, "远程访问范围决定可信远程电脑可以调用哪些已开启功能。系统权限决定功能是否就绪。");
         paint();
     }
     private void add(LinearLayout parent, String key) {
-        StationChrome.Control control = ui.switchRow(parent, R.drawable.ic_status_permission, FeaturePolicy.title(key));
+        boolean microphone = StationFeatures.MICROPHONE.equals(key);
+        StationChrome.Control control = ui.switchRow(parent,
+                microphone ? R.drawable.ic_status_mic : R.drawable.ic_status_permission,
+                microphone ? "允许电脑使用麦克风" : FeaturePolicy.title(key));
         controls.put(key, control); states.put(key, ui.paragraph(parent, ""));
         states.get(key).setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        permissionLinks.put(key, ui.statusLinkRow(parent, R.drawable.ic_status_permission, "处理权限与访问范围",
-                v -> startActivity(new Intent(this, PermissionActivity.class).putExtra("feature", key))).row);
+        if (microphone) {
+            permissionLinks.put(key, ui.statusLinkRow(parent, R.drawable.ic_status_wireless, "连接设置",
+                    v -> startActivity(new Intent(this, ConnectionActivity.class))).row);
+        } else {
+            permissionLinks.put(key, ui.statusLinkRow(parent, R.drawable.ic_status_permission, "处理权限与访问范围",
+                    v -> startActivity(new Intent(this, PermissionActivity.class).putExtra("feature", key))).row);
+        }
         control.toggle.setOnCheckedChangeListener((button, on) -> {
             if (painting || saving) { return; }
             saving = true;
@@ -75,7 +89,7 @@ public final class FeaturesActivity extends StationActivity {
                     if (isDestroyed()) { return; }
                     feedbackMessage = result != null ? result : !StationFeatures.master(this) ? "已保存，恢复使用后生效。" : "";
                     feedbackError = result != null;
-                    paint(); if (result == null && on && hasWindowFocus()) { FeatureReadiness.prompt(this, key); }
+                    paint(); if (result == null && on && !microphone && hasWindowFocus()) { FeatureReadiness.prompt(this, key); }
                 });
             }, "station-feature").start();
         });
@@ -94,13 +108,27 @@ public final class FeaturesActivity extends StationActivity {
             if (!saving || !key.equals(feedbackKey)) { controls.get(key).toggle.setChecked(on); }
             ui.paintOn(controls.get(key).mark, on);
             controls.get(key).setEnabled(!saving);
-            String reason = FeatureReadiness.reason(this, key);
-            boolean needsAction = on && StationFeatures.master(this) && !"已开启".equals(reason);
+            boolean microphone = StationFeatures.MICROPHONE.equals(key);
+            String reason = microphone ? MicrophoneProvider.summary(this) : FeatureReadiness.reason(this, key);
+            boolean needsAction = microphone
+                    ? on && StationFeatures.master(this) && "wireless".equals(MicrophoneProvider.eligibility(this))
+                    : on && StationFeatures.master(this) && !"已开启".equals(reason);
             boolean feedbackVisible = key.equals(feedbackKey) && !feedbackMessage.isEmpty();
             states.get(key).setText(StationText.translate(feedbackVisible ? feedbackMessage : reason.replaceFirst("^已开启 · ", "")));
-            states.get(key).setVisibility(needsAction || feedbackVisible ? View.VISIBLE : View.GONE);
-            permissionLinks.get(key).setVisibility(needsAction ? View.VISIBLE : View.GONE);
-            states.get(key).setTextColor(feedbackVisible ? feedbackError ? getColor(R.color.error) : ui.muted() : ui.waiting());
+            states.get(key).setVisibility((microphone && on) || needsAction || feedbackVisible ? View.VISIBLE : View.GONE);
+            View permissionLink = permissionLinks.get(key);
+            if (permissionLink != null) { permissionLink.setVisibility(needsAction ? View.VISIBLE : View.GONE); }
+            int stateColor;
+            if (feedbackVisible) {
+                stateColor = feedbackError ? getColor(R.color.error) : ui.muted();
+            } else if (microphone) {
+                MicrophoneLease.Tone tone = MicrophoneProvider.summaryTone(this);
+                stateColor = tone == MicrophoneLease.Tone.ACTIVE ? ui.held()
+                        : tone == MicrophoneLease.Tone.NEUTRAL ? ui.muted() : ui.waiting();
+            } else {
+                stateColor = ui.waiting();
+            }
+            states.get(key).setTextColor(stateColor);
         }
         painting = false;
     }

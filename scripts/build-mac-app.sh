@@ -140,7 +140,29 @@ python3 "$ROOT/lib/test_remote_ops.py"
   "$ROOT/app/mac/UsageCountersTest.swift" \
   -o "$ROOT/build/.phone-station/usage-counters-test"
 "$ROOT/build/.phone-station/usage-counters-test"
+xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+  -framework CoreFoundation -framework CoreAudio \
+  "$ROOT/app/mac/microphone/Driver.c" "$ROOT/app/mac/microphone/PCMBuffer.c" \
+  "$ROOT/app/mac/microphone/DriverTest.c" \
+  -o "$ROOT/build/.phone-station/microphone-driver-test"
+"$ROOT/build/.phone-station/microphone-driver-test"
+"$SWIFTC" -parse-as-library -swift-version 5 "$ROOT/app/mac/StationLocalization.swift" -target "$TARGET" -sdk "$SDK" \
+  -framework CryptoKit \
+  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" \
+  "$ROOT/app/mac/PhoneRoster.swift" "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" \
+  "$ROOT/app/mac/MicrophonePhoneTest.swift" \
+  -o "$ROOT/build/.phone-station/microphone-phone-test"
+"$ROOT/build/.phone-station/microphone-phone-test"
+"$SWIFTC" -parse-as-library -swift-version 5 "$ROOT/app/mac/StationLocalization.swift" -target "$TARGET" -sdk "$SDK" \
+  -framework AppKit -framework CoreAudio -framework CryptoKit \
+  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" \
+  "$ROOT/app/mac/PhoneRoster.swift" "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" \
+  "$ROOT/app/mac/MicrophoneAudio.swift" "$ROOT/app/mac/MicrophoneSession.swift" \
+  "$ROOT/app/mac/MicrophoneSessionTest.swift" \
+  -o "$ROOT/build/.phone-station/microphone-session-test"
+"$ROOT/build/.phone-station/microphone-session-test"
 "$ROOT/lib/android/build.sh"
+"$ROOT/scripts/build-microphone-driver.sh"
 APP="$ROOT/build/.phone-station/手机工位.app"
 STAGING="$ROOT/build/.phone-station/.build-$$.app"
 CONTENTS="$STAGING/Contents"
@@ -154,10 +176,15 @@ cp -R "$ROOT/app/mac/en.lproj" "$ROOT/app/mac/zh-Hans.lproj" "$CONTENTS/Resource
 cp "$ROOT/README.md" "$RESOURCES/README.md"
 mkdir -p "$RESOURCES/licenses"
 cp "$ROOT/docs/licenses/"*.txt "$RESOURCES/licenses/"
-for name in connect.sh disconnect.sh status.sh mirror.sh record.sh screenshot.sh stay-awake.sh torch.sh mcp.sh pair-code.sh android.sh notify.sh shell.sh terminal.sh install-apk.sh; do
+for name in connect.sh disconnect.sh status.sh mirror.sh record.sh screenshot.sh stay-awake.sh torch.sh mcp.sh pair-code.sh android.sh notify.sh shell.sh terminal.sh install-apk.sh uninstall-microphone-driver.sh; do
   cp "$ROOT/scripts/$name" "$RESOURCES/scripts/$name"
 done
 cp "$ROOT/build/adb-keep.apk" "$RESOURCES/phone-app.apk"
+cp "$ROOT/build/.phone-station/PhoneStationMicrophone.pkg" "$RESOURCES/"
+mkdir -p "$RESOURCES/lib/microphone"
+GOOS=android GOARCH=arm64 CGO_ENABLED=0 "$GO" -C "$ROOT/lib/android/screen" build -trimpath -ldflags='-s -w' \
+  -o "$RESOURCES/lib/microphone/recorder" ./cmd/microphone
+cp "$ROOT/build/third_party/scrcpy/scrcpy-server-4.1" "$RESOURCES/lib/microphone/scrcpy-server.jar"
 cp "$ROOT/lib/common.sh" "$ROOT/lib/adb_mdns.py" "$ROOT/lib/torch.dex" "$ROOT/lib/torch_beat.py" "$RESOURCES/lib/"
 cp "$ROOT/lib/notify_mcp.py" "$ROOT/lib/remote_ops.py" "$ROOT/lib/remote_terminal.py" "$ROOT/lib/pair_qr.py" "$ROOT/lib/notify-sound.dex" "$RESOURCES/lib/"
 cp "$ROOT/build/.phone-station/phone-relay-gateway" "$RESOURCES/lib/phone-relay-gateway"
@@ -195,14 +222,14 @@ done
 "$SWIFTC" -parse-as-library -swift-version 5 \
   -target "$TARGET" -sdk "$SDK" \
   -framework SwiftUI -framework AppKit -framework ServiceManagement -framework QuartzCore \
-  -framework AVFoundation -framework ImageIO -framework UserNotifications \
+  -framework AVFoundation -framework ImageIO -framework UserNotifications -framework CoreAudio \
   "${test_sources[@]}" "$ROOT/app/mac/ConnectionStatusTest.swift" \
   -o "$CONNECTION_TEST"
 "$CONNECTION_TEST"
 "$SWIFTC" -parse-as-library -swift-version 5 -O \
   -target "$TARGET" -sdk "$SDK" \
   -framework SwiftUI -framework AppKit -framework ServiceManagement -framework QuartzCore \
-  -framework AVFoundation -framework ImageIO -framework UserNotifications \
+  -framework AVFoundation -framework ImageIO -framework UserNotifications -framework CoreAudio \
   "${sources[@]}" \
   -o "$CONTENTS/MacOS/PhoneStation"
 

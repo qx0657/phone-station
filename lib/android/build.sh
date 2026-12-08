@@ -89,6 +89,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/adbkeep/HealthStatus.java" \
   "$here/src/dev/phonestation/adbkeep/DeviceKeyReport.java" \
   "$here/src/dev/phonestation/adbkeep/NotificationSyncState.java" \
+  "$here/src/dev/phonestation/adbkeep/MicrophoneLease.java" \
   "$here/src/dev/phonestation/adbkeep/ClipboardMethods.java" \
   "$here/src/dev/phonestation/adbkeep/ShellRequest.java" \
   "$here/src/dev/phonestation/adbkeep/OperationJobs.java" \
@@ -159,7 +160,8 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/ClipboardStateTest.java" \
   "$here/test/HealthStatusTest.java" \
   "$here/test/DeviceKeyReportTest.java" \
-  "$here/test/NotificationSyncStateTest.java"
+  "$here/test/NotificationSyncStateTest.java" \
+  "$here/test/MicrophoneLeaseTest.java"
 java -cp "$work/policy" dev.phonestation.adbkeep.KeeperPolicyTest
 java -cp "$work/policy" dev.phonestation.adbkeep.WirelessControlTest
 java -cp "$work/policy" dev.phonestation.adbkeep.InstallRecoveryTest
@@ -209,6 +211,7 @@ java -cp "$work/policy" dev.phonestation.adbkeep.ClipboardStateTest
 java -cp "$work/policy" dev.phonestation.adbkeep.HealthStatusTest
 java -cp "$work/policy" dev.phonestation.adbkeep.DeviceKeyReportTest
 java -cp "$work/policy" dev.phonestation.adbkeep.NotificationSyncStateTest
+java -cp "$work/policy" dev.phonestation.adbkeep.MicrophoneLeaseTest
 
 print -r -- "打包资源…"
 "$bt/aapt2" compile --dir "$here/res" -o "$work/compiled.zip"

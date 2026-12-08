@@ -10,6 +10,7 @@ final class Station: ObservableObject {
     let link: LinkSession
     let screen: ScreenSession
     let torch: TorchSession
+    let microphone = MicrophoneSession()
     let files: RecentFilesSession
     let commands: CommandSession
     let login: LoginSession
@@ -71,6 +72,7 @@ final class Station: ObservableObject {
     }
 
     private var pageWatch = Set<AnyCancellable>()
+    private var lastLinkSerial: String?
 
     init() {
         let feedback = StationFeedback()
@@ -94,12 +96,14 @@ final class Station: ObservableObject {
 
     func startLocalEvents() { localEvents.start() }
     func stopLocalEvents() { localEvents.stop() }
+    func openMicrophoneSettingsOnPhone() { setup.openFeatures(serial: microphone.phoneForSettings) }
 
     // @Published publishes before storage changes. Rebind from didSet so the
     // visibility and page checks below use the new values.
     private func surfaceVisibilityChanged(opened: Bool) {
         bindPage()
         link.notePanel(surfaceVisible)
+        microphone.notePanel(panelVisible)
         if opened { refreshAdbFeaturesIfNeeded() }
     }
 
@@ -112,12 +116,12 @@ final class Station: ObservableObject {
         observe(link)
         observe(mcp)
         if panelVisible {
-            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files)
+            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
         }
         guard settingsOpen else { return }
         switch page {
         case .main:
-            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files)
+            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
         case .connection:
             observe(pairing); observe(setup)
         case .commands, .editCommand:
@@ -315,6 +319,10 @@ final class Station: ObservableObject {
         }
         link.onSerial = { [weak self] serial in
             guard let self else { return }
+            let recovered = serial != nil && self.lastLinkSerial == nil
+            self.lastLinkSerial = serial
+            self.microphone.notePhones(self.link.phones, preferred: PhoneRoster.remembered(defaults: .standard))
+            if recovered { self.microphone.noteLinkRecovered() }
             self.torch.noteSerial(serial)
             self.commands.noteSerial(serial)
             self.mcp.noteSerial(serial)
@@ -352,7 +360,10 @@ final class Station: ObservableObject {
             self?.link.noteGatewayLocal(online)
         }
         mcp.onPhonePaused = { [weak self] paused in
-            self?.link.notePhonePaused(paused)
+            guard let self else { return }
+            let wasPaused = self.link.phonePaused
+            self.link.notePhonePaused(paused)
+            if wasPaused && !paused { self.microphone.noteLinkRecovered() }
         }
         mcp.onRoute = { [weak self] in
             self?.localEvents.consider()

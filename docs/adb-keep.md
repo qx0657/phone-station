@@ -108,6 +108,8 @@ adb 或远程任一实际在线时，标题为正文色「电脑已连接」；�
 
 同时用 `appops set --uid` 授 `MANAGE_EXTERNAL_STORAGE`（所有文件访问）。`pm grant` 授不上这项。MCP服务怎么开、能碰到哪些路径，见 [mcp.md](mcp.md)。
 
+麦克风共享由「设置 → 功能管理 → 本地无线调试」的「允许电脑使用麦克风」控制。实际采集使用已配对 adb 的系统 Shell 录音权限。[收音与授权](microphone.md#收音与授权)
+
 同时把包名放进 `deviceidle` 白名单。这就是忽略电池优化。权限页上「电池优化」读 `PowerManager.isIgnoringBatteryOptimizations`。没放开时，点那一行会问要不要设为不受限制。清单里的 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 只为了能打开这个询问。
 
 精确闹钟用清单里的 `USE_EXACT_ALARM`。权限页读 `canScheduleExactAlarms`。没允许时，点那一行打开「闹钟和提醒」。

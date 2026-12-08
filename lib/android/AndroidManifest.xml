@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.phonestation.adbkeep"
-    android:versionCode="74"
-    android:versionName="74">
+    android:versionCode="76"
+    android:versionName="76">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -157,6 +157,7 @@
         </receiver>
 
         <receiver android:name=".FindPhoneStopReceiver" android:exported="false" />
+        <receiver android:name=".MicrophoneStopReceiver" android:exported="false" />
 
         <receiver
             android:name=".AlarmReceiver"
@@ -177,6 +178,12 @@
             android:authorities="dev.phonestation.adbkeep.pairphoto"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <provider
+            android:name=".MicrophoneProvider"
+            android:authorities="dev.phonestation.adbkeep.microphone"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

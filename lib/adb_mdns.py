@@ -289,6 +289,56 @@ class Service:
         self.ip, self.skipped = choose_ip(ips)
 
 
+def resolve_v4_matches(host: str, target_ip: str, timeout: float = 1.5) -> bool:
+    if re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host):
+        return host == target_ip
+    dns = Dns(["-G", "v4", host])
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline:
+            line = dns.readline(min(0.4, max(0.05, deadline - time.time())))
+            if line is None:
+                if dns.proc.poll() is not None:
+                    break
+                continue
+            if target_ip in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", line):
+                return True
+    finally:
+        dns.close()
+    return False
+
+
+def verify_endpoint(service: str, target_ip: str, target_port: int, timeout: float = 1.2) -> bool:
+    if target_port <= 0 or via_tun(target_ip):
+        return False
+    dns = Dns(["-B", service, "local"])
+    seen: set[str] = set()
+    deadline = time.time() + max(timeout, 0.2)
+    try:
+        while time.time() < deadline:
+            line = dns.readline(min(0.3, max(0.05, deadline - time.time())))
+            if line is None:
+                if dns.proc.poll() is not None:
+                    break
+                continue
+            if not re.search(r"\sAdd\s", line):
+                continue
+            name = instance_name(line, service)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            rem = max(0.25, deadline - time.time())
+            located = lookup(name, service, timeout=min(1.0, rem))
+            if not located or located[1] != target_port:
+                continue
+            rem = max(0.25, deadline - time.time())
+            if resolve_v4_matches(located[0], target_ip, timeout=min(1.0, rem)):
+                return True
+    finally:
+        dns.close()
+    return False
+
+
 def discover(service: str, timeout: float, name_contains: str | None = None) -> list[Service]:
     services: list[Service] = []
     for instance in browse_instances(service, timeout, name_contains):
@@ -446,6 +496,15 @@ def unique_serial(adb: str) -> int:
     return 0
 
 
+def redundant_wireless(group: list[Device]) -> list[Device]:
+    """同一台手机只清理多余的无线连接，不因 USB 在线而断开唯一的无线连接。"""
+    wireless = [device for device in group if device.wireless()]
+    if len(wireless) < 2:
+        return []
+    keep = prefer(wireless)
+    return [device for device in wireless if device.serial != keep.serial]
+
+
 def collapse(adb: str) -> int:
     for device in list_devices(adb):
         if device.state == "offline" and device.wireless():
@@ -453,12 +512,11 @@ def collapse(adb: str) -> int:
             disconnect(adb, device.serial)
 
     for group in online_groups(adb):
-        if len(group) < 2:
+        redundant = redundant_wireless(group)
+        if not redundant:
             continue
-        keep = prefer(group)
-        for device in group:
-            if device.serial == keep.serial:
-                continue
+        keep = prefer([device for device in group if device.wireless()])
+        for device in redundant:
             print(f"断开重复连接 {device.serial}，保留 {keep.serial}")
             disconnect(adb, device.serial)
 
@@ -490,6 +548,11 @@ def build_parser() -> argparse.ArgumentParser:
     wait.add_argument("kind", choices=("connect", "pairing"))
     wait.add_argument("name")
     wait.add_argument("timeout", nargs="?", type=float, default=30)
+
+    verified = sub.add_parser("verify")
+    verified.add_argument("ip")
+    verified.add_argument("port", type=int)
+    verified.add_argument("timeout", nargs="?", type=float, default=1.2)
 
     sub.add_parser("has-device")
     sub.add_parser("collapse")
@@ -558,6 +621,20 @@ def main(argv: list[str]) -> int:
         assert choose_group([phone_a, phone_b], "usb-b") == phone_b
         assert choose_group([phone_a, phone_b], "10.0.0.2:5555") == phone_a
         assert choose_group([phone_a, phone_b], "missing") is None
+        assert redundant_wireless(phone_a) == []
+        phone_dup = [
+            Device("usb-a", "device", {}),
+            Device("10.0.0.2:37001", "device", {}),
+            Device("adb-phone._adb-tls-connect._tcp", "device", {}),
+        ]
+        assert [d.serial for d in redundant_wireless(phone_dup)] == ["10.0.0.2:37001"]
+        phone_two_ip = [
+            Device("10.0.0.2:37001", "device", {}),
+            Device("10.0.0.2:37002", "device", {}),
+        ]
+        assert [d.serial for d in redundant_wireless(phone_two_ip)] == ["10.0.0.2:37002"]
+        assert resolve_v4_matches("192.168.0.103", "192.168.0.103", 0.1)
+        assert not resolve_v4_matches("192.168.0.104", "192.168.0.103", 0.1)
         assert not serial_token("bad serial")
         assert serial_token("usb-b")
         if _mdns_was_unset:
@@ -584,6 +661,8 @@ def main(argv: list[str]) -> int:
         return emit(discover(service_type(args.kind), args.timeout))
     if args.cmd == "wait":
         return emit(discover(service_type(args.kind), args.timeout, args.name))
+    if args.cmd == "verify":
+        return 0 if verify_endpoint(CONNECT, args.ip, args.port, args.timeout) else 1
     return 2
 
 

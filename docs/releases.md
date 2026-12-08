@@ -2,6 +2,20 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-08 手机麦克风完善（Mac 47 / Android 76 / 组件 2）
+
+Mac 47 与 Android 76 已从 main 未提交工作区构建并替换安装。旧 Mac 46 已校验归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261208-011808-da5b0990.zip`。Mac 47 安装目录整包摘要 `d0d69c48c6beb38bc84503d5303f9a42875c3460a2c63ee0005f4d677295db4b` 与构建清单一致，深层严格签名通过。Android 76 经本地无线 adb 保留数据升级，设备实际 `base.apk`、构建产物与 Mac 随包 APK 的 SHA-256 均为 `32806741a2cd91e35fde39be4cfffb5040a80c3c176ba2a9f3a76b626d9a41d0`，`FileMcpService` 与 `KeeperService` 均恢复为前台服务。替换 Mac 后旧 adb 连接呈 offline，经 `adb kill-server` 与已安装包的 `connect.sh` 恢复无线连接；App 与网关均从 `/Applications/手机工位.app` 运行，本地与远程 MCP 均在线，实际只读 `station_controls_status` 返回 PGT-AN20、Android 76，手机侧 `MicrophoneProvider` 状态为 `ready`。音频组件 2 安装包（SHA-256 `c67e4b16bea2e1cfd620ac62979202d28a6fb223f4990418fa65f7ca03f9bcf9`）已通过系统安装器打开，待用户完成管理员确认并重新加载 Core Audio 后生效；真机实测项（驱动 2 加载、USB/无线并存、模式切换停声与抑制外放对照、系统隐私静音、多应用共用、30 分钟延迟）待组件 2 就绪后验证。源码未提交或推送。回执位于 `build/.phone-station/deployments/microphone-47-76/`。
+
+## 2026-12-08 收音内容
+
+Mac 46 已替换安装。旧 Mac 45 已校验归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261208-001839-2f748b7d.zip`。安装目录整包摘要 `8358deb1a0a598acf1a32424c360723a0b3fe3927ca8d04496223d9e8b0a8da1` 与构建清单一致，深层严格签名通过。App 与网关都从 `/Applications/手机工位.app` 运行。替换后旧 adb 服务没有列出设备，已重启 adb 并用 mDNS 恢复无线连接。随后本地与远程 MCP 都在线，无线 adb 为 PGT-AN20。Android 仍是 75，音频组件未重装，系统仍列出「手机工位麦克风」。源码未提交或推送。抑制外放的实际效果尚未做对照实测。回执位于 `build/.phone-station/deployments/mac-46/`。
+
+## 2026-12-07 手机麦克风
+
+Mac 45、Android 75 和 Mac 麦克风组件 1 已在本机部署。旧 Mac 44 包已校验归档。已核对两端安装产物的摘要与签名，本地无线 adb 与远程 MCP 均实际返回 PGT-AN20、Android 应用 75。重新加载 Core Audio 后，系统列出了 48 kHz 单声道输入「手机工位麦克风」。
+
+该荣耀手机的无线调试 TLS 端口属性为空。Mac 45 已补充同一 IP 和端口的 mDNS 广播核验，完整 `scripts/check.sh` 通过。部署后用户反馈真机使用正常。锁屏收音、断线续用、多应用共用和延迟仍待分项验收。本地回执位于 `build/.phone-station/deployments/microphone-45-75/`。[实机验证记录](history/validation.md#2026-12-07-手机麦克风)
+
 ## 2026-10-25 远程终端输入回执修复
 
 Mac 43 已从 main 未提交工作区构建并替换安装。终端创建保留原 sessionId 作为链路操作编号，输入、读取、缩放和关闭使用各自操作编号，避免与创建回执冲突；Python 客户端兼容旧后台任务与 v2 直接返回的会话。丢失输入应答仍仅查询原序号，不重发。完整 `scripts/check.sh`（53 个 Java 测试、26 个 Swift 测试及 Mac 全量源码编译）、网关 Go race、Python 终端回归和 Mac 完整包构建通过。

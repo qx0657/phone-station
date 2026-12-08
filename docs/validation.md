@@ -1,6 +1,6 @@
 # 本机回归与验证范围
 
-运行 `./scripts/check.sh`。依赖 Python 3.10+、zsh、Go 1.23+、JDK 17+，完整 Mac 检查还需要 macOS 26 或更新 SDK。可通过 `DEVELOPER_DIR` 选择兼容的 Xcode / Command Line Tools，入口先核对 SDK；编译目标仍是 macOS 13，macOS 26 API 保留运行时可用性判断。CI 从运行器已安装的 Xcode 中选择兼容 SDK，不依赖默认旧版。允许通过 `JAVA_HOME` 指定 JDK；作者机器上未指定时使用已有的 Homebrew OpenJDK。`--core` 明确跳过 Swift，其余依赖仍需要。不自动安装工具。
+运行 `./scripts/check.sh`。依赖 Python 3.10+、zsh、Go 1.23+、JDK 17+，完整 Mac 检查还需要 macOS 26 或更新 SDK。可通过 `DEVELOPER_DIR` 选择兼容的 Xcode / Command Line Tools，入口先核对 SDK；编译目标仍是 macOS 13，macOS 26 API 保留运行时可用性判断。CI 从运行器已安装的 Xcode 中选择兼容 SDK，不依赖默认旧版。允许通过 `JAVA_HOME` 指定 JDK；作者机器上未指定时使用已有的 Homebrew OpenJDK。`--core` 跳过 Swift 和 Core Audio 驱动的检查，其余依赖仍需要。不自动安装工具。
 
 检查过程使用临时目录，包含：
 
@@ -10,6 +10,7 @@
 - `lib/android/test/*Test.java` 的全部纯 Java 回归，不需要 Android SDK。
 - 实际 Java WSS 客户端与 Go 中继的本机 TLS 联合验证，覆盖错误 SPKI、原操作执行与结果确认；证书、令牌、状态目录均为临时测试数据。Java-WebSocket 与 SLF4J 固定依赖首次从 Maven Central 获取并校验 SHA-256，缓存放在忽略的 `build/third_party/websocket/`，后续复用同摘要缓存。
 - Swift 测试与 Mac 全量源码编译。新增 `*Test.swift` 必须在 `lib/check.py` 登记依赖，漏登会失败。
+- 麦克风采集程序加入 Android/arm64 交叉编译，Android 侧加入租期与状态语义纯 Java 回归，Python 侧加入 USB/无线整理单测。完整 Mac 检查另运行无线选路、PCM 与会话状态机回归，以及模拟 Core Audio 宿主下的驱动输入、写入者隔离、并发缓冲压测、读者计数和断流淡出测试。[手机麦克风真机验证](microphone.md#验证)
 
 任何一步失败都会返回非零；完整检查不会因为缺工具而静默略过。`.github/workflows/check.yml` 在 push、pull request 或手动触发时执行同一命令，只授予仓库读取权限，不带部署凭据。Action 配置依据 [checkout](https://github.com/actions/checkout)、[setup-python](https://github.com/actions/setup-python)、[setup-java](https://github.com/actions/setup-java) 和 [setup-go](https://github.com/actions/setup-go) 官方说明。
 
@@ -26,6 +27,7 @@
 | 连接与 MCP 状态 | 仅本地、仅远程、双通道、单路故障、确认中；暂停／关闭覆盖旧在线状态，未配置且未使用的远程不报故障 |
 | 通知聚合 | 两个方向分别开启、全部关闭、单方向缺项、等待 Mac 接收；不能因另一方向正常而掩盖问题 |
 | 开关与恢复 | 缺权限仍保留选择，保存失败不报成功；暂停中修改与恢复、独立切换本地／远程不误改其他偏好 |
+| 手机麦克风 | 组件未加载、仅 USB 或远程、已授权但空闲、实际使用、手机撤销、同机无线重连、切换手机，以及原样收音与抑制外放的切换 |
 | 入口与反馈 | 从首页、设置、缺项提示和旧深链进入，处理后返回实际上一层并刷新；保存反馈紧邻操作，恢复不重放旧任务 |
 | Mac 窗口导航 | 标题与空白不触发返回；按钮提示实际目标，多层返回留在详情窗口；返回首页重新显示菜单栏面板且不自动跳入配对；红色关闭按钮与 ⌘W 不弹出首页；Esc 先取消弹窗，否则返回一层；异步旧页面事件不重新打开已关闭的窗口 |
 | 常驻通知 | 收起保留单路故障／确认提示，展开区分连接、MCP 可用性与保持选择；问题操作直达对应设置，正常状态没有无用按钮；主题／字号重建与划掉恢复不改变服务选择 |
