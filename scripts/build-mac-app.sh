@@ -162,6 +162,7 @@ xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
   -o "$ROOT/build/.phone-station/microphone-session-test"
 "$ROOT/build/.phone-station/microphone-session-test"
 "$ROOT/lib/android/build.sh"
+"$ROOT/lib/android/microphone/build.sh"
 "$ROOT/scripts/build-microphone-driver.sh"
 APP="$ROOT/build/.phone-station/手机工位.app"
 STAGING="$ROOT/build/.phone-station/.build-$$.app"
@@ -182,9 +183,7 @@ done
 cp "$ROOT/build/adb-keep.apk" "$RESOURCES/phone-app.apk"
 cp "$ROOT/build/.phone-station/PhoneStationMicrophone.pkg" "$RESOURCES/"
 mkdir -p "$RESOURCES/lib/microphone"
-GOOS=android GOARCH=arm64 CGO_ENABLED=0 "$GO" -C "$ROOT/lib/android/screen" build -trimpath -ldflags='-s -w' \
-  -o "$RESOURCES/lib/microphone/recorder" ./cmd/microphone
-cp "$ROOT/build/third_party/scrcpy/scrcpy-server-4.1" "$RESOURCES/lib/microphone/scrcpy-server.jar"
+cp "$ROOT/build/.phone-station/mic-agent.dex" "$RESOURCES/lib/microphone/mic-agent.dex"
 cp "$ROOT/lib/common.sh" "$ROOT/lib/adb_mdns.py" "$ROOT/lib/torch.dex" "$ROOT/lib/torch_beat.py" "$RESOURCES/lib/"
 cp "$ROOT/lib/notify_mcp.py" "$ROOT/lib/remote_ops.py" "$ROOT/lib/remote_terminal.py" "$ROOT/lib/pair_qr.py" "$ROOT/lib/notify-sound.dex" "$RESOURCES/lib/"
 cp "$ROOT/build/.phone-station/phone-relay-gateway" "$RESOURCES/lib/phone-relay-gateway"

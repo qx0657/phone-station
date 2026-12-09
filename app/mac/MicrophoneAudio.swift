@@ -142,12 +142,45 @@ final class MicrophoneAudio: MicrophoneAudioBridge {
 /// Serialized with stream replacement so a late read from an old adb connection
 /// cannot write sound into a newer microphone session.
 final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
-    enum Event { case receiving, stopped }
+    enum Event: Equatable, Sendable {
+        case identified(String)
+        case receiving
+        case failed(MicrophoneIssue)
+        case needsPrepare(String?)
+        case stopped
+    }
+
+    private enum LaunchSpec {
+        case prepared(target: MicrophonePhone.Target, agentPath: String)
+        case fast(target: MicrophonePhone.FastTarget, pinnedPhone: String?)
+
+        var adb: URL {
+            switch self {
+            case let .prepared(target, _): return target.adb
+            case let .fast(target, _): return target.adb
+            }
+        }
+
+        var shell: [String] {
+            switch self {
+            case let .prepared(target, _): return target.shell
+            case let .fast(target, _): return target.shell
+            }
+        }
+
+        func command(session: String, mode: MicrophoneCaptureMode) -> String? {
+            switch self {
+            case let .prepared(target, agentPath):
+                return MicrophonePhone.launchCommand(target: target, agentPath: agentPath, session: session, mode: mode)
+            case let .fast(target, pinnedPhone):
+                return target.launchCommand(pinnedPhone: pinnedPhone, session: session, mode: mode)
+            }
+        }
+    }
 
     private static let queue = DispatchQueue(label: "com.qx0657.phonestation.microphone", qos: .userInitiated)
     private static let logger = Logger(subsystem: "com.qx0657.phonestation", category: "microphone")
-    private let target: MicrophonePhone.Target
-    private let recorder: String
+    private let spec: LaunchSpec
     private let device: AudioObjectID
     private let mode: MicrophoneCaptureMode
     private let report: @Sendable (Event) -> Void
@@ -155,16 +188,29 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     private var input: FileHandle?
     private var reader: DispatchSourceRead?
     private var errorReader: DispatchSourceRead?
+    private var errorFD: Int32 = -1
     private var timer: DispatchSourceTimer?
     private var errorBytes = Data()
+    private var errorLineBuffer = Data()
+    private var phoneTiming: String?
+    private var identifiedPhoneID: String?
+    private var reportedIssue: MicrophoneIssue?
+    private var reportedNeedPrepare = false
     private var parser = MicrophonePCM()
     private var closed = false
     private var receiving = false
+    private var launchAt: UInt64 = 0
     private var lastFrame = DispatchTime.now()
 
     init(target: MicrophonePhone.Target, recorder: String, device: AudioObjectID, mode: MicrophoneCaptureMode, report: @escaping @Sendable (Event) -> Void) {
-        self.target = target
-        self.recorder = recorder
+        self.spec = .prepared(target: target, agentPath: recorder)
+        self.device = device
+        self.mode = mode
+        self.report = report
+    }
+
+    init(fastTarget: MicrophonePhone.FastTarget, pinnedPhone: String?, device: AudioObjectID, mode: MicrophoneCaptureMode, report: @escaping @Sendable (Event) -> Void) {
+        self.spec = .fast(target: fastTarget, pinnedPhone: pinnedPhone)
         self.device = device
         self.mode = mode
         self.report = report
@@ -181,7 +227,7 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     }
 
     private func launch() {
-        guard !closed, let arguments = MicrophoneCaptureMode.recorderArguments(session: MicrophonePhone.sessionID(), mode: mode) else {
+        guard !closed, let remoteCommand = spec.command(session: MicrophonePhone.sessionID(), mode: mode) else {
             finish(reason: "invalid arguments")
             return
         }
@@ -189,8 +235,8 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
         let stdin = Pipe()
         let stdout = Pipe()
         let stderr = Pipe()
-        task.executableURL = target.adb
-        task.arguments = target.shell + [target.verify + " && exec " + recorder + " " + arguments]
+        task.executableURL = spec.adb
+        task.arguments = spec.shell + [remoteCommand]
         task.environment = StationRunner.environment
         task.standardInput = stdin
         task.standardOutput = stdout
@@ -217,6 +263,7 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
         try? stderr.fileHandleForWriting.close()
         process = task
         input = stdin.fileHandleForWriting
+        launchAt = DispatchTime.now().uptimeNanoseconds
         lastFrame = .now()
 
         let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: Self.queue)
@@ -229,12 +276,15 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
         let errSource = DispatchSource.makeReadSource(fileDescriptor: errFD, queue: Self.queue)
         errSource.setEventHandler { [weak self] in self?.readError(from: errFD) }
         let errHandle = stderr.fileHandleForReading
+        self.errorFD = errFD
         errSource.setCancelHandler { try? errHandle.close() }
         errorReader = errSource
         errSource.resume()
 
+        heartbeat()
+        guard !closed else { return }
         let watchdog = DispatchSource.makeTimerSource(queue: Self.queue)
-        watchdog.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(100))
+        watchdog.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(100))
         watchdog.setEventHandler { [weak self] in self?.heartbeat() }
         timer = watchdog
         watchdog.resume()
@@ -255,7 +305,16 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
             for block in try parser.push(Data(buffer.prefix(count))) {
                 guard MicrophoneAudio.write(block, to: device) else { finish(reason: "driver rejected PCM"); return }
                 lastFrame = .now()
-                if !receiving { receiving = true; report(.receiving) }
+                if !receiving {
+                    receiving = true
+                    let ms = Int((DispatchTime.now().uptimeNanoseconds - launchAt) / 1_000_000)
+                    if let phoneTiming {
+                        Self.logger.notice("Microphone first frame in \(ms)ms (\(phoneTiming, privacy: .public))")
+                    } else {
+                        Self.logger.notice("Microphone first frame in \(ms)ms")
+                    }
+                    report(.receiving)
+                }
             }
         } catch { finish(reason: "invalid PCM stream") }
     }
@@ -263,10 +322,93 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     private func readError(from fd: Int32) {
         var buffer = Data(count: 512)
         let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-        guard count > 0 else { errorReader?.cancel(); errorReader = nil; return }
-        if errorBytes.count < 512 {
-            errorBytes.append(buffer.prefix(min(count, 512 - errorBytes.count)))
+        if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
+        guard count > 0 else {
+            flushErrorLineBuffer()
+            errorFD = -1
+            errorReader?.cancel()
+            errorReader = nil
+            return
         }
+        errorLineBuffer.append(buffer.prefix(count))
+        while let newline = errorLineBuffer.firstIndex(of: 0x0a) {
+            let lineData = errorLineBuffer.prefix(upTo: newline)
+            errorLineBuffer.removeSubrange(errorLineBuffer.startIndex...newline)
+            handleErrorLine(lineData)
+        }
+        if errorLineBuffer.count > 1024 {
+            flushErrorLineBuffer()
+        }
+    }
+
+    private func handleErrorLine(_ lineData: Data) {
+        let line = String(decoding: lineData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        if line.hasPrefix("timing ") {
+            phoneTiming = line
+            Self.logger.notice("Microphone phone startup \(line, privacy: .public)")
+            return
+        }
+        if line.hasPrefix("PS_ID:") {
+            let id = String(line.dropFirst("PS_ID:".count))
+            if MicrophonePhone.isValidPhoneID(id) {
+                identifiedPhoneID = id
+                report(.identified(id))
+            }
+            return
+        }
+        if line.hasPrefix("PS_ERR:") {
+            let code = String(line.dropFirst("PS_ERR:".count))
+            if code == "needPrepare" {
+                reportedNeedPrepare = true
+            } else if let issue = MicrophonePhone.parseAgentError(code) {
+                reportedIssue = issue
+            }
+            return
+        }
+        appendErrorSummary(line)
+    }
+
+    private func drainPendingError() {
+        let fd = errorFD
+        guard fd >= 0 else {
+            flushErrorLineBuffer()
+            return
+        }
+        var buffer = Data(count: 512)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count > 0 {
+                errorLineBuffer.append(buffer.prefix(count))
+                while let newline = errorLineBuffer.firstIndex(of: 0x0a) {
+                    let lineData = errorLineBuffer.prefix(upTo: newline)
+                    errorLineBuffer.removeSubrange(errorLineBuffer.startIndex...newline)
+                    handleErrorLine(lineData)
+                }
+                if errorLineBuffer.count > 1024 {
+                    flushErrorLineBuffer()
+                }
+            } else if count < 0 && errno == EINTR {
+                continue
+            } else {
+                break
+            }
+        }
+        flushErrorLineBuffer()
+    }
+
+    private func flushErrorLineBuffer() {
+        guard !errorLineBuffer.isEmpty else { return }
+        let trailing = errorLineBuffer
+        errorLineBuffer.removeAll(keepingCapacity: false)
+        handleErrorLine(trailing)
+    }
+
+    private func appendErrorSummary(_ line: String) {
+        guard errorBytes.count < 512 else { return }
+        let text = errorBytes.isEmpty ? line : "\n" + line
+        let encoded = Data(text.utf8)
+        errorBytes.append(encoded.prefix(min(encoded.count, 512 - errorBytes.count)))
     }
 
     private func heartbeat() {
@@ -285,8 +427,12 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     private func finish(notify: Bool = true, reason: String) {
         guard !closed else { return }
         closed = true
+        if notify {
+            drainPendingError()
+        }
         timer?.cancel(); timer = nil
         reader?.cancel(); reader = nil
+        errorFD = -1
         errorReader?.cancel(); errorReader = nil
         try? input?.close(); input = nil
         if let proc = process, proc.isRunning {
@@ -306,7 +452,13 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
             } else {
                 Self.logger.notice("Microphone capture stopped: \(reason, privacy: .public); stderr: \(stderrSummary, privacy: .public)")
             }
-            report(.stopped)
+            if reportedNeedPrepare {
+                report(.needsPrepare(identifiedPhoneID))
+            } else if let reportedIssue {
+                report(.failed(reportedIssue))
+            } else {
+                report(.stopped)
+            }
         }
     }
 }

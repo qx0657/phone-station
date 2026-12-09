@@ -36,9 +36,9 @@ Android 实际由已配对的无线 adb 以系统 Shell 身份（UID 2000）启�
 
 ## 音频路径
 
-Mac 根据现有设备选择查找已经在线的无线调试连接，只使用本机 adb 服务和直连局域网 IPv4 路由。依据手机型号、Android 版本、物理序列号和无线调试 TLS 端口核验。荣耀 PGT-AN20 的 `service.adb.tls.port` 可能为空，此时通过 `adb_mdns.py verify` 快速核对 `_adb-tls-connect._tcp` 广播与当前连接的 IP 和端口一致并做短期缓存。同一手机的 USB 和无线 adb 同时在线时，连接整理只清理多余的重复无线连接、保留唯一无线通道，麦克风使用该经过核验的无线连接。收音和授权会话都走本地无线 adb，独立于 MCP、Shizuku 和公网中继。
+Mac 根据现有设备选择查找已经在线的无线调试连接，只使用本机 adb 服务和直连局域网 IPv4 路由。依据手机型号、Android 版本、物理序列号和无线调试 TLS 端口核验；面板空闲查询在收到完整的手机状态答复后即返回，后台回收 `content` 退出耗时。荣耀 PGT-AN20 的 `service.adb.tls.port` 可能为空，此时在已选手机连上、链路恢复或 Mac 网络路径变化时提前用 `adb_mdns.py verify` 核对 `_adb-tls-connect._tcp` 广播并缓存（同端点并发核验自动合并，端点变化、网络变化、休眠唤醒或路由丢失时立即清空重验）。当目标无线端点的 mDNS 缓存已命中且应用打开输入时，Mac 在单条 `adb shell` 内联完成机型/系统/序列号/Wi-Fi 调试状态/多机锁定及 DEX 摘要校验并直接拉起单进程采集代理，省略独立的探针与准备往返；缓存缺失或版本更新时自动回退到上传校验流程。同一手机的 USB 和无线 adb 同时在线时，连接整理只清理多余的重复无线连接、保留唯一无线通道，麦克风使用该经过核验的无线连接。收音和授权会话都走本地无线 adb，独立于 MCP、Shizuku 和公网中继。
 
-Mac 随包携带采集程序和固定版本的 scrcpy-server 4.1。首次使用将两者上传到手机 Shell 持有的 `/data/local/tmp/phone-station-microphone/`，校验摘要后原子发布并清理旧缓存目录。采集程序接受 `mic` 或 `voice`：前者对应 scrcpy 的 `mic`，后者对应 `mic-voice-communication`，并在 Linux 下锁定 OS 线程以保证 `Pdeathsig` 不会因调度器回收线程误杀子进程。两种音源都回送 48 kHz 双声道 PCM16，采集程序按 10 毫秒音频块向 adb 输出。Mac 混成单声道，通过 Core Audio 自定义属性送入虚拟输入；驱动校验协议版本（组件 2 为 `psmv=2`）、拒绝非手机工位已挂载客户端和并发第二写入者，并用无锁序锁有界缓冲吸收 Wi-Fi 抖动、平滑淡入淡出及校正时钟漂移。手机工位在内存中处理音频样本，录音保存与通话上传由选用这支输入的应用管理。
+Mac 随包携带单进程 Android 15 采集代理 `mic-agent.dex`（[MicrophoneAgent.java](../lib/android/microphone/MicrophoneAgent.java)）。首次使用将其上传到手机 Shell 持有的 `/data/local/tmp/phone-station-microphone/`，校验 SHA-256 摘要后原子发布并清理旧缓存目录。代理在单个 `app_process`（UID 2000）内直接经 Binder 获取 `MicrophoneProvider` 租期管道、校验双向心跳，并通过 `AudioRecord` 采集 `MIC`（`mic`）或 `VOICE_COMMUNICATION`（`voice`）音源；读到首块 10 毫秒音频后在同一进程内经 Binder 完成 `ready` 确认，随即发出 `PSM1` 与 48 kHz 双声道 PCM16 音频块，同时将各阶段耗时写入 stderr 供 Mac 统一日志记录，避免串行启动多个 ART 进程。Mac 混成单声道，通过 Core Audio 自定义属性送入虚拟输入；驱动校验协议版本（组件 2 为 `psmv=2`）、拒绝非手机工位已挂载客户端和并发第二写入者，并用无锁序锁有界缓冲吸收 Wi-Fi 抖动、平滑淡入淡出及校正时钟漂移。手机工位在内存中处理音频样本，录音保存与通话上传由选用这支输入的应用管理。
 
 ## 验证
 

@@ -109,21 +109,7 @@ enum StationRunner {
         }
         let timedOut = finished.wait(timeout: deadline) == .timedOut
         if timedOut {
-            if isolatedGroup {
-                kill(-pid, SIGTERM)
-                let deadline = DispatchTime.now() + .seconds(2)
-                _ = finished.wait(timeout: deadline)
-                // The shell may exit before a TERM-resistant child. Continue
-                // checking the group even after the leader has been reaped.
-                while kill(-pid, 0) == 0 && DispatchTime.now() < deadline { usleep(20_000) }
-                if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) }
-            } else {
-                process.terminate()
-                if finished.wait(timeout: .now() + .seconds(2)) == .timedOut { kill(pid, SIGKILL) }
-            }
-            if process.isRunning {
-                _ = finished.wait(timeout: .now() + .seconds(2))
-            }
+            terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
         }
         try? writer.close()
         let output = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
@@ -131,6 +117,148 @@ enum StationRunner {
         return CommandResult(code: timedOut ? -1 : process.terminationStatus,
                              output: output.trimmingCharacters(in: .whitespacesAndNewlines),
                              timedOut: timedOut)
+    }
+
+    /// Reads combined stdout/stderr incrementally and returns as soon as `stopWhen`
+    /// accepts the accumulated output. When returning early, the child finishes on its
+    /// own in the background and is terminated only if it exceeds the cleanup deadline.
+    static func captureUntil(
+        _ executable: URL,
+        _ arguments: [String],
+        timeout: Int = 15,
+        maxBytes: Int = 65_536,
+        stopWhen: (String) -> Bool
+    ) -> CommandResult {
+        let outputPipe = Pipe()
+        let readHandle = outputPipe.fileHandleForReading
+        let writeHandle = outputPipe.fileHandleForWriting
+        let readFD = readHandle.fileDescriptor
+        let flags = fcntl(readFD, F_GETFL)
+        guard flags >= 0, fcntl(readFD, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            try? readHandle.close()
+            try? writeHandle.close()
+            return CommandResult(code: -1, output: "无法准备任务输出。", timedOut: false)
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = outputPipe
+        process.standardError = outputPipe
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do {
+            try process.run()
+        } catch {
+            try? readHandle.close()
+            try? writeHandle.close()
+            return CommandResult(code: -1, output: error.localizedDescription, timedOut: false)
+        }
+        UsageCounters.noteProcess(executable: executable, arguments: arguments)
+        try? writeHandle.close()
+        let pid = process.processIdentifier
+        let isolatedGroup = getpgid(pid) == pid && pid != getpgrp()
+        let deadline = DispatchTime.now() + .seconds(timeout)
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        var matched = false
+        var eof = false
+        while !matched && !eof {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadline.uptimeNanoseconds { break }
+            let remainingMs = Int32(min(Int64(Int32.max), Int64((deadline.uptimeNanoseconds - now + 999_999) / 1_000_000)))
+            var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, remainingMs)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if ready == 0 { continue }
+            while !matched && !eof {
+                let count = Darwin.read(readFD, &buffer, buffer.count)
+                if count > 0 {
+                    if data.count < maxBytes {
+                        data.append(contentsOf: buffer.prefix(min(count, maxBytes - data.count)))
+                    }
+                    if stopWhen(String(decoding: data, as: UTF8.self)) {
+                        matched = true
+                    }
+                } else if count == 0 {
+                    eof = true
+                } else if errno == EINTR {
+                    continue
+                } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                    break
+                } else {
+                    eof = true
+                }
+            }
+        }
+        let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if matched {
+            let graceSeconds = max(1, min(timeout, 2))
+            let cleanupDeadline = max(deadline, DispatchTime.now() + .seconds(graceSeconds))
+            DispatchQueue.global(qos: .utility).async {
+                var discard = [UInt8](repeating: 0, count: 4096)
+                var closed = false
+                while !closed {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    if now >= cleanupDeadline.uptimeNanoseconds { break }
+                    let remainingMs = Int32(min(Int64(Int32.max), Int64((cleanupDeadline.uptimeNanoseconds - now + 999_999) / 1_000_000)))
+                    var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+                    let ready = poll(&pfd, 1, remainingMs)
+                    if ready < 0 {
+                        if errno == EINTR { continue }
+                        break
+                    }
+                    if ready == 0 { break }
+                    while true {
+                        let count = Darwin.read(readFD, &discard, discard.count)
+                        if count > 0 { continue }
+                        if count == 0 { closed = true; break }
+                        if errno == EINTR { continue }
+                        if errno == EAGAIN || errno == EWOULDBLOCK { break }
+                        closed = true
+                        break
+                    }
+                }
+                if finished.wait(timeout: cleanupDeadline) == .timedOut {
+                    Self.terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+                }
+                try? readHandle.close()
+            }
+            return CommandResult(code: 0, output: output, timedOut: false)
+        }
+        if eof {
+            try? readHandle.close()
+            let timedOut = finished.wait(timeout: deadline) == .timedOut
+            if timedOut {
+                terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+            }
+            return CommandResult(code: timedOut ? -1 : process.terminationStatus, output: output, timedOut: timedOut)
+        }
+        terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+        try? readHandle.close()
+        return CommandResult(code: -1, output: output, timedOut: true)
+    }
+
+    private static func terminate(_ process: Process, pid: Int32, isolatedGroup: Bool, finished: DispatchSemaphore) {
+        if isolatedGroup {
+            kill(-pid, SIGTERM)
+            let grace = DispatchTime.now() + .seconds(2)
+            _ = finished.wait(timeout: grace)
+            // The shell may exit before a TERM-resistant child. Continue
+            // checking the group even after the leader has been reaped.
+            while kill(-pid, 0) == 0 && DispatchTime.now() < grace { usleep(20_000) }
+            if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) }
+        } else {
+            process.terminate()
+            if finished.wait(timeout: .now() + .seconds(2)) == .timedOut { kill(pid, SIGKILL) }
+        }
+        if process.isRunning {
+            _ = finished.wait(timeout: .now() + .seconds(2))
+        }
     }
 
     static func scriptResult(_ name: String, _ arguments: [String] = [], timeout: Int = 30,

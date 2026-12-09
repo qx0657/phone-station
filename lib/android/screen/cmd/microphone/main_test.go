@@ -4,6 +4,12 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -109,4 +115,79 @@ func TestPulseLeaseEndsOnDisconnectOrSilence(t *testing.T) {
 		_ = read.Close()
 		_ = write.Close()
 	}
+}
+
+func TestConfirmReadyReturnsBeforeProcessExit(t *testing.T) {
+	start := time.Now()
+	err := confirmReady(context.Background(), func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "printf '%s\\n' '"+readyReply+"'; sleep 1.2")
+	}, readyReply, 2*time.Second, 2*time.Second)
+	if err != nil {
+		t.Fatalf("confirmReady failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 600*time.Millisecond {
+		t.Fatalf("confirmReady waited %v for slow process exit", elapsed)
+	}
+}
+
+func TestConfirmReadyKillsHungChildAfterGrace(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	err := confirmReady(context.Background(), func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "/bin/sh", "-c",
+			`echo $$ > "$1"; printf '%s\n' "$2"; exec sleep 20`,
+			"hung", pidFile, readyReply)
+	}, readyReply, 2*time.Second, 150*time.Millisecond)
+	if err != nil {
+		t.Fatalf("confirmReady failed: %v", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read pid file: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse pid: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatalf("hung child pid %d survived grace deadline", pid)
+}
+
+func TestConfirmReadyRejectsDeniedOrTimeout(t *testing.T) {
+	t.Run("denied status", func(t *testing.T) {
+		err := confirmReady(context.Background(), func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "printf 'Result: Bundle[{phone_station_microphone=busy}]\\n'")
+		}, readyReply, time.Second, time.Second)
+		if err == nil {
+			t.Fatal("expected error for busy reply")
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		start := time.Now()
+		err := confirmReady(context.Background(), func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "exec sleep 10")
+		}, readyReply, 150*time.Millisecond, time.Second)
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("timeout took too long: %v", elapsed)
+		}
+	})
+	t.Run("canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(80*time.Millisecond, cancel)
+		err := confirmReady(ctx, func(cmdCtx context.Context) *exec.Cmd {
+			return exec.CommandContext(cmdCtx, "/bin/sh", "-c", "exec sleep 10")
+		}, readyReply, 2*time.Second, time.Second)
+		if err == nil {
+			t.Fatal("expected cancel error")
+		}
+	})
 }

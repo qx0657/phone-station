@@ -108,29 +108,74 @@ enum MicrophonePhone {
         }
     }
 
+    static let agentFileName = "mic-agent.dex"
+
+    struct FastTarget: Equatable {
+        let adb: URL
+        let serial: String
+        let address: Address
+        let agentDirectory: String
+        let agentDigest: String
+
+        var shell: [String] { ["-s", serial, "shell", "-e", "none", "-T"] }
+
+        func target(phoneID: String) -> Target {
+            Target(adb: adb, serial: serial, phoneID: phoneID, address: address, advertised: true)
+        }
+
+        func launchCommand(pinnedPhone: String?, session: String, mode: MicrophoneCaptureMode) -> String? {
+            guard let arguments = MicrophoneCaptureMode.recorderArguments(session: session, mode: mode) else { return nil }
+            let agentPath = agentDirectory + "/" + MicrophonePhone.agentFileName
+            var pinGuard = ""
+            if let pinnedPhone {
+                guard MicrophonePhone.isValidPhoneID(pinnedPhone) else { return nil }
+                pinGuard = "if [ \"$id\" != \(pinnedPhone) ]; then echo 'PS_ERR:otherPhone' >&2; exit 41; fi; "
+            }
+            let verifyDex = "test -r \(agentPath) && (cd \(agentDirectory) && printf '%s  \(MicrophonePhone.agentFileName)\\n' '\(agentDigest)' | sha256sum -c - >/dev/null)"
+            return "m=$(getprop ro.product.model); s=$(getprop ro.build.version.sdk); id=$(getprop ro.serialno); " +
+                "p=$(getprop service.adb.tls.port); w=$(settings get global adb_wifi_enabled); " +
+                "case \"$m\" in PGT-AN20|PGT_AN20) ;; *) echo 'PS_ERR:unsupported' >&2; exit 41 ;; esac; " +
+                "if [ \"$s\" != 35 ]; then echo 'PS_ERR:unsupported' >&2; exit 41; fi; " +
+                "case \"$id\" in ''|unknown|*[!A-Za-z0-9_.-]*) echo 'PS_ERR:wireless' >&2; exit 41 ;; esac; " +
+                "if [ \"$w\" != 1 ] || ([ \"$p\" != \(address.port) ] && [ -n \"$p\" ]); then echo 'PS_ERR:wireless' >&2; exit 41; fi; " +
+                pinGuard +
+                "echo \"PS_ID:$id\" >&2; " +
+                "if ! (\(verifyDex)); then echo 'PS_ERR:needPrepare' >&2; exit 42; fi; " +
+                "exec env CLASSPATH=\(agentPath) /system/bin/app_process / MicrophoneAgent \(arguments)"
+        }
+    }
+
     struct Probe {
         let target: Target
         let issue: MicrophoneIssue?
+        let probeMs: Int
+        let mdnsMs: Int
+        let mdnsCached: Bool
+
+        init(target: Target, issue: MicrophoneIssue?, probeMs: Int = 0, mdnsMs: Int = 0, mdnsCached: Bool = false) {
+            self.target = target
+            self.issue = issue
+            self.probeMs = probeMs
+            self.mdnsMs = mdnsMs
+            self.mdnsCached = mdnsCached
+        }
     }
 
     final class AdvertisementCache: @unchecked Sendable {
         private let lock = NSLock()
         private var verified: [Address: Date] = [:]
+        private var inFlight: [Address: (generation: UInt64, waiters: [DispatchSemaphore])] = [:]
+        private var generation: UInt64 = 0
         private let ttl: TimeInterval
 
-        init(ttl: TimeInterval = 60) {
+        init(ttl: TimeInterval = 1800) {
             self.ttl = ttl
         }
 
         func contains(_ address: Address, now: Date = Date()) -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            guard let expires = verified[address] else { return false }
-            if expires <= now {
-                verified.removeValue(forKey: address)
-                return false
-            }
-            return true
+            return isFreshLocked(address, now: now)
         }
 
         func remember(_ address: Address, now: Date = Date()) {
@@ -141,15 +186,113 @@ enum MicrophonePhone {
 
         func clear() {
             lock.lock()
-            defer { lock.unlock() }
+            generation &+= 1
             verified.removeAll()
+            let pending = inFlight.values.flatMap(\.waiters)
+            inFlight.removeAll()
+            lock.unlock()
+            for waiter in pending { waiter.signal() }
+        }
+
+        /// Verifies `address` with at most one in-flight lookup per endpoint.
+        /// If `clear()` occurs while a lookup is running, stale results are not cached
+        /// and concurrent waiters re-check against the new generation.
+        func verify(_ address: Address, now: () -> Date = Date.init, check: () -> Bool) -> Bool {
+            while true {
+                lock.lock()
+                if isFreshLocked(address, now: now()) {
+                    lock.unlock()
+                    return true
+                }
+                let currentGen = generation
+                if var entry = inFlight[address], entry.generation == currentGen {
+                    let semaphore = DispatchSemaphore(value: 0)
+                    entry.waiters.append(semaphore)
+                    inFlight[address] = entry
+                    lock.unlock()
+                    semaphore.wait()
+                    lock.lock()
+                    let fresh = isFreshLocked(address, now: now())
+                    let genChanged = generation != currentGen
+                    lock.unlock()
+                    if fresh { return true }
+                    if !genChanged { return false }
+                    continue
+                }
+                inFlight[address] = (generation: currentGen, waiters: [])
+                lock.unlock()
+
+                let ok = check()
+
+                lock.lock()
+                let sameGen = generation == currentGen
+                if ok && sameGen {
+                    verified[address] = now().addingTimeInterval(ttl)
+                }
+                let waiters = (inFlight[address]?.generation == currentGen)
+                    ? (inFlight.removeValue(forKey: address)?.waiters ?? [])
+                    : []
+                lock.unlock()
+                for waiter in waiters { waiter.signal() }
+                return ok && sameGen
+            }
+        }
+
+        private func isFreshLocked(_ address: Address, now: Date) -> Bool {
+            guard let expires = verified[address] else { return false }
+            if expires <= now {
+                verified.removeValue(forKey: address)
+                return false
+            }
+            return true
         }
     }
 
-    private static let verifiedAds = AdvertisementCache(ttl: 60)
+    private static let verifiedAds = AdvertisementCache(ttl: 1800)
+
+    private static let knownProbeStatuses: Set<String> = [
+        "Result: Bundle[{phone_station_microphone=ready}]",
+        "Result: Bundle[{phone_station_microphone=busy}]",
+        "Result: Bundle[{phone_station_microphone=disabled}]",
+        "Result: Bundle[{phone_station_microphone=paused}]",
+        "Result: Bundle[{phone_station_microphone=muted}]",
+        "Result: Bundle[{phone_station_microphone=wireless}]",
+        "Result: Bundle[{phone_station_microphone=unsupported}]",
+    ]
+
+    private static func splitLines(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+    }
+
+    static func hasCompleteProbeReply(_ output: String) -> Bool {
+        let lines = splitLines(output)
+        guard lines.count >= 6 else { return false }
+        return knownProbeStatuses.contains(lines[4].trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     static func clearAdvertisementCache() {
         verifiedAds.clear()
+    }
+
+    static func prewarm(_ aliases: [String]) {
+        for serial in aliases {
+            guard case let .address(address) = Transport(serial) else { continue }
+            guard reachable(address) else { continue }
+            if verifiedAds.contains(address) { return }
+            let start = DispatchTime.now().uptimeNanoseconds
+            let ok = verifiedAds.verify(address) {
+                verifyAdvertisement(address) || discover().contains(where: { $0.address == address })
+            }
+            let ms = elapsedMs(since: start)
+            logger.notice("Microphone mDNS prewarm for \(address.ip, privacy: .public):\(address.port, privacy: .public) \(ok ? "ready" : "missed", privacy: .public) (\(ms)ms)")
+            if ok { return }
+        }
+    }
+
+    private static func elapsedMs(since start: UInt64) -> Int {
+        Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }
 
     static func candidates(_ phones: [PhoneRoster.Seat], preferred: String?) -> Result<[String], MicrophoneIssue> {
@@ -182,16 +325,59 @@ enum MicrophonePhone {
         return true
     }
 
+    static func isValidPhoneID(_ phoneID: String) -> Bool {
+        !phoneID.isEmpty && phoneID != "unknown" && phoneID.utf8.count <= 128 &&
+            phoneID.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.-".contains($0)) }
+    }
+
+    static func parseAgentError(_ code: String) -> MicrophoneIssue? {
+        switch code {
+        case "disabled": return .disabled
+        case "paused": return .paused
+        case "muted": return .muted
+        case "busy": return .inUse
+        case "wireless": return .wireless
+        case "unsupported": return .unsupported
+        case "updatePhone": return .updatePhone
+        case "otherPhone": return .otherPhone
+        case "unavailable": return .unavailable
+        default: return nil
+        }
+    }
+
+    static func launchCommand(target: Target, agentPath: String, session: String, mode: MicrophoneCaptureMode) -> String? {
+        guard let arguments = MicrophoneCaptureMode.recorderArguments(session: session, mode: mode) else { return nil }
+        return target.verify + " && exec env CLASSPATH=" + agentPath + " /system/bin/app_process / MicrophoneAgent " + arguments
+    }
+
+    static func fastTarget(_ aliases: [String]) -> FastTarget? {
+        guard let asset = agentAsset,
+              let endpoint = AdbDeviceStream.Endpoint.configured(StationRunner.environment),
+              ["127.0.0.1", "localhost", "::1"].contains(endpoint.host),
+              let adb = StationRunner.executable("adb") else { return nil }
+        for serial in aliases {
+            guard case let .address(address) = Transport(serial) else { continue }
+            guard verifiedAds.contains(address), reachable(address) else { continue }
+            return FastTarget(
+                adb: adb,
+                serial: serial,
+                address: address,
+                agentDirectory: cache + "/" + asset.digest,
+                agentDigest: asset.digest
+            )
+        }
+        return nil
+    }
+
     static func readProbe(_ output: String, port: UInt16, advertised: Bool = false) throws -> (String, MicrophoneIssue?) {
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLines(output)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard lines.count >= 4 else { throw MicrophoneIssue.wireless }
         guard lines[0].replacingOccurrences(of: "_", with: "-") == "PGT-AN20", lines[1] == "35" else {
             throw MicrophoneIssue.unsupported
         }
         let phoneID = lines[2]
-        guard !phoneID.isEmpty, phoneID != "unknown", phoneID.utf8.count <= 128,
-              phoneID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_.-".contains($0)) }),
+        guard isValidPhoneID(phoneID),
               UInt16(lines[3]) == port || (advertised && lines[3].isEmpty) else { throw MicrophoneIssue.wireless }
         let status = lines.dropFirst(4).first
         switch status {
@@ -234,29 +420,42 @@ enum MicrophonePhone {
                 namedAdvertisement = true
             }
             guard reachable(address) else { continue }
-            let probe = StationRunner.capture(adb, ["-s", serial, "shell", "-n", "-T",
-                "getprop ro.product.model; getprop ro.build.version.sdk; getprop ro.serialno; getprop service.adb.tls.port; " +
-                "content call --uri \(authority) --method status"], timeout: 3)
+            let probeStart = DispatchTime.now().uptimeNanoseconds
+            let probe = StationRunner.captureUntil(
+                adb,
+                ["-s", serial, "shell", "-n", "-T",
+                 "getprop ro.product.model; getprop ro.build.version.sdk; getprop ro.serialno; getprop service.adb.tls.port; " +
+                 "content call --uri \(authority) --method status"],
+                timeout: 3,
+                stopWhen: hasCompleteProbeReply
+            )
+            let probeMs = elapsedMs(since: probeStart)
             if probe.timedOut {
-                logger.notice("Microphone probe timed out for \(serial, privacy: .public)")
+                logger.notice("Microphone probe timed out for \(serial, privacy: .public) after \(probeMs)ms")
                 continue
             }
             // Some Android builds (including PGT-AN20) leave the TLS port
             // property empty. Require the exact endpoint's TLS advertisement.
-            let lines = probe.output.split(separator: "\n", omittingEmptySubsequences: false)
+            let lines = splitLines(probe.output)
             let needsAdvertisement = lines.count >= 4 && lines[3].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let advertised: Bool
+            var mdnsMs = 0
+            var mdnsCached = false
             if namedAdvertisement {
                 advertised = true
             } else if needsAdvertisement {
                 if verifiedAds.contains(address) {
                     advertised = true
-                } else if verifyAdvertisement(address) || announced().contains(where: { $0.address == address }) {
-                    verifiedAds.remember(address)
-                    advertised = true
+                    mdnsCached = true
                 } else {
-                    logger.notice("mDNS TLS endpoint check missed \(address.ip, privacy: .public):\(address.port, privacy: .public)")
-                    advertised = false
+                    let mdnsStart = DispatchTime.now().uptimeNanoseconds
+                    advertised = verifiedAds.verify(address) {
+                        verifyAdvertisement(address) || announced().contains(where: { $0.address == address })
+                    }
+                    mdnsMs = elapsedMs(since: mdnsStart)
+                    if !advertised {
+                        logger.notice("mDNS TLS endpoint check missed \(address.ip, privacy: .public):\(address.port, privacy: .public) (\(mdnsMs)ms)")
+                    }
                 }
             } else {
                 advertised = false
@@ -264,7 +463,8 @@ enum MicrophonePhone {
             do {
                 let (phoneID, issue) = try readProbe(probe.output, port: address.port, advertised: advertised)
                 return Probe(target: Target(adb: adb, serial: serial, phoneID: phoneID, address: address,
-                                            advertised: advertised), issue: issue)
+                                            advertised: advertised),
+                             issue: issue, probeMs: probeMs, mdnsMs: mdnsMs, mdnsCached: mdnsCached)
             } catch let issue as MicrophoneIssue {
                 failure = issue
             }
@@ -317,24 +517,23 @@ enum MicrophonePhone {
         }
     }
 
-    private static let assets: [Asset]? = {
+    private static let agentAsset: Asset? = {
         guard let directory = Bundle.main.resourceURL?.appendingPathComponent("phone-station/lib/microphone") else { return nil }
-        return try? [Asset(directory, "recorder"), Asset(directory, "scrcpy-server.jar")]
+        return try? Asset(directory, agentFileName)
     }()
 
-    // Shell-owned cache. Each file is published by rename after checking both
-    // digests. A later use rechecks the pair, including after a partial upload.
+    // Shell-owned cache. The DEX is published by atomic rename after verifying its
+    // SHA-256 digest. A later use rechecks the digest, including after a partial upload.
     static func prepare(_ target: Target) throws -> String {
-        guard let assets else { throw MicrophoneIssue.missingAssets }
-        let directory = cache + "/" + assets.map(\.digest).joined(separator: "-")
-        let checksums = assets.map { "\($0.digest)  \($0.remoteName)" }.joined(separator: "\\n")
-        let verifyFiles = "printf '%b\\n' '\(checksums)' | sha256sum -c - >/dev/null"
-        let probe = "test -x \(directory)/recorder && test -r \(directory)/scrcpy-server.jar && " +
-            "(cd \(directory) && \(verifyFiles))"
+        guard let asset = agentAsset else { throw MicrophoneIssue.missingAssets }
+        let directory = cache + "/" + asset.digest
+        let agentPath = directory + "/" + asset.remoteName
+        let verifyFile = "printf '%s  \(asset.remoteName)\\n' '\(asset.digest)' | sha256sum -c - >/dev/null"
+        let probe = "test -r \(agentPath) && (cd \(directory) && \(verifyFile))"
         func shell(_ command: String, timeout: Int = 3) -> CommandResult {
             StationRunner.capture(target.adb, target.shell + [target.verify + " && " + command], timeout: timeout)
         }
-        if shell(probe).succeeded { return directory + "/recorder" }
+        if shell(probe).succeeded { return agentPath }
         let stage = cache + "/.incoming-" + sessionID()
         guard shell("umask 077 && mkdir -p \(cache) && chmod 700 \(cache) && mkdir \(stage)").succeeded else {
             throw MicrophoneIssue.unavailable
@@ -342,22 +541,20 @@ enum MicrophonePhone {
         var installed = false
         defer {
             if !installed {
-                _ = shell("rm -f \(stage)/recorder \(stage)/scrcpy-server.jar && rmdir \(stage)")
+                _ = shell("rm -f \(stage)/\(asset.remoteName) && rmdir \(stage)")
             }
         }
-        for asset in assets {
-            let result = StationRunner.capture(target.adb,
-                ["-s", target.serial, "push", asset.local.path, stage + "/" + asset.remoteName], timeout: 10)
-            guard result.succeeded else { throw MicrophoneIssue.unavailable }
-        }
+        let result = StationRunner.capture(target.adb,
+            ["-s", target.serial, "push", asset.local.path, stage + "/" + asset.remoteName], timeout: 10)
+        guard result.succeeded else { throw MicrophoneIssue.unavailable }
         let prune = "for old in \(cache)/* \(cache)/.incoming-*; do [ \"$old\" = \"\(directory)\" ] || [ ! -e \"$old\" ] || rm -rf \"$old\"; done"
-        let publish = "(cd \(stage) && \(verifyFiles)) && " +
-            "chmod 500 \(stage)/recorder && chmod 400 \(stage)/scrcpy-server.jar && " +
-            "umask 077 && mkdir -p \(directory) && mv -f \(stage)/recorder \(directory)/recorder && " +
-            "mv -f \(stage)/scrcpy-server.jar \(directory)/scrcpy-server.jar && rmdir \(stage) && \(probe) && (\(prune) || true)"
+        let publish = "(cd \(stage) && \(verifyFile)) && " +
+            "chmod 400 \(stage)/\(asset.remoteName) && " +
+            "umask 077 && mkdir -p \(directory) && mv -f \(stage)/\(asset.remoteName) \(agentPath) && " +
+            "rmdir \(stage) && \(probe) && (\(prune) || true)"
         guard shell(publish, timeout: 5).succeeded else { throw MicrophoneIssue.unavailable }
         installed = true
-        return directory + "/recorder"
+        return agentPath
     }
 
     static func sessionID() -> String {

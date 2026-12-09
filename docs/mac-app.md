@@ -56,7 +56,7 @@ Mac 33 起，设备变化由 App 内的 adb smart socket（`host:track-devices-l
 
 ## 麦克风组件
 
-`scripts/build-mac-app.sh` 另外生成 `build/.phone-station/PhoneStationMicrophone.pkg`，并在 Mac App 的 Resources 放入一份。随包的 Android arm64 采集程序和 scrcpy-server 4.1 由 Mac App 通过无线 adb 启动。菜单里的收音内容作为采集参数传给这个程序，音频组件仍是同一支输入。已安装的 App 可以直接从「手机控制 → 安装音频组件」打开软件包。
+`scripts/build-mac-app.sh` 另外生成 `build/.phone-station/PhoneStationMicrophone.pkg`，并在 Mac App 的 Resources 放入一份。随包的单进程 Android 采集代理 `mic-agent.dex` 由 Mac App 通过无线 adb 启动。菜单里的收音内容作为采集参数传给这个代理，音频组件仍是同一支输入。已安装的 App 可以直接从「手机控制 → 安装音频组件」打开软件包。
 
 `scripts/build-microphone-driver.sh` 可单独构建 arm64 与 x86_64 通用的 Core Audio 组件（随包带中英本地化设备名）。安装器经管理员确认后写入 `/Library/Audio/Plug-Ins/HAL/PhoneStationMicrophone.driver`。以「系统设置 → 声音 → 输入」出现「手机工位麦克风」（英文系统为 `Phone Station Microphone`）确认加载，若安装后还未出现，重启 Mac。组件通过协议版本属性 `psmv` 与 App 核对兼容性；若装有旧版组件，Mac 面板会提示更新并提供安装入口。要移除组件，用 `sudo ./scripts/uninstall-microphone-driver.sh`（或已安装应用内 `Resources/phone-station/scripts/uninstall-microphone-driver.sh`）并重启 Mac。[麦克风使用与权限](microphone.md)
 

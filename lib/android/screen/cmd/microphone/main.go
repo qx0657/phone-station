@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -20,7 +21,10 @@ import (
 	"time"
 )
 
-const authority = "content://dev.phonestation.adbkeep.microphone"
+const (
+	authority  = "content://dev.phonestation.adbkeep.microphone"
+	readyReply = "Result: Bundle[{phone_station_microphone=ready}]"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -64,6 +68,7 @@ func run(parent context.Context, id, source string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	start := time.Now()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	desktopReady := watchPulses(ctx, cancel, os.Stdin, 4*time.Second)
@@ -86,12 +91,14 @@ func run(parent context.Context, id, source string) error {
 			return ctx.Err()
 		}
 	}
+	leaseElapsed := time.Since(start)
 
 	var random [4]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
 	}
 	scid := fmt.Sprintf("%08x", binary.BigEndian.Uint32(random[:])&0x7fffffff)
+	socketStart := time.Now()
 	recorder := child(ctx, "/system/bin/app_process", "/", "com.genymobile.scrcpy.Server", "4.1", "scid="+scid,
 		"video=false", "control=false", "audio=true", "audio_source="+source, "audio_codec=raw",
 		"tunnel_forward=true", "send_dummy_byte=false", "send_device_meta=false",
@@ -109,18 +116,101 @@ func run(parent context.Context, id, source string) error {
 		return err
 	}
 	endStartup()
+	socketElapsed := time.Since(socketStart)
 	defer socket.Close()
 	stopRead := context.AfterFunc(ctx, func() { _ = socket.Close() })
 	defer stopRead()
+	firstBlockStart := time.Now()
 	return copyAudio(socket, os.Stdout, func() error {
-		readyCtx, endReady := context.WithTimeout(ctx, 2*time.Second)
-		defer endReady()
-		ready, err := child(readyCtx, "/system/bin/content", "call", "--uri", authority, "--method", "ready", "--arg", id).Output()
-		if err != nil || strings.TrimSpace(string(ready)) != "Result: Bundle[{phone_station_microphone=ready}]" {
-			return fmt.Errorf("phone denied microphone lease")
+		firstBlockElapsed := time.Since(firstBlockStart)
+		readyStart := time.Now()
+		err := confirmReady(ctx, func(cmdCtx context.Context) *exec.Cmd {
+			return child(cmdCtx, "/system/bin/content", "call", "--uri", authority, "--method", "ready", "--arg", id)
+		}, readyReply, 2*time.Second, 2*time.Second)
+		if err != nil {
+			return err
 		}
+		readyElapsed := time.Since(readyStart)
+		fmt.Fprintf(os.Stderr, "timing lease_ms=%d socket_ms=%d first_block_ms=%d ready_ms=%d total_ms=%d\n",
+			leaseElapsed.Milliseconds(),
+			socketElapsed.Milliseconds(),
+			firstBlockElapsed.Milliseconds(),
+			readyElapsed.Milliseconds(),
+			time.Since(start).Milliseconds())
 		return nil
 	})
+}
+
+// confirmReady starts a command on the caller's OS thread (preserving Linux
+// Pdeathsig) and returns as soon as the first output line matches expected.
+// The child exits naturally in the background and is killed only if it exceeds
+// grace or if ctx is canceled.
+func confirmReady(ctx context.Context, start func(context.Context) *exec.Cmd, expected string, timeout, grace time.Duration) error {
+	cmdCtx, cmdCancel := context.WithCancel(ctx)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		cmdCancel()
+		return err
+	}
+	cmd := start(cmdCtx)
+	cmd.Stdout = pw
+	if err := cmd.Start(); err != nil {
+		cmdCancel()
+		_ = pr.Close()
+		_ = pw.Close()
+		return err
+	}
+	_ = pw.Close()
+
+	type lineResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan lineResult, 1)
+	go func() {
+		reader := bufio.NewReader(io.LimitReader(pr, 64*1024))
+		line, err := reader.ReadString('\n')
+		ch <- lineResult{line: line, err: err}
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case res := <-ch:
+		if (res.err == nil || res.err == io.EOF) && strings.TrimSpace(res.line) == expected {
+			go func() {
+				defer cmdCancel()
+				if grace > 0 {
+					_ = pr.SetReadDeadline(time.Now().Add(grace))
+					killTimer := time.AfterFunc(grace, cmdCancel)
+					defer killTimer.Stop()
+				}
+				if _, err := io.Copy(io.Discard, pr); err != nil {
+					cmdCancel()
+				}
+				_ = pr.Close()
+				_ = cmd.Wait()
+			}()
+			return nil
+		}
+		cmdCancel()
+		_ = pr.Close()
+		stopChild(cmd)
+		return fmt.Errorf("phone denied microphone lease")
+	case <-timer.C:
+		cmdCancel()
+		_ = pr.Close()
+		stopChild(cmd)
+		<-ch
+		return fmt.Errorf("phone denied microphone lease")
+	case <-ctx.Done():
+		cmdCancel()
+		_ = pr.Close()
+		stopChild(cmd)
+		<-ch
+		return ctx.Err()
+	}
 }
 
 func releaseLease(id string) {
@@ -192,7 +282,7 @@ func openRecorder(ctx context.Context, name string) (net.Conn, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(30 * time.Millisecond):
+		case <-time.After(15 * time.Millisecond):
 		}
 	}
 }

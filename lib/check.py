@@ -186,7 +186,10 @@ def main():
         run(["javac", "--release", "17", "-classpath", java_cp, "-sourcepath", ROOT / "lib/android/src", "-d", work / "java", *java_tests])
         for test in java_tests:
             run(["java", "-cp", str(work / "java") + os.pathsep + java_cp, "dev.phonestation.adbkeep." + test.stem])
-        print(f"Java 测试 {len(java_tests)} 个通过", flush=True)
+        mic_agent = ROOT / "lib/android/microphone"
+        run(["javac", "--release", "17", "-d", work / "mic-agent", mic_agent / "MicrophoneAgentCore.java", mic_agent / "MicrophoneAgentCoreTest.java"])
+        run(["java", "-cp", str(work / "mic-agent"), "MicrophoneAgentCoreTest"])
+        print(f"Java 测试 {len(java_tests) + 1} 个通过", flush=True)
         if args.core:
             print("跨平台检查通过；--core 未验证 Swift。")
             return

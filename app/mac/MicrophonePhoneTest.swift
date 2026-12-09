@@ -37,6 +37,9 @@ import Foundation
         precondition((try? MicrophonePhone.readProbe(honorFacts, port: 37001)) == nil)
         let advertised = try MicrophonePhone.readProbe(honorFacts, port: 37001, advertised: true)
         precondition(advertised.0 == "SAMPLE_SERIAL" && advertised.1 == nil)
+        let crlfFacts = "PGT-AN20\r\n35\r\nSAMPLE_SERIAL\r\n\r\nResult: Bundle[{phone_station_microphone=ready}]\r\n"
+        let crlfParsed = try MicrophonePhone.readProbe(crlfFacts, port: 37001, advertised: true)
+        precondition(crlfParsed.0 == "SAMPLE_SERIAL" && crlfParsed.1 == nil)
         let ads = MicrophonePhone.parseDiscovery("use\tadb-phone (2)\t192.168.1.11\t37002\nuse\tadb-phone\t192.168.1.11\t37001\nskip\tadb-phone\t172.19.0.1\tutun2\n")
         precondition(ads.count == 2 && ads[0].name == "adb-phone (2)")
         precondition(ads.first { $0.address == MicrophonePhone.Address("192.168.1.11", "37001") }?.name == "adb-phone")
@@ -81,5 +84,100 @@ import Foundation
         cache.remember(endpoint, now: t0)
         cache.clear()
         precondition(!cache.contains(endpoint, now: t0))
+
+        // Early probe reply detection requires a complete newline-terminated known status on line 5.
+        precondition(!MicrophonePhone.hasCompleteProbeReply("PGT-AN20\n35\nSAMPLE_SERIAL\n\n"))
+        precondition(!MicrophonePhone.hasCompleteProbeReply("PGT-AN20\n35\nSAMPLE_SERIAL\n\nResult: Bundle[{phone_station_microphone=ready}]"))
+        precondition(MicrophonePhone.hasCompleteProbeReply("PGT-AN20\n35\nSAMPLE_SERIAL\n\nResult: Bundle[{phone_station_microphone=ready}]\n"))
+        precondition(MicrophonePhone.hasCompleteProbeReply("PGT-AN20\n35\nSAMPLE_SERIAL\n37001\nResult: Bundle[{phone_station_microphone=paused}]\r\n"))
+        precondition(!MicrophonePhone.hasCompleteProbeReply("PGT-AN20\n35\nSAMPLE_SERIAL\n37001\nError while accessing provider\n"))
+
+        // AdvertisementCache.verify deduplicates concurrent in-flight lookups and rejects stale results after clear().
+        let dedupCache = MicrophonePhone.AdvertisementCache(ttl: 60)
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let callsLock = NSLock()
+        var verifyCalls = 0
+        var results: [Bool] = []
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async {
+            let ok = dedupCache.verify(endpoint) {
+                callsLock.lock(); verifyCalls += 1; callsLock.unlock()
+                entered.signal()
+                release.wait()
+                return true
+            }
+            callsLock.lock(); results.append(ok); callsLock.unlock()
+            group.leave()
+        }
+        entered.wait()
+        group.enter()
+        DispatchQueue.global().async {
+            let ok = dedupCache.verify(endpoint) {
+                callsLock.lock(); verifyCalls += 1; callsLock.unlock()
+                return true
+            }
+            callsLock.lock(); results.append(ok); callsLock.unlock()
+            group.leave()
+        }
+        usleep(50_000)
+        release.signal()
+        group.wait()
+        precondition(verifyCalls == 1 && results == [true, true], "concurrent verifications must share one lookup")
+        precondition(dedupCache.contains(endpoint))
+
+        // Clearing during an in-flight verification prevents caching stale results.
+        dedupCache.clear()
+        let enteredStale = DispatchSemaphore(value: 0)
+        let releaseStale = DispatchSemaphore(value: 0)
+        var staleResult = true
+        group.enter()
+        DispatchQueue.global().async {
+            staleResult = dedupCache.verify(endpoint) {
+                enteredStale.signal()
+                releaseStale.wait()
+                return true
+            }
+            group.leave()
+        }
+        enteredStale.wait()
+        dedupCache.clear()
+        releaseStale.signal()
+        group.wait()
+        precondition(!staleResult && !dedupCache.contains(endpoint), "clear() must discard in-flight verification result")
+
+        // Single-process agent error mapping, phone ID validation, and fast-start command generation.
+        precondition(MicrophonePhone.parseAgentError("disabled") == .disabled)
+        precondition(MicrophonePhone.parseAgentError("paused") == .paused)
+        precondition(MicrophonePhone.parseAgentError("muted") == .muted)
+        precondition(MicrophonePhone.parseAgentError("busy") == .inUse)
+        precondition(MicrophonePhone.parseAgentError("wireless") == .wireless)
+        precondition(MicrophonePhone.parseAgentError("unsupported") == .unsupported)
+        precondition(MicrophonePhone.parseAgentError("updatePhone") == .updatePhone)
+        precondition(MicrophonePhone.parseAgentError("otherPhone") == .otherPhone)
+        precondition(MicrophonePhone.parseAgentError("unavailable") == .unavailable)
+        precondition(MicrophonePhone.parseAgentError("unknown_code") == nil)
+
+        precondition(MicrophonePhone.isValidPhoneID("SAMPLE_SERIAL-1.0"))
+        precondition(!MicrophonePhone.isValidPhoneID(""))
+        precondition(!MicrophonePhone.isValidPhoneID("unknown"))
+        precondition(!MicrophonePhone.isValidPhoneID("bad;id"))
+
+        let fast = MicrophonePhone.FastTarget(
+            adb: URL(fileURLWithPath: "/usr/bin/adb"),
+            serial: "192.168.1.11:37001",
+            address: endpoint,
+            agentDirectory: "/data/local/tmp/phone-station-microphone/abcd",
+            agentDigest: "abcd"
+        )
+        let fastCmd = fast.launchCommand(pinnedPhone: nil, session: session, mode: .included)!
+        precondition(fastCmd.contains("PGT-AN20|PGT_AN20") && fastCmd.contains("PS_ERR:needPrepare"))
+        precondition(fastCmd.contains("exec env CLASSPATH=/data/local/tmp/phone-station-microphone/abcd/mic-agent.dex /system/bin/app_process / MicrophoneAgent \(session) mic"))
+        precondition(!fastCmd.contains("PS_ERR:otherPhone"))
+        let pinnedCmd = fast.launchCommand(pinnedPhone: "SAMPLE_SERIAL", session: session, mode: .reduced)!
+        precondition(pinnedCmd.contains("PS_ERR:otherPhone") && pinnedCmd.contains("MicrophoneAgent \(session) voice"))
+        precondition(fast.launchCommand(pinnedPhone: "bad;id", session: session, mode: .included) == nil)
+        precondition(fast.launchCommand(pinnedPhone: nil, session: "BAD", mode: .included) == nil)
     }
 }

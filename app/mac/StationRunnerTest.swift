@@ -40,6 +40,52 @@ import Darwin
             precondition(StationRunner.environment["ADB_MDNS_AUTO_CONNECT"] == "0",
                          "adb started by the app must not auto-connect beside connect.sh")
         }
+
+        // captureUntil returns as soon as stopWhen matches, without waiting for child teardown.
+        let earlyStart = Date()
+        let early = StationRunner.captureUntil(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "printf 'line1\\nREADY\\n'; sleep 1.5"],
+            timeout: 3
+        ) { $0.contains("READY\n") }
+        precondition(early.succeeded && early.output == "line1\nREADY", "captureUntil should return matched output")
+        precondition(Date().timeIntervalSince(earlyStart) < 0.9, "captureUntil waited for slow child exit")
+
+        // captureUntil returns full output and exit code when stopWhen never matches.
+        let unmatched = StationRunner.captureUntil(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "printf 'err1\\nerr2\\n'; exit 5"],
+            timeout: 2
+        ) { $0.contains("READY\n") }
+        precondition(unmatched.code == 5 && !unmatched.timedOut && unmatched.output == "err1\nerr2",
+                     "captureUntil should preserve exit code and output on EOF")
+
+        // captureUntil cleans up a child that hangs past the cleanup deadline after early return.
+        let hungFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: hungFile) }
+        let hung = StationRunner.captureUntil(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "echo $$ > \"$1\"; printf 'READY\\n'; sleep 20", "hung", hungFile.path],
+            timeout: 1
+        ) { $0.contains("READY\n") }
+        precondition(hung.succeeded)
+        let hungPid = Int32(try String(contentsOf: hungFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
+        defer { if kill(hungPid, 0) == 0 { kill(hungPid, SIGKILL) } }
+        for _ in 0..<150 {
+            if kill(hungPid, 0) != 0 { break }
+            usleep(20_000)
+        }
+        precondition(kill(hungPid, 0) != 0, "captureUntil must clean up hung child after cleanup deadline")
+
+        // captureUntil times out and kills process when neither stopWhen nor EOF arrives.
+        let timeoutStart = Date()
+        let timedOut = StationRunner.captureUntil(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "printf 'partial'; sleep 20"],
+            timeout: 1
+        ) { $0.contains("READY\n") }
+        precondition(timedOut.timedOut && Date().timeIntervalSince(timeoutStart) < 5, "captureUntil must enforce timeout")
+
         print("StationRunnerTest ok")
     }
 }
