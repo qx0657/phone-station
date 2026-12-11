@@ -1,6 +1,6 @@
 ---
 name: 手机工位
-description: Android 应用与 Mac 菜单栏面板的原生界面事实记录
+description: Android 应用与 Mac 主窗口、设置窗口、菜单栏控制中心的原生界面事实记录
 colors:
   android-held-light: "#2E8552"
   android-held-dark: "#76B189"
@@ -22,16 +22,21 @@ colors:
   android-connection-strip-dark: "#23262C"
   android-notification-muted-light: "#5E6370"
   android-notification-muted-dark: "#AEAEB2"
-  mac-connected-light: "#216B40"
-  mac-connected-dark: "rgb(46.3% 69.4% 53.7%)"
-  mac-caution-light: "rgb(70% 42% 12%)"
-  mac-caution-dark: "rgb(93% 66% 36%)"
-  mac-recording-light: "rgb(74% 22% 20%)"
-  mac-recording-dark: "rgb(93% 45% 42%)"
-  mac-background-light: "rgb(95% 95% 96%)"
-  mac-background-dark: "#252527"
-  mac-tile-light: "#FFFFFF"
-  mac-tile-dark: "#323234"
+  mac-background-light: "#f7f5f1"
+  mac-background-dark: "#1e1c19"
+  mac-rail-light: "#efebe4"
+  mac-rail-dark: "#141312"
+  mac-tile-light: "#fbf9f6"
+  mac-tile-dark: "#282622"
+  mac-device-surface-light: "rgb(19% 21% 20%)"
+  mac-device-surface-dark: "rgb(19% 20% 19%)"
+  mac-device-ink: "rgb(97% 97% 97%)"
+  mac-secondary-ink-light: "#615c54"
+  mac-secondary-ink-dark: "#b1aca4"
+  mac-caution-light: "rgb(62% 38% 14%)"
+  mac-caution-dark: "rgb(86% 62% 34%)"
+  mac-recording-light: "rgb(66% 24% 20%)"
+  mac-recording-dark: "rgb(86% 42% 38%)"
 typography:
   android-headline:
     fontFamily: "sans-serif-medium"
@@ -61,12 +66,26 @@ typography:
   android-address:
     fontFamily: "monospace"
     fontSize: "13sp"
+  mac-device-name:
+    fontFamily: "macOS system"
+    fontSize: "31pt"
+    fontWeight: 600
   mac-page-title:
     fontFamily: "macOS system"
+    fontSize: "26pt"
+    fontWeight: 600
+  mac-subpage-title:
+    fontFamily: "macOS system"
     fontSize: "18pt"
+    fontWeight: 600
   mac-section-title:
     fontFamily: "macOS system"
-    fontSize: "15pt"
+    fontSize: "17pt"
+    fontWeight: 600
+  mac-action:
+    fontFamily: "macOS system"
+    fontSize: "13pt"
+    fontWeight: 500
   mac-field:
     fontFamily: "macOS system"
     fontSize: "13pt"
@@ -75,7 +94,7 @@ typography:
     fontSize: "12pt"
   mac-status:
     fontFamily: "macOS system"
-    fontSize: "11pt"
+    fontSize: "13pt"
   mac-address:
     fontFamily: "macOS system monospaced"
     fontSize: "12pt"
@@ -96,8 +115,9 @@ rounded:
   android-mark: "11dp"
   android-address: "10dp"
   android-notice: "12dp"
-  mac-group: "12pt"
-  mac-action-tile: "10pt"
+  mac-device-group: "14pt"
+  mac-row-hover: "7pt"
+  mac-issue-row: "8pt"
   mac-notification-banner: "12pt"
 spacing:
   android-page-side: "18dp"
@@ -105,7 +125,8 @@ spacing:
   android-content-side: "16dp"
   android-field-gap: "10dp"
   mac-page-side: "16pt"
-  mac-main-group-gap: "12pt"
+  mac-workspace-side: "28pt"
+  mac-main-group-gap: "24pt"
   mac-mcp-group-gap: "14pt"
   mac-relay-group-gap: "16pt"
   mac-banner-inset: "14pt"
@@ -126,20 +147,25 @@ components:
     backgroundColor: "{colors.android-held-dark}"
     textColor: "{colors.android-on-held-dark}"
     typography: "{typography.android-body}"
-  mac-group-light:
+  mac-device-group:
+    rounded: "{rounded.mac-device-group}"
+  mac-device-header-light:
+    backgroundColor: "{colors.mac-device-surface-light}"
+    textColor: "{colors.mac-device-ink}"
+    typography: "{typography.mac-device-name}"
+  mac-device-header-dark:
+    backgroundColor: "{colors.mac-device-surface-dark}"
+    textColor: "{colors.mac-device-ink}"
+    typography: "{typography.mac-device-name}"
+  mac-action-strip-light:
     backgroundColor: "{colors.mac-tile-light}"
-    rounded: "{rounded.mac-group}"
-  mac-group-dark:
+    padding: "8pt"
+  mac-action-strip-dark:
     backgroundColor: "{colors.mac-tile-dark}"
-    rounded: "{rounded.mac-group}"
-  mac-action-tile-light:
-    backgroundColor: "{colors.mac-tile-light}"
-    rounded: "{rounded.mac-action-tile}"
-    typography: "{typography.mac-label}"
-  mac-action-tile-dark:
-    backgroundColor: "{colors.mac-tile-dark}"
-    rounded: "{rounded.mac-action-tile}"
-    typography: "{typography.mac-label}"
+    padding: "8pt"
+  mac-action-tile:
+    typography: "{typography.mac-action}"
+    padding: "6pt"
   mac-notification-banner:
     rounded: "{rounded.mac-notification-banner}"
     padding: "{spacing.mac-banner-inset}"
@@ -154,11 +180,11 @@ components:
 
 ## Overview
 
-本记录提取 Android 应用与 Mac 菜单栏面板已实现的原生界面。两端沿用现有平台控件、系统字体和明暗外观，以连接状态、功能分组、配置字段与操作反馈构成层级。各端尺寸分别使用 Android 的 dp/sp 与 macOS 的 pt；这些是原生单位，不代表浏览器 CSS 像素。Mac 的 `rgb()` 百分比逐项对应源码 sRGB 分量，Android 颜色来自资源文件。
+本记录提取 Android 应用与 Mac 主窗口、设置窗口和菜单栏控制中心已实现的原生界面。Android 用连接绿标识可用状态与主操作。Mac 在暖石色侧栏中选择任务，概览用石墨色背景突出当前设备和连接事实，赭色引出需要处理的问题。两端使用系统字体与明暗外观。尺寸分别使用 Android 的 dp/sp 与 macOS 的 pt。Mac 色值对应源码的 sRGB 分量，Android 颜色来自资源文件。
 
-实现来源为 [Android 共用界面](lib/android/src/dev/phonestation/adbkeep/StationChrome.java)、[首页](lib/android/src/dev/phonestation/adbkeep/MainActivity.java)、[远程中继页](lib/android/src/dev/phonestation/adbkeep/RemoteRelayActivity.java)、[浅色资源](lib/android/res/values/colors.xml)、[深色资源](lib/android/res/values-night/colors.xml)，以及 [Mac 共用组件](app/mac/StationWidgets.swift)、[面板容器](app/mac/StationView.swift)、[首页](app/mac/MainPage.swift)、[MCP 页](app/mac/McpPage.swift)、[远程中继页](app/mac/RemoteRelayPage.swift)、[连接页](app/mac/ConnectionPage.swift)。41 版补入 [常驻通知](lib/android/src/dev/phonestation/adbkeep/StationNotifications.java) 与 [通知布局](lib/android/res/layout/note_expanded.xml)。应用自身品牌图标、会话提醒与其他工具子页不在这次提取范围。
+实现来源为 [Android 共用界面](lib/android/src/dev/phonestation/adbkeep/StationChrome.java)、[首页](lib/android/src/dev/phonestation/adbkeep/MainActivity.java)、[远程中继页](lib/android/src/dev/phonestation/adbkeep/RemoteRelayActivity.java)、[浅色资源](lib/android/res/values/colors.xml)、[深色资源](lib/android/res/values-night/colors.xml)，以及 [Mac 共用组件](app/mac/StationWidgets.swift)、[主窗口](app/mac/WorkstationView.swift)、[控制中心](app/mac/ControlCenter.swift)、[设置窗口](app/mac/SettingsView.swift)、[概览](app/mac/OverviewPage.swift)、[AI 接入](app/mac/McpPage.swift)、[远程中继页](app/mac/RemoteRelayPage.swift)、[连接页](app/mac/ConnectionPage.swift)。41 版补入 [常驻通知](lib/android/src/dev/phonestation/adbkeep/StationNotifications.java) 与 [通知布局](lib/android/res/layout/note_expanded.xml)。应用自身品牌图标、会话提醒与其他工具子页不在这次提取范围。
 
-本页同时维护后续开发约束与当前组件实现。历次原生渲染、真实窗口和桌面材质验证见 [设计历史](docs/history/design.md)。macOS 26 及以上使用原生 clear 玻璃根；独立跨应用桌面材质验收仍未关闭，不能以离屏截图或安装核对代替。
+本页同时维护后续开发约束与当前组件实现。历次原生渲染、真实窗口和桌面材质验证见 [设计历史](docs/history/design.md)。通知横幅在 macOS 26 及以上使用原生 clear 玻璃，跨应用桌面合成效果另行验收。
 
 ## 开发约束
 
@@ -170,8 +196,11 @@ components:
 | 连接设置 | 管理本地／远程两种连接方式，按需查看诊断；不重复首页的大连接状态卡 |
 | MCP 服务 | 展示服务可用性、能力入口与接入方式；地址和技术说明按需展开 |
 | 功能详情与设置 | 详情处理当前功能及缺项，设置集中低频偏好与完整功能管理 |
+| Mac 控制中心 | 菜单栏一层快捷操作：连接摘要、投屏、截图、录屏、找手机、亮屏、手电，以及进行中的停止；不放子页 |
+| Mac 主窗口 | 左侧固定任务导航，依次为概览、屏幕、文件、照片、应用、清理、接力、外设、AI 接入、命令与终端。当前项有浅底和加重文字。概览先显示设备和常用操作，再列当前任务、待处理事项与活动记录。侧栏底部进入设置 |
+| Mac 设置 | 独立窗口沿用左侧导航，依次为连接、手机能力与授权、通用、关于。工位配对、远程接入和远程访问范围从对应项进入 |
 
-Mac 按电脑端的高频操作组织页面，手机侧负责功能选择、授权和状态查看。两端统一概念与状态含义，不要求照搬布局。新增能力先明确归属，再决定是否增加首页入口或新页面。
+Mac 按任务组织主窗口，设置只放连接、授权和本机偏好。手机侧负责功能选择、授权和状态查看。两端统一概念与状态含义，不要求照搬布局。照片、应用和清理页按手机返回的内容展示，外设页说明当前摄像头接口的可用范围。授权层只标免费、买断和订阅，不拦截停止、撤销、权限、活动记录、安全操作和自建中继。
 
 - **连接方式、服务和能力分开。** 本地／远程是连接方式，MCP 是服务，文件、命令、屏幕等是能力。不要再用含糊的分组混放；本地 MCP 与远程接入独立选择，启用远程不顺带开启本地，关闭本地不打断仍在使用的远程客户端。
 - **开关表示选择，状态表示事实。** 缺权限保留开启选择并给出处理入口；保存成功不等于连接成功，服务运行不等于功能可用。整体暂停／关闭优先于旧在线缓存；仅远程运行也要计入 MCP 可用状态。
@@ -190,7 +219,7 @@ Android 与 Mac 的设置页集中管理本端语言与外观，分别提供跟�
 
 ### Primary
 
-Android 的 `android-held-*` 用于已连接、已开启、成功反馈及表单主按钮；`android-on-held-*` 是主按钮文字。Mac 的 `mac-connected-*` 用于连通状态、正在使用的 MCP 通道和启用中的投屏操作。两端状态含义一致，浅色连接绿分别由各端源码定义。
+Android 的 `android-held-*` 用于已连接、已开启、成功反馈及表单主按钮，`android-on-held-*` 是主按钮文字。Mac 的 `StationPalette.connected` 采用 SwiftUI 的中性主文字色 `Color.primary`。连接状态写明「已连接」及实际通道，概览的设备连线同时变为实线。
 
 ### Secondary
 
@@ -200,13 +229,13 @@ Android 的 `android-held-*` 用于已连接、已开启、成功反馈及表单
 
 Android 的 `android-page-*`、`android-card-*` 与 `android-well-*` 分别用于页面底、分组卡片和图标底托/禁用主按钮；`android-muted-*` 用于说明、字段提示与非在线状态。地址框使用页面底色。细分隔线使用资源 `hairline`，保留其 Android alpha 语义。
 
-Mac 的 `mac-background-*` 与 `mac-tile-*` 分别用于面板底和分组/操作块。正文与辅助文字使用 SwiftUI 的 `.primary`、`.secondary`、`.tertiary`；按钮强调色、输入框底/边线与开关外观由系统提供。Android 正文色解析主题的 `textColorPrimary`，输入框底线、次按钮及点击涟漪也来自当前系统主题。这些系统颜色没有固定的项目色值。
+Mac 的 `mac-background-*` 是工作区底色，`mac-rail-*` 是较深的侧栏底色，`mac-tile-*` 用于常用操作条与弹窗。设备信息用 `mac-device-surface-*` 衬托浅色文字和连线。待处理说明、活动来源、结果和时间使用 `mac-secondary-ink-*`。其余语义文字、键盘焦点、输入框与开关由系统着色。Android 正文色解析主题的 `textColorPrimary`，输入框底线、次按钮及点击涟漪也来自当前系统主题。
 
 ## Typography
 
 Android 使用系统默认文本字体；标题和字段标签明确选择 `sans-serif-medium`，地址用原生 `monospace`。首页连接标题、子页标题、卡片标题、行正文、右侧状态、说明和地址分别对应 frontmatter 的 Android 字体角色。说明行距倍数为 1.2，通知说明为 1.25；其余行高由系统字体度量决定。字号使用 sp，随系统字号设置变化。
 
-Mac 使用原生系统字体，地址使用 `.system(..., design: .monospaced)`。页头/首页连接标题为 semibold，MCP/连接页的主要标题为 semibold；字段标签与分组标题为 medium，状态胶囊为 medium。具体尺寸见对应 Mac 字体角色。常规导航、说明和按钮还使用 `.body`、`.subheadline`、`.caption` 语义样式，其度量交给 macOS；不以推测的数值替换。
+Mac 使用原生系统字体。概览设备名、其他根页标题、嵌套页标题和概览小标题依次使用 `mac-device-name`、`mac-page-title`、`mac-subpage-title` 和 `mac-section-title`。这些标题均为 semibold。侧栏名称为 14pt，选中时加重。常用操作为 medium，连接摘要为 regular。地址用系统等宽字体，电量和活动时间用等宽数字。工作区的 `stationFont` 随文字比例调整，表单说明等系统样式由 macOS 排版。
 
 通知横幅的应用名、标题与正文分别使用 `mac-banner-app`、`mac-banner-title` 与 `mac-banner-body`，权重依次为 medium、semibold 与 regular。应用名带「· 手机」来源并限一行，标题限两行，正文限三行，正文额外行距为 2pt；空标题使用应用名，空正文不保留正文行。
 
@@ -214,7 +243,9 @@ Mac 使用原生系统字体，地址使用 `.system(..., design: .monospaced)`�
 
 Android 是充满视口的单列 `ScrollView`，内容宽度随可用窗口伸缩，卡片高度随内容增长。共用列上边距为 8dp、底部为 28dp，侧边距与卡片间距见 frontmatter。卡片内常见文字与字段沿同一内容边距对齐。只读状态行最小高度为 46dp；开关行、导航行最小高度为 56dp。返回热区与输入/操作控件最小高度为 48dp。系统栏、刘海与键盘 Insets 留在滚动容器的边距中，底部取系统栏与键盘的较大值。没有源码定义的网页断点或多列布局。
 
-Mac 面板宽度固定为 360pt，主体垂直排列，高度随页面内容决定。首页由顶栏设置入口、可点击的连接概览、三枚等宽操作块（间隔 8pt）、可展开的手机控制和常用导航组成。设置页使用有界滚动，手机管理、高级工具与 Mac 偏好分组。MCP 页显示聚合服务状态、分组能力入口与连接设置；地址和服务操作默认收起。连接页按本地／远程管理，配对码说明与连接检查默认收起。这台电脑尚未配对、因而无线连接失败时，本地连接直接显示二维码和手机扫描步骤，并暂停自动重连，直到配对完成或失败原因不再是未配对。
+Mac 主窗口最小 900×560pt，独立设置窗口最小 760×520pt。两者都把原生窗口按钮留在暖石色侧栏上方。侧栏通常宽 208pt，随字号增长至 258pt，任务列表可单独滚动。主窗口的「设置」固定在侧栏底部。概览从设备信息和共用操作条开始。字号比例超过 1.25 时，四个操作排成两列，同时收起连接插图。超过 1.75 时排成单列。内容两侧各留 28pt。
+
+菜单栏控制中心宽 360pt，高度随内容，放连接摘要、四列快捷操作、进行中的任务和最多四张最近画面。AI 接入在主窗口，显示能力入口，地址和服务操作默认收起。连接页在设置里按本地／远程管理，配对码说明与连接检查默认收起。这台电脑尚未配对、因而无线连接失败时，设置的连接页直接显示二维码和手机扫描步骤，并暂停自动重连，直到配对完成或失败原因不再是未配对。没有打开的窗口时回到菜单栏，通用里的「始终显示在 Dock」让关闭窗口后仍留在 Dock。
 
 通知横幅在指针所在屏幕的可用区域右上方纵向排列，正常宽度与内边距见 `mac-notification-banner`。窄屏按 `min(360, max(240, visible.width - 32))` 调整宽度；顶部与右侧分别留 12pt、16pt，横幅间隔 8pt，高度随内容增长且最小为 94pt。图标、文字和关闭按钮顶对齐，列间距与文字组内间距分别使用 `mac-banner-column-gap`、`mac-banner-text-gap`。超出可用屏幕底部的横幅不显示，没有网页断点。
 
@@ -226,17 +257,17 @@ Mac 已配置的远程页默认只显示连接概览，滚动区域最高为 160
 
 Android 浅色卡片使用原生 elevation，源码设定为 `dp(1) + density × 0.5`（约 1.5dp，首项经过像素取整）；深色卡片不设置该 elevation，靠页面底、卡片底和图标底托的色差形成层级。系统按钮、输入框的深度效果由平台主题决定。
 
-Mac 自定义分组和操作块没有自定义阴影。分组以底色、连续圆角和 `.primary` 8% 不透明度的 1pt 描边形成边界。分隔线同样用 `.primary` 8% 不透明度，厚度为 1pt。操作块启用时底色为状态色 16% 不透明度，描边为状态色 45% 不透明度。原生系统控件可有 macOS 提供的表面效果。
+Mac 概览用一圈 9% 主文字色细线围合石墨色设备区与操作条。一般列表直接排在页面上，`groupDivider` 用 8% 主文字色绘制 1pt 分隔线。侧栏当前项用 8.5% 主文字色铺底，问题行用 7% 赭色铺底。原生系统控件沿用 macOS 的表面效果。
 
-通知横幅由非激活 `NSPanel` 承载。macOS 26 及以上由原生 `NSGlassEffectView` 直接承载窗口内容根，使用 clear 样式和默认完整 alpha，透明 `NSHostingView` 嵌入其 `contentView`；玻璃下方没有 `NSVisualEffectView`，也没有 0.24 alpha 装饰或自绘白色渐变高光。macOS 13–25 保留 `.popover` 的 `NSVisualEffectView`、behindWindow、active 状态与圆角 `maskImage`，宿主内容另行裁剪；旧系统回退与原生玻璃都使用系统窗口阴影。当前源码符合原生玻璃方向，child-panel 受控合成只证明相同背景下的材质差异；独立跨应用桌面效果仍待有效捕获与用户验收。
+通知横幅由非激活 `NSPanel` 承载。macOS 26 及以上由原生 `NSGlassEffectView` 直接承载窗口内容根，使用 clear 样式和默认完整 alpha，透明 `NSHostingView` 嵌入其 `contentView`；玻璃下方没有 `NSVisualEffectView`，也没有 0.24 alpha 装饰或自绘白色渐变高光。macOS 14–25 保留 `.popover` 的 `NSVisualEffectView`、behindWindow、active 状态与圆角 `maskImage`，宿主内容另行裁剪；旧系统回退与原生玻璃都使用系统窗口阴影。App 运行目标是 macOS 14。当前源码符合原生玻璃方向，child-panel 受控合成只证明相同背景下的材质差异；独立跨应用桌面效果仍待有效捕获与用户验收。
 
 ## Shapes
 
 Android 分组卡片、图标底托、地址框与通知框的圆角分别由 frontmatter 记录。首页连接图标底托是直径 48dp 的圆形；可操作行的图标底托为 36dp 方形，内图标为 20dp，只读事实行没有底托。返回图标为 22dp，导航箭头为 18dp。按钮与输入框形状来自系统主题。
 
-Mac 分组与操作块采用 continuous 圆角。分组内每行 hover 填充是矩形，由整个分组裁剪外角；状态胶囊采用 `Capsule`。表单采用系统 `.roundedBorder`，圆角不在项目中另行赋值。
+Mac 的设备区与操作条共用一组连续圆角，侧栏选中项、操作悬停底和问题行的圆角见 frontmatter。一般分组导航行使用矩形悬停底。表单采用系统 `.roundedBorder`。
 
-通知横幅在 macOS 26 及以上由 `NSGlassEffectView.cornerRadius` 使用 `mac-notification-banner` 圆角；macOS 13–25 用可拉伸 alpha `maskImage` 定义材质和窗口阴影的轮廓，透明宿主层单独裁剪。应用图标与关闭按钮使用 frontmatter 中各自的方形尺寸；应用图标按原始比例适配，没有新增图标底托或项目绘制的图标外框。
+通知横幅在 macOS 26 及以上由 `NSGlassEffectView.cornerRadius` 使用 `mac-notification-banner` 圆角；macOS 14–25 用可拉伸 alpha `maskImage` 定义材质和窗口阴影的轮廓，透明宿主层单独裁剪。应用图标与关闭按钮使用 frontmatter 中各自的方形尺寸；应用图标按原始比例适配，没有新增图标底托或项目绘制的图标外框。
 
 ## Components
 
@@ -278,29 +309,29 @@ MCP 复用首页的本地／远程服务汇总，区分运行中、部分可用�
 
 Android 在原生 `Dialog` 窗口里绘制应用面板，最大宽度 480dp，左右至少留 16dp；内边距 22dp，选择项至少高 52dp，按钮至少高 48dp。整体滚动高度受当前窗口与系统栏可用区域限制，长文案和放大字体下仍能到达取消及确认。返回或点遮罩取消，Activity 销毁时清理弹窗，选项使用 `CheckedTextView` 提供读屏的勾选语义。
 
-Mac 弹窗在现有 360pt 菜单栏面板内呈现，卡片最宽 328pt，内边距 20pt，选择项至少高 44pt；遮罩期间禁用并从辅助功能中隐藏底层页面，表单草稿不因弹窗出现而重建。选择项有勾选和键盘焦点边线；Escape 先取消弹窗，清除确认初始焦点为取消。点击面板内遮罩取消，关闭菜单栏面板或切换页面清理弹窗状态。
+Mac 弹窗盖在当前打开的主窗口、设置窗口或 360pt 控制中心上，卡片最宽 328pt，内边距 20pt，选择项至少高 44pt；遮罩期间禁用并从辅助功能中隐藏底层页面，表单草稿不因弹窗出现而重建。选择项有勾选和键盘焦点边线；Escape 先取消弹窗，清除确认初始焦点为取消。点击遮罩取消。关闭窗口、收起控制中心或切换该窗口的页面时清理弹窗状态。
 
 ### Android 共享剪贴板
 
 50 版与 Mac 0.1.0 (10) 将共享页改为自动同步状态页。手机首页的共享剪贴板入口复用 `statusLinkRow()`；侧栏移除重复入口。详情页在「自动同步」标题右侧提供共享开关，并保留独立的 Mac 图片存入相册选项。下方显示同步状态及必要的权限／接入处理入口；旧版或 MCP 的暂停模式显示恢复按钮。「使用说明与权限」默认收起，包含 Mac 连接状态、首次连接重新复制、图片限制与隐私说明。两端剪贴板正文与手动复制按钮已移除，页面打开不额外读取系统剪贴板。
 
-Mac 共享页沿用页头、开关行与分组：一个共享开关、一组同步状态，以及使用与隐私说明。同步就绪使用既有连接绿；依赖阻塞使用提醒色，并提供手机权限入口。只有实际完成同步才显示最近方向和时间，空闲心跳与首次核对不更新。关闭共享后不读取 Mac 剪贴板。此轮没有新增配色、字号或组件世界。
+Mac 共享页沿用页头、开关行与分组：一个共享开关、一组同步状态，以及使用与隐私说明。Mac 同步就绪使用中性主文字色；依赖阻塞使用提醒色，并提供手机权限入口。只有实际完成同步才显示最近方向和时间，空闲心跳与首次核对不更新。关闭共享后不读取 Mac 剪贴板。此轮没有新增配色、字号或组件世界。
 
 ### Mac 分组、导航与操作块
 
-`elevatedGroup()` 提供底色、裁剪与边界。`StationRows.navigationRow()` 使用 SF Symbols、可选辅助文字和右箭头；子页页头使用上下两层：上方为 12pt 的「左箭头＋实际上一页名称」，下方为 18pt semibold 的静态标题；首页来源显示「首页」。返回入口默认无底色，悬停复用 `HoverWash`，键盘焦点显示强调色边线，按下复用 `PressFadeStyle`；标题和空白不响应点击。两层视觉左缘与正文的 16pt 边距对齐，顶部 10pt、层间 8pt、底部 18pt。返回入口的悬停说明与辅助功能名称指出实际目标，标题提供 heading 语义并允许换行；命令编辑页复用同一组件。`ActionTile` 使用图标上、文字下的排列，有默认、启用与禁用状态；禁用且非启用状态时整体不透明度为 0.4，启用状态仍可表达正在运行的操作。自定义按钮按下时不透明度为 0.62，hover 为系统 label 色 6% 的填充。
+`elevatedGroup()` 只把一组拉满宽度，不再铺底色、圆角和边线。行与行用 `groupDivider`。`StationRows.navigationRow()` 使用 SF Symbols、可选辅助文字和右箭头。只有嵌套页显示返回：主窗口的命令编辑，设置里的工位配对、远程接入和远程访问范围。页头上方为 12pt 的「左箭头＋实际上一页名称」，下方为静态标题。返回入口默认无底色，悬停复用 `HoverWash`，键盘焦点显示强调色边线，按下复用 `PressFadeStyle`；标题和空白不响应点击。返回入口的悬停说明与辅助功能名称指出实际目标，标题提供 heading 语义并允许换行。侧栏项用于切换任务。当前项带选中语义，键盘焦点使用 2pt 系统强调色描边。`ActionTile` 是符号在左、文字在右的一行；启用时只给符号上语义色。操作不可用且未在进行时，操作块的不透明度为 0.55。自定义按钮按下时不透明度为 0.62，hover 为系统 label 色 6% 的填充。
 
-首页连接概览展示设备名称、连接状态、连接方式与电量，整块可点击进入连接与配对；不再重复显示状态胶囊。右上角齿轮直接进入设置，有待处理问题时在齿轮旁显示提醒图标。找手机、亮屏、手电筒和声音灯光位于可展开的手机控制，正在使用的项目在收起时也有文字摘要，进入首页时自动展开。远程屏幕操作按实际能力启用，只有依赖缺失才显示直接处理入口。开关沿用原生 small switch，不可操作行整体不透明度为 0.4。 找手机使用动作按钮「响铃找手机／停止响铃」，辅助文字提前说明静音也响、临时最大音量及 30 秒上限；实际响铃计入收起摘要。手机显示独立找手机通知，含停止动作，沿用本端语言。
+概览在石墨色设备区显示手机名、已确认通道和已知电量。仅局域网直连也显示已连接。暂停时设备区给出恢复入口，离线时进入连接设置。下方的投屏、截图和录屏按各自能力启用，文件传送打开文件工作区。进行中的录屏、收音、传送和响铃按实际状态出现。需要处理的权限直接进入对应设置，活动列表可展开查询原回执。开关沿用原生 small switch，不可操作行整体不透明度为 0.4。找手机使用动作按钮「响铃找手机／停止响铃」，辅助文字提前说明静音也响、临时最大音量及 30 秒上限。手机显示独立找手机通知，含停止动作，沿用本端语言。
 
-「手机工位麦克风」在「手机控制」显示等待、正在使用或连接阻塞；音频组件就绪后才展示「收音内容」分段选择与说明。收音时使用连接色的实心麦克风图标，阻塞项使用提醒色并提供对应处理或重试入口；收起「手机控制」后，正在收音显示「麦克风正在使用」，应用仍在读取但被阻塞静音时显示「麦克风已静音」。手机在「功能管理 → 本地无线调试」显示共享开关和按语义着色的实际使用状态（使用中为连接绿、等待为次要灰、缺无线或静音为提醒色），缺无线时直达「连接设置」；正在收音时，手机首页概览与独立状态通知同时提示「麦克风正在使用」并提供「停止共享」按钮。
+「手机工位麦克风」在外设页显示等待、正在使用或连接阻塞；音频组件就绪后才展示「收音内容」分段选择与说明。收音时使用连接色的实心麦克风图标，阻塞项使用提醒色并提供对应处理或重试入口。控制中心在收音时提供停止。手机在「功能管理 → 本地无线调试」显示共享开关和按语义着色的实际使用状态（使用中为连接绿、等待为次要灰、缺无线或静音为提醒色），缺无线时直达设置里的连接；正在收音时，手机首页概览与独立状态通知同时提示「麦克风正在使用」并提供「停止共享」按钮。菜单栏摄像头按钮打开外设页的摄像头区域，不在菜单栏里拍摄。没有在真机验证。
 
 ### Mac 共享剪贴板
 
-首页导航组保留「共享剪贴板」与当前状态摘要，复用 `navigationRow()`；子页复用返回页头、`toggleRow()` 与 `elevatedGroup()`。只有一个共享开关，开启时自动同步；未连接 MCP 时显示说明和原生主按钮「连接 MCP 服务」。状态组显示同步就绪、暂停或具体依赖阻塞，有必要时提供权限处理或恢复自动同步按钮。最近同步的方向和时间使用系统 caption，时间使用等宽数字。反馈沿用 `feedbackBanner()`，底部说明沿用系统 subheadline/caption 与次要文字色；不再展示两端正文与手动复制按钮。
+接力页用分段选择「剪贴板」和「通知」，各自沿用 `toggleRow()` 与 `elevatedGroup()`。剪贴板只有一个共享开关，开启时自动同步；未连接 MCP 时显示说明和原生主按钮「连接 MCP 服务」。状态组显示同步就绪、暂停或具体依赖阻塞，有必要时提供权限处理或恢复自动同步按钮。最近同步的方向和时间使用系统 caption，时间使用等宽数字。反馈沿用 `feedbackBanner()`，底部说明沿用系统 subheadline/caption 与次要文字色；不再展示两端正文与手动复制按钮。接力是这一页的根，不额外显示返回。
 
 ### Mac 字段、通道与配置反馈
 
-MCP 服务摘要合并已选择接入的真实状态；仅远程运行仍计为可用，暂停和关闭覆盖旧在线事实。通道详情在连接设置的「连接检查」中展开，使用文字配合状态色。可用时在默认收起的「MCP 接入信息与服务操作」中复制地址与 Authorization，令牌不展示明文。停止手机 MCP 服务需要 adb；仅远程时按钮禁用并附原因。
+AI 接入不展示通道状态。已选择接入的真实状态在设置「连接」：仅远程运行仍计为可用，暂停和关闭覆盖旧在线事实。通道详情在「连接检查」中展开，使用文字配合状态色。可用时在默认收起的「MCP 接入信息与服务操作」中复制地址与 Authorization，令牌不展示明文。停止手机 MCP 服务需要 adb；仅远程时按钮禁用并附原因。
 
 远程设置使用原生 `TextField` / `SecureField`、系统圆边框、显式标签和 checkbox。默认只保存 Mac，无需 adb；「同时配置手机」显示第二枚密码字段和 adb 条件说明。主操作沿用 `.borderedProminent`，绑定默认键盘动作；仅当前配置存在时显示清除入口，并通过应用确认弹窗处理。读取配置或执行任务期间字段与相关动作禁用，离开页面清空输入的秘密资料。错误固定在保存按钮前并使用更新提示辅助功能；通用反馈组件可带 small `ProgressView`。
 
@@ -312,11 +343,11 @@ MCP 服务摘要合并已选择接入的真实状态；仅远程运行仍计为�
 
 源码规定横幅 6 秒后收起，悬停时保持，移开后重新计 6 秒。队列最多三条，最新在上；同一包名和通知 key 的更新替换原横幅。点击主体收起当前横幅并打开 Mac「手机通知」页，关闭按钮只收起当前条目；关闭自定义横幅或暂停接收会清空正在显示的横幅。屏幕休眠、会话失活或屏幕配置变化也会收起。自定义模式下系统通知中心只保留 passive 记录，系统预览设为永不显示时横幅使用「收到一条新通知」并隐藏正文。这些行为由源码定义，当前截图评审没有完成实机交互验证。
 
-Mac 操作块状态切换使用 0.16 秒 ease-out，hover wash 使用 0.12 秒 ease-out。通知横幅首次进入时以原生 `NSAnimationContext` 在 0.18 秒内从右侧偏移 12pt 回到原位；系统减少动态效果开启时跳过进入动画。
+Mac 原生悬停底色使用 0.12 秒 ease-out。通知横幅首次进入时以原生 `NSAnimationContext` 在 0.18 秒内从右侧偏移 12pt 回到原位；系统减少动态效果开启时跳过进入动画。
 
 ### 手机功能开关（Android 67 / Mac 30）
 
-手机首页连接概览内的「暂停／恢复使用」控制总开关，状态栏下拉的「手机工位」快捷开关是同一开关的系统入口（行为见 [功能语义](docs/features.md)）；「设置 → 功能管理」管理各项功能。功能页按通知与剪贴板、文件与命令、画面与控件分组，每项保留原生开关，只在缺少权限时显示状态原因和处理入口。Mac 从设置进入完整手机功能管理，从首页 MCP 服务进入对应能力分组。远程访问仍由手机独立授权，配色与原生组件沿用已有规则。旧版实机验证见 [功能开关历史](docs/history/features.md)。
+手机首页连接概览内的「暂停／恢复使用」控制总开关，状态栏下拉的「手机工位」快捷开关是同一开关的系统入口（行为见 [功能语义](docs/features.md)）；「设置 → 功能管理」管理各项功能。功能页按通知与剪贴板、文件与命令、画面与控件分组，每项保留原生开关，只在缺少权限时显示状态原因和处理入口。Mac 从设置的「手机能力与授权」进入完整功能管理，从主窗口「AI 接入」进入对应能力分组。远程访问仍由手机独立授权，配色与原生组件沿用已有规则。旧版实机验证见 [功能开关历史](docs/history/features.md)。
 
 
 ### 设置反馈与返回
@@ -325,4 +356,4 @@ Mac 操作块状态切换使用 0.16 秒 ease-out，hover wash 使用 0.12 秒 e
 
 `statusLinkRow()` 在大字号或小于 340dp 的窄屏上把状态放到名称下方，允许完整换行；普通字号的状态最多两行。`valueRow()` 同样支持上下排列，开关标签不再限制两行。浅色提示文字使用更深的 `android-waiting-light`，深色保留原有语义色。说明折叠控件保留展开状态、原生点击反馈和辅助功能描述。
 
-Mac 子页沿进入路径返回；从首页与设置进入同一页面时，返回目标各自正确。返回已有上级会收拢路径，不累计返回循环。详情窗口标题为「当前页 · 手机工位」。返回首页时收起详情窗口并重新显示菜单栏首页，不触发自动配对跳转；点击红色关闭按钮或按 ⌘W 只关闭窗口，不弹出首页。Esc 先取消应用弹窗，否则沿与返回按钮相同的路径退一层。
+主窗口和设置窗口各记一条进入路径。返回已有上级会收拢该窗口自己的路径，不累计循环，也不改另一扇窗口的页面。设置窗口标题为「当前页 · 手机工位」；功能分组打开时用分组名。主窗口标题保持「手机工位」。回到概览会清空主窗口路径，不自动打开控制中心，也不跳进配对。尚未配对时，需要配对的入口打开设置里的连接。红色关闭按钮与 ⌘W 只关闭当前窗口，不弹出控制中心。Esc 先取消应用弹窗；在命令编辑、工位配对、远程接入或远程访问范围上再按一次，沿该窗口的返回路径退一层。目的地上的根页面没有返回。

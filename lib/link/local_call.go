@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"sync"
 	"time"
 )
@@ -239,6 +240,8 @@ type sessionInbox struct {
 	pendingName    string
 	pendingSize    int
 	pendingChannel int
+	pendingGot     int
+	pendingFile    *os.File
 	eventWake      chan struct{}
 	err            error
 }
@@ -303,6 +306,10 @@ func (s *LocalSession) failInbox(err error) {
 	if s.inbox.share != nil {
 		close(s.inbox.share)
 		s.inbox.share = nil
+	}
+	if s.inbox.pendingFile != nil {
+		_ = s.inbox.pendingFile.Close()
+		s.inbox.pendingFile = nil
 	}
 	wake := s.inbox.eventWake
 	s.inbox.eventWake = make(chan struct{})

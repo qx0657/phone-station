@@ -33,12 +33,18 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
-/** 内部存储上的普通文件。请求串行处理。删除不进回收站，也不跟随链接。 */
+/** 内部存储上的普通文件。请求串行处理。不跟随链接。files_manage 的删除不进回收站。 */
 final class FileOps {
     // 所有通道、所有 FileOps 实例共享事务锁；版本校验和落盘不能分开。
     static final Object TRANSACTIONS = new Object();
     static final int BYTE_PAGE = 65536;
     static final long TEXT_LIMIT = 8L * 1024L * 1024L;
+    /** 共享存储根下的回收目录。计入存储，不从文件列表打开。 */
+    static final String TRASH_DIR = ".phonestation-trash";
+    static final int TRASH_KEEP_DAYS = 30;
+    static final long TRASH_KEEP_MS = 30L * 24L * 60L * 60L * 1000L;
+    /** 测试注入。负数表示用当前时间。 */
+    static volatile long trashNowOverride = -1;
     private static final int SEARCH_VISITS = 20000;
     private static final int SCAN_LIMIT = 64;
     private static final int LINE_CLIP = 500;
@@ -56,6 +62,7 @@ final class FileOps {
 
     private final FilePolicy policy;
     private MediaNotice media = MediaNotice.NONE;
+    private Path ownCache;
 
     FileOps(Path home, String... denyRelative) {
         policy = new FilePolicy(home, denyRelative);
@@ -65,17 +72,25 @@ final class FileOps {
         media = notice == null ? MediaNotice.NONE : notice;
     }
 
+    void setOwnCache(Path path) {
+        ownCache = path;
+    }
+
     /** 给打开文件用。必须是普通文件，并且过路径规则。 */
     Path openable(String input) {
         return regular(input);
     }
 
     /** 和清单里的包名一致。换包名时这两处目录名要一起改。 */
+    static volatile Path deviceOwnCache;
+
     static FileOps device() {
-        return new FileOps(
+        FileOps ops = new FileOps(
                 Paths.get("/storage/emulated/0"),
                 "Android/data/dev.phonestation.adbkeep",
                 "Android/obb/dev.phonestation.adbkeep");
+        ops.ownCache = deviceOwnCache;
+        return ops;
     }
 
     Json policy() {
@@ -88,7 +103,7 @@ final class FileOps {
         Json limits = Json.arr();
         limits.add(Json.str("只开放内部存储。别的应用的私有目录不在这里。"));
         limits.add(Json.str("别的应用的 Android/data 和 Android/obb，系统可能直接拒绝。"));
-        limits.add(Json.str("不跟随链接。删除不进回收站。"));
+        limits.add(Json.str("不跟随链接。files_manage 的删除不进回收站。trash_put 移入共享存储根下的 .phonestation-trash，保留 30 天。"));
         limits.add(Json.str("写入、删除、移动和复制之后会请媒体库扫描变更的路径。"));
         limits.add(Json.str("交接目录不会自动创建。"));
         return Json.obj()
@@ -113,7 +128,52 @@ final class FileOps {
                 .put("home", policy.home.toString())
                 .put("freeBytes", volume.get("freeBytes").longValue())
                 .put("totalBytes", volume.get("totalBytes").longValue())
-                .put("places", rows);
+                .put("places", rows)
+                .put("trash", trashSummary());
+    }
+
+    Json storageScan() {
+        return StorageScan.scan(policy.home, ownCache);
+    }
+
+    Json storageClean(String action, String mode, boolean confirm, java.util.List<String> packages, String id) {
+        return StorageClean.call(action, mode, confirm, packages, id, ownCache);
+    }
+
+    Path home() {
+        return policy.home;
+    }
+
+    Json mediaAlbums() {
+        return MediaLibrary.albums(policy.home);
+    }
+
+    Json mediaItems(String album) {
+        return MediaLibrary.items(policy.home, album);
+    }
+
+    Json mediaThumbnail(String path) {
+        return MediaLibrary.thumbnail(policy.home, path);
+    }
+
+    Json mediaDelete(String path) {
+        return MediaLibrary.delete(this, path);
+    }
+
+    Json appsList() {
+        return AppCatalog.list();
+    }
+
+    Json appsUninstall(String packageName, String mode, boolean confirm) {
+        return AppCatalog.uninstall(packageName, mode, confirm);
+    }
+
+    Json appsSetEnabled(String packageName, boolean enabled, String mode, boolean confirm) {
+        return AppCatalog.setEnabled(packageName, enabled, mode, confirm);
+    }
+
+    Json appsStatus(String id) {
+        return AppCatalog.status(id);
     }
 
     Json volume() {
@@ -131,6 +191,9 @@ final class FileOps {
         List<Row> rows = new ArrayList<Row>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(path)) {
             for (Path child : stream) {
+                if (insideTrash(child)) {
+                    continue;
+                }
                 rows.add(row(child));
             }
         } catch (AccessDeniedException error) {
@@ -250,7 +313,7 @@ final class FileOps {
                     if (!countVisit(visits, truncated, matches.size() >= maxResults)) {
                         return FileVisitResult.TERMINATE;
                     }
-                    if (attrs.isSymbolicLink()) {
+                    if (attrs.isSymbolicLink() || insideTrash(dir)) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     try {
@@ -266,7 +329,7 @@ final class FileOps {
                     if (!countVisit(visits, truncated, matches.size() >= maxResults)) {
                         return FileVisitResult.TERMINATE;
                     }
-                    if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                    if (attrs.isSymbolicLink() || !attrs.isRegularFile() || insideTrash(file)) {
                         return FileVisitResult.CONTINUE;
                     }
                     try {
@@ -406,42 +469,120 @@ final class FileOps {
         return scanned(described(path), filesForScan(path));
     }
 
-    /** 拖放整份重传，不要求 targetVersion。上限是链路初始窗口。 */
+    /** 拖放按窗口落盘，不要求 targetVersion。长度受分享头里的 32 位字段限制。 */
     void shareDrop(String name, byte[] body) {
-        if (body == null || body.length > 128 * 1024) {
+        if (body == null) {
             throw new FileFailure("share");
         }
-        SharePaths.phoneDownload(name);
-        Path path = resolve("Download/" + name);
-        synchronized (TRANSACTIONS) {
-            if (exists(path) && !attributes(path).isRegularFile()) {
-                throw new FileFailure("这不是普通文件");
+        ShareDrop drop = new ShareDrop();
+        try {
+            drop.begin(name, body.length);
+            if (body.length > 0) {
+                drop.chunk(body);
             }
-            Path parent = path.getParent();
-            if (parent != null && !exists(parent)) {
+            drop.finish();
+        } catch (RuntimeException error) {
+            drop.abort();
+            throw error;
+        } catch (Exception error) {
+            drop.abort();
+            throw new FileFailure("share");
+        }
+    }
+
+    /** 一个会话一份。窗口到达就写入临时文件，收齐后放到目标。目标已存在时不覆盖。 */
+    final class ShareDrop {
+        private Path path;
+        private Path temp;
+        private OutputStream out;
+        private int written;
+        private int expect = -1;
+
+        synchronized void begin(String name, int size) throws Exception {
+            if (out != null || size < 0) {
+                throw new FileFailure("share");
+            }
+            try {
+                SharePaths.phoneDownload(name);
+                path = resolve("Download/手机工位/" + name);
+                synchronized (TRANSACTIONS) {
+                    if (exists(path)) {
+                        throw new FileFailure("目标已存在");
+                    }
+                    Path parent = path.getParent();
+                    if (parent != null && !exists(parent)) {
+                        Files.createDirectories(parent);
+                    }
+                    ensureParent(path);
+                    temp = tempBeside(path);
+                    out = Files.newOutputStream(temp);
+                }
+                expect = size;
+                written = 0;
+            } catch (Exception error) {
+                abort();
+                if (error instanceof FileFailure) {
+                    throw error;
+                }
+                throw new FileFailure("share");
+            }
+        }
+
+        synchronized void chunk(byte[] data) throws Exception {
+            if (out == null || data == null || (long) written + data.length > expect) {
+                throw new FileFailure("share");
+            }
+            if (data.length == 0) {
+                return;
+            }
+            out.write(data);
+            written += data.length;
+        }
+
+        synchronized void finish() throws Exception {
+            if (out == null || written != expect || path == null || temp == null) {
+                throw new FileFailure("share");
+            }
+            out.close();
+            out = null;
+            synchronized (TRANSACTIONS) {
                 try {
-                    Files.createDirectories(parent);
+                    try {
+                        Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException unsupported) {
+                        Files.move(temp, path);
+                    }
+                } catch (FileAlreadyExistsException exists) {
+                    throw new FileFailure("目标已存在");
                 } catch (IOException error) {
                     throw new FileFailure("share");
+                } finally {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (IOException ignored) {
+                        // 临时文件留在旁边，下次写入会换一个名字。
+                    }
                 }
             }
-            ensureParent(path);
-            Path temp = tempBeside(path);
-            try {
-                Files.write(temp, body);
+            temp = null;
+        }
+
+        synchronized void abort() {
+            if (out != null) {
                 try {
-                    Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException unsupported) {
-                    Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+                    out.close();
+                } catch (IOException ignored) {
+                    // 关闭失败也要删掉半截文件。
                 }
-            } catch (IOException error) {
-                throw new FileFailure("share");
-            } finally {
+                out = null;
+            }
+            if (temp != null) {
                 try {
                     Files.deleteIfExists(temp);
                 } catch (IOException ignored) {
-                    // 临时文件留在旁边，下次写入会换一个名字。
+                    // 临时文件留在旁边。
                 }
+                temp = null;
             }
         }
     }
@@ -631,6 +772,320 @@ final class FileOps {
         return scanned(Json.obj().put("path", path.toString()).put("deleted", true), scan);
     }
 
+    /** 只读。超过保留天数的项标 expired，这里不删除。 */
+    Json trashList() {
+        Json items = Json.arr();
+        Path root = trashRoot();
+        if (exists(root)) {
+            List<Json> rows = new ArrayList<Json>();
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+                for (Path child : stream) {
+                    Json meta = readTrashMeta(child);
+                    if (meta == null) {
+                        continue;
+                    }
+                    long at = meta.get("trashedAt").longValue();
+                    meta.put("expired", trashNow() - at >= TRASH_KEEP_MS);
+                    rows.add(meta);
+                }
+            } catch (IOException error) {
+                throw io(error);
+            }
+            Collections.sort(rows, new Comparator<Json>() {
+                @Override
+                public int compare(Json left, Json right) {
+                    return Long.compare(right.get("trashedAt").longValue(), left.get("trashedAt").longValue());
+                }
+            });
+            for (int i = 0; i < rows.size(); i++) {
+                items.add(rows.get(i));
+            }
+        }
+        return Json.obj()
+                .put("path", root.toString())
+                .put("keepDays", TRASH_KEEP_DAYS)
+                .put("items", items);
+    }
+
+    /** 移入回收站。id 是这项的回执，恢复和彻底删除都用它。 */
+    Json trashPut(String input) {
+        sweepTrash();
+        Path path = resolve(input);
+        if (policy.broadDirectory(path)) {
+            throw new FileFailure("不能删除这一层目录");
+        }
+        BasicFileAttributes attrs = attributes(path);
+        if (attrs.isSymbolicLink()) {
+            throw new FileFailure("不跟随链接");
+        }
+        boolean directory = attrs.isDirectory();
+        if (!directory && !attrs.isRegularFile()) {
+            throw new FileFailure("这不是普通文件");
+        }
+        long bytes = directory ? treeBytes(path) : attrs.size();
+        String id = newTrashId();
+        Path item = trashRoot().resolve(id);
+        Path body = item.resolve("body");
+        ScanList scan = filesForScan(path);
+        try {
+            Files.createDirectories(item);
+            Files.move(path, body);
+        } catch (IOException error) {
+            deleteTreeQuiet(item);
+            throw io(error);
+        }
+        Json meta = Json.obj()
+                .put("id", id)
+                .put("original", path.toString())
+                .put("name", leaf(path))
+                .put("bytes", bytes)
+                .put("trashedAt", trashNow())
+                .put("directory", directory);
+        try {
+            Files.write(item.resolve("meta.json"), meta.emit().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException error) {
+            try {
+                if (!exists(path)) {
+                    Files.move(body, path);
+                }
+            } catch (IOException ignored) {
+                // 元数据没写上时尽量把文件放回原处。
+            }
+            deleteTreeQuiet(item);
+            throw io(error);
+        }
+        return scanned(meta, scan);
+    }
+
+    /** 目标已存在时拒绝，不覆盖。 */
+    Json trashRestore(String id) {
+        Path item = trashItem(id);
+        Json meta = readTrashMeta(item);
+        if (meta == null) {
+            throw new FileFailure("回收站里没有这一项");
+        }
+        Path dest = policy.lexical(meta.get("original").string());
+        if (insideTrash(dest)) {
+            throw new FileFailure("回收站不从这里打开");
+        }
+        if (exists(dest)) {
+            throw new FileFailure("目标已存在");
+        }
+        ensureParent(dest);
+        Path body = item.resolve("body");
+        if (!exists(body)) {
+            throw new FileFailure("回收站里没有这一项");
+        }
+        try {
+            Files.move(body, dest);
+            Files.deleteIfExists(item.resolve("meta.json"));
+            Files.deleteIfExists(item);
+        } catch (IOException error) {
+            throw io(error);
+        }
+        sweepTrash();
+        return scanned(Json.obj().put("id", id).put("path", dest.toString()).put("restored", true), filesForScan(dest));
+    }
+
+    /** confirm 不是 true 时什么都不删。 */
+    Json trashPurge(String id, boolean confirm) {
+        if (!confirm) {
+            throw new FileFailure("需要再次确认");
+        }
+        Path item = trashItem(id);
+        Json meta = readTrashMeta(item);
+        if (meta == null) {
+            throw new FileFailure("回收站里没有这一项");
+        }
+        deleteTree(item);
+        sweepTrash();
+        return Json.obj().put("id", id).put("purged", true).put("original", meta.get("original").string());
+    }
+
+    private Json trashSummary() {
+        Path root = trashRoot();
+        Json row = Json.obj().put("path", root.toString()).put("keepDays", TRASH_KEEP_DAYS);
+        if (!exists(root)) {
+            return row.put("exists", false).put("bytes", 0).put("files", 0).put("items", 0);
+        }
+        int items = 0;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+            for (Path child : stream) {
+                if (attributes(child).isDirectory()) {
+                    items++;
+                }
+            }
+        } catch (IOException error) {
+            throw io(error);
+        }
+        long[] bytes = new long[] {0};
+        int[] files = new int[] {0};
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
+                        bytes[0] += attrs.size();
+                        files[0]++;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException error) {
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException error) {
+            throw io(error);
+        }
+        return row.put("exists", true).put("bytes", bytes[0]).put("files", files[0]).put("items", items);
+    }
+
+    private void sweepTrash() {
+        Path root = trashRoot();
+        if (!exists(root)) {
+            return;
+        }
+        long now = trashNow();
+        List<Path> expired = new ArrayList<Path>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+            for (Path child : stream) {
+                Json meta = readTrashMeta(child);
+                if (meta != null && now - meta.get("trashedAt").longValue() >= TRASH_KEEP_MS) {
+                    expired.add(child);
+                }
+            }
+        } catch (IOException error) {
+            throw io(error);
+        }
+        for (int i = 0; i < expired.size(); i++) {
+            deleteTree(expired.get(i));
+        }
+    }
+
+    private Path trashRoot() {
+        return policy.home.resolve(TRASH_DIR).normalize();
+    }
+
+    private boolean insideTrash(Path normal) {
+        Path root = trashRoot();
+        return normal.equals(root) || normal.startsWith(root);
+    }
+
+    private Path trashItem(String id) {
+        if (id == null || !id.matches("[0-9a-f]{32}")) {
+            throw new FileFailure("回收站里没有这一项");
+        }
+        Path item = trashRoot().resolve(id).normalize();
+        if (!item.getParent().equals(trashRoot()) || !exists(item) || !attributes(item).isDirectory()) {
+            throw new FileFailure("回收站里没有这一项");
+        }
+        return item;
+    }
+
+    private Json readTrashMeta(Path item) {
+        if (item == null || !exists(item) || !attributes(item).isDirectory()) {
+            return null;
+        }
+        Path meta = item.resolve("meta.json");
+        if (!exists(meta) || !attributes(meta).isRegularFile()) {
+            return null;
+        }
+        try {
+            Json parsed = Json.parse(new String(Files.readAllBytes(meta), StandardCharsets.UTF_8));
+            if (!parsed.isObject() || parsed.get("id") == null || parsed.get("original") == null
+                    || parsed.get("trashedAt") == null) {
+                return null;
+            }
+            return parsed;
+        } catch (IOException error) {
+            throw io(error);
+        } catch (RuntimeException error) {
+            return null;
+        }
+    }
+
+    private static String newTrashId() {
+        byte[] raw = new byte[16];
+        new java.security.SecureRandom().nextBytes(raw);
+        return toHex(raw).toLowerCase();
+    }
+
+    private static String leaf(Path path) {
+        Path name = path.getFileName();
+        return name == null ? "" : name.toString();
+    }
+
+    private long treeBytes(Path path) {
+        final long[] bytes = new long[] {0};
+        try {
+            Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (attrs.isSymbolicLink()) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
+                        bytes[0] += attrs.size();
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException error) {
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException error) {
+            throw io(error);
+        }
+        return bytes[0];
+    }
+
+    private void deleteTree(Path root) {
+        if (!exists(root)) {
+            return;
+        }
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    Files.delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                    if (error != null) {
+                        throw error;
+                    }
+                    Files.delete(dir);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException error) {
+            throw io(error);
+        }
+    }
+
+    private void deleteTreeQuiet(Path root) {
+        try {
+            deleteTree(root);
+        } catch (RuntimeException ignored) {
+            // 失败路径上的清理不能盖住原来的错误。
+        }
+    }
+
+    private static long trashNow() {
+        return trashNowOverride >= 0 ? trashNowOverride : System.currentTimeMillis();
+    }
+
     private Json places() {
         Json rows = Json.arr();
         StationPlaces[] known = StationPlaces.standard();
@@ -818,6 +1273,9 @@ final class FileOps {
             if (Files.isSymbolicLink(cursor)) {
                 throw new FileFailure("不跟随链接");
             }
+        }
+        if (insideTrash(normal)) {
+            throw new FileFailure("回收站不从这里打开");
         }
         return normal;
     }

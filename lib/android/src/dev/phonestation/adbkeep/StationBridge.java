@@ -124,11 +124,22 @@ final class StationBridge implements StationHost {
         String token;
         try { token = RemoteStore.decryptToken(RemoteStore.encryptedToken(context)); }
         catch (Exception e) { throw new FileFailure("远程凭据不可用"); }
+        String endpoint = RemoteStore.endpoint(context);
+        String pin = RemoteStore.pin(context);
+        if (token == null || token.isEmpty() || pin == null || pin.isEmpty()) { throw new FileFailure("远程凭据不可用"); }
+        try { ScreenRoute.screenUri(endpoint, id); }
+        catch (IllegalArgumentException error) { throw new FileFailure("投屏会话或中继地址无效"); }
         Json addresses = Json.arr();
-        try { for (java.net.InetAddress address : java.net.InetAddress.getAllByName(new java.net.URL(RemoteStore.endpoint(context)).getHost())) { addresses.add(Json.str(address.getHostAddress())); } }
+        try { for (java.net.InetAddress address : java.net.InetAddress.getAllByName(new java.net.URL(endpoint).getHost())) { addresses.add(Json.str(address.getHostAddress())); } }
         catch (Exception e) { throw new FileFailure("无法解析中继地址"); }
+        if ("projection".equals(ScreenRoute.path(ShizukuShell.status(context).get("available").boolValue()))) {
+            ProjectionHandoff.offer(id, endpoint, pin, token, System.currentTimeMillis());
+            ProjectionSessions.confirming(id);
+            ProjectionPrompt.show(context, id);
+            return Json.obj().put("sessionId", id).put("state", "confirming").put("path", "projection");
+        }
         return ShizukuScreen.call(context, Json.obj().put("op", "open").put("sessionId", id)
-                .put("endpoint", RemoteStore.endpoint(context)).put("pin", RemoteStore.pin(context)).put("token", token).put("addresses", addresses), true, check);
+                .put("endpoint", endpoint).put("pin", pin).put("token", token).put("addresses", addresses), true, check);
     }
 
     @Override public Json linkWork(String method, byte[] params) {
@@ -163,8 +174,22 @@ final class StationBridge implements StationHost {
                 throw new FileFailure("没有这个方法");
         }
     }
-    @Override public Json screenStatus(String id) { OperationJobs.validate(id); return ShizukuScreen.call(context, Json.obj().put("op", "status").put("sessionId", id), false); }
-    @Override public Json screenClose(String id) { OperationJobs.validate(id); return ShizukuScreen.call(context, Json.obj().put("op", "close").put("sessionId", id), false); }
+    @Override public Json screenStatus(String id) {
+        OperationJobs.validate(id);
+        Json projection = ProjectionSessions.status(id);
+        if (projection != null) { return projection; }
+        return ShizukuScreen.call(context, Json.obj().put("op", "status").put("sessionId", id), false);
+    }
+    @Override public Json screenClose(String id) {
+        OperationJobs.validate(id);
+        if (ProjectionSessions.owns(id) || ProjectionHandoff.pending(id)) {
+            ProjectionHandoff.discard(id);
+            ProjectionPrompt.hide(context);
+            ProjectionSessions.requestStop(id);
+            return Json.obj().put("sessionId", id).put("state", "stopped").put("path", "projection");
+        }
+        return ShizukuScreen.call(context, Json.obj().put("op", "close").put("sessionId", id), false);
+    }
     @Override public Json terminalOpen(String id, int columns, int rows) {
         requireVerifiedModel(); OperationJobs.validate(id);
         if (terminalOwner != null) { terminalOwner.accept(id); }
@@ -255,9 +280,10 @@ final class StationBridge implements StationHost {
         Json permissions = Json.obj();
         for (String scope : RemotePolicy.SCOPES) { permissions.put(scope, RemoteStore.permission(context, scope)); }
         return Json.obj().put("model", Build.MODEL).put("verified", verified).put("appVersion", packageVersion()).put("remotePermissions", permissions).put("remotePermissionPageVersion", 1).put("features", StationFeatures.status(context))
-                .put("screenAvailable", screenAllowed && verified && shell.get("available").boolValue() && RemoteStore.enabled(context) && RemoteStore.configured(context))
+                .put("screenAvailable", ScreenRoute.available(screenAllowed, verified, RemoteStore.enabled(context) && RemoteStore.configured(context)))
+                .put("screenPath", ScreenRoute.path(shell.get("available").boolValue()))
                 .put("screenReason", !StationFeatures.active(context, "screen") ? FeaturePolicy.denied(StationFeatures.master(context), "screen") : !screenAllowed ? RemotePermissionInfo.denied("screen") : !verified ? unsupported
-                        : !shell.get("available").boolValue() ? shell.get("reason").string() : "")
+                        : !(RemoteStore.enabled(context) && RemoteStore.configured(context)) ? "请先连接远程中继" : "")
                 .put("screenProtocol", 1)
                 .put("stayAwake", StayAwake.held(systemInt(Settings.System.SCREEN_OFF_TIMEOUT), globalInt(Settings.Global.STAY_ON_WHILE_PLUGGED_IN)))
                 .put("stayAwakeAvailable", StationFeatures.active(context, "awake") && controlsAllowed && verified && settings)

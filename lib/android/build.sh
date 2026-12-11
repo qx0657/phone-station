@@ -83,6 +83,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/adbkeep/link/LinkRoute.java" \
   "$here/src/dev/phonestation/adbkeep/link/LocalWire.java" \
   "$here/src/dev/phonestation/adbkeep/link/LocalLink.java" \
+  "$here/src/dev/phonestation/adbkeep/link/DirectAddress.java" \
   "$here/src/dev/phonestation/adbkeep/link/RemoteLink.java" \
   "$here/src/dev/phonestation/adbkeep/ClipboardState.java" \
   "$here/src/dev/phonestation/adbkeep/ClipboardAvailability.java" \
@@ -96,6 +97,17 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/adbkeep/TerminalJobs.java" \
   "$here/src/dev/phonestation/adbkeep/ShellRunner.java" \
   "$here/src/dev/phonestation/adbkeep/ScreenCapture.java" \
+  "$here/src/dev/phonestation/adbkeep/ScreenPackets.java" \
+  "$here/src/dev/phonestation/adbkeep/ScreenRoute.java" \
+  "$here/src/dev/phonestation/adbkeep/ProjectionHandoff.java" \
+  "$here/src/dev/phonestation/adbkeep/ProjectionSessions.java" \
+  "$here/src/dev/phonestation/adbkeep/AppMic.java" \
+  "$here/src/dev/phonestation/adbkeep/StorageScan.java" \
+  "$here/src/dev/phonestation/adbkeep/StorageClean.java" \
+  "$here/src/dev/phonestation/adbkeep/MediaLibrary.java" \
+  "$here/src/dev/phonestation/adbkeep/AppCatalog.java" \
+  "$here/src/dev/phonestation/adbkeep/ActivityLog.java" \
+  "$here/src/dev/phonestation/adbkeep/CameraCatalog.java" \
   "$here/src/dev/phonestation/adbkeep/FileOps.java" \
   "$here/src/dev/phonestation/adbkeep/SharePaths.java" \
   "$here/src/dev/phonestation/adbkeep/McpProtocol.java" \
@@ -141,14 +153,22 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/LinkEngineTest.java" \
   "$here/test/LinkReceiptTest.java" \
   "$here/test/LocalLinkTest.java" \
+  "$here/test/DirectAddressTest.java" \
   "$here/test/RemoteLinkTest.java" \
   "$here/test/CrossLinkTest.java" \
   "$here/test/LinkEventTest.java" \
   "$here/test/JsonTest.java" \
   "$here/test/FilePolicyTest.java" \
   "$here/test/FileOpsTest.java" \
+  "$here/test/StorageScanTest.java" \
+  "$here/test/MediaLibraryTest.java" \
+  "$here/test/AppCatalogTest.java" \
+  "$here/test/ActivityLogTest.java" \
+  "$here/test/CameraCatalogTest.java" \
   "$here/test/StayAwakeTest.java" \
   "$here/test/ScreenCaptureTest.java" \
+  "$here/test/ScreenRouteTest.java" \
+  "$here/test/AppMicTest.java" \
   "$here/test/McpProtocolTest.java" \
   "$here/test/McpHttpTest.java" \
   "$here/test/LinkHttpTest.java" \
@@ -191,14 +211,22 @@ java -cp "$work/policy" dev.phonestation.adbkeep.LinkFlowTest
 java -cp "$work/policy" dev.phonestation.adbkeep.LinkEngineTest
 java -cp "$work/policy" dev.phonestation.adbkeep.LinkReceiptTest
 java -cp "$work/policy" dev.phonestation.adbkeep.LocalLinkTest
+java -cp "$work/policy" dev.phonestation.adbkeep.DirectAddressTest
 (cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.RemoteLinkTest)
 (cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.CrossLinkTest)
 java -cp "$work/policy" dev.phonestation.adbkeep.LinkEventTest
 java -cp "$work/policy" dev.phonestation.adbkeep.JsonTest
 java -cp "$work/policy" dev.phonestation.adbkeep.FilePolicyTest
 java -cp "$work/policy" dev.phonestation.adbkeep.FileOpsTest
+java -cp "$work/policy" dev.phonestation.adbkeep.StorageScanTest
+java -cp "$work/policy" dev.phonestation.adbkeep.MediaLibraryTest
+java -cp "$work/policy" dev.phonestation.adbkeep.AppCatalogTest
+java -cp "$work/policy" dev.phonestation.adbkeep.ActivityLogTest
+java -cp "$work/policy" dev.phonestation.adbkeep.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.adbkeep.StayAwakeTest
 java -cp "$work/policy" dev.phonestation.adbkeep.ScreenCaptureTest
+java -cp "$work/policy" dev.phonestation.adbkeep.ScreenRouteTest
+java -cp "$work/policy" dev.phonestation.adbkeep.AppMicTest
 java -cp "$work/policy" dev.phonestation.adbkeep.McpProtocolTest
 java -cp "$work/policy" dev.phonestation.adbkeep.McpHttpTest
 java -cp "$work/policy" dev.phonestation.adbkeep.LinkHttpTest

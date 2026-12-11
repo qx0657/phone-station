@@ -15,6 +15,12 @@ final class McpSession: ObservableObject {
     @Published private(set) var remoteChecking = false
     @Published private(set) var remoteConfigured: Bool?
     @Published private(set) var phonePaused = false
+    @Published private(set) var lanEnabled = false
+    @Published private(set) var directOnline = false
+    @Published private(set) var directListening = false
+    @Published private(set) var directNote = ""
+    @Published private(set) var lanBusy = false
+    private let appMicrophone = AppMicrophoneRelay()
     @Published var configurePhone = false
     @Published private(set) var remoteProfile = RemoteRelayProfile()
     @Published private(set) var remoteProfileLoading = false
@@ -75,6 +81,40 @@ final class McpSession: ObservableObject {
         refreshStatus()
     }
 
+    var routeLabel: String {
+        switch channel {
+        case "local": return "本地 adb"
+        case "remote": return "远程中继"
+        case "direct": return "局域网"
+        default: return listening ? "等待手机" : "未连通"
+        }
+    }
+
+    var lanStatusLabel: String {
+        if directOnline { return "局域网已连接" }
+        if lanEnabled && directListening { return "局域网监听中" }
+        if lanEnabled && directNote == "no-private" { return "这台电脑没有可用的私有地址" }
+        if lanEnabled { return "局域网未就绪" }
+        return "局域网未开启"
+    }
+
+    /// 记下用户的选择。真正监听由网关在开启后绑定私有地址。
+    func setLan(_ enabled: Bool) {
+        guard !lanBusy, lanEnabled != enabled else { return }
+        lanEnabled = enabled
+        lanBusy = true
+        Task.detached(priority: .utility) {
+            let result = StationRunner.scriptResult("mcp.sh", ["lan", enabled ? "on" : "off"], timeout: 5)
+            await MainActor.run {
+                self.lanBusy = false
+                if !result.succeeded {
+                    self.feedback.notice = "局域网开关没有保存。"
+                }
+                self.refreshStatus()
+            }
+        }
+    }
+
     var remoteStatusLabel: String {
         if remoteOnline { return "已连接" }
         if remoteChecking { return "确认连接中" }
@@ -84,7 +124,7 @@ final class McpSession: ObservableObject {
     }
 
     var summary: String {
-        remoteChecking && !listening ? "确认连接中" : listening ? (channel == "remote" ? "远程中继" : "本地 adb") : (gatewayReady ? "等待手机" : "未启动")
+        remoteChecking && !listening ? "确认连接中" : listening ? routeLabel : (gatewayReady ? "等待手机" : "未启动")
     }
 
     func stopWatch() {
@@ -327,7 +367,10 @@ final class McpSession: ObservableObject {
     private func apply(_ output: String) {
         let status = McpStatus(output)
         if endpoint != status.endpoint { endpoint = status.endpoint }
-        if token != status.token { token = status.token }
+        if token != status.token {
+            token = status.token
+            appMicrophone.connect(token: token)
+        }
         if channel != status.channel { channel = status.channel }
         if listening != status.listening { listening = status.listening }
         if requestAvailable != status.requestAvailable { requestAvailable = status.requestAvailable }
@@ -347,6 +390,10 @@ final class McpSession: ObservableObject {
         if remoteOnline != status.remoteConnected { remoteOnline = status.remoteConnected }
         if remoteChecking != status.remoteChecking { remoteChecking = status.remoteChecking }
         if remoteConfigured != status.remoteConfigured { remoteConfigured = status.remoteConfigured }
+        if !lanBusy && lanEnabled != status.lanEnabled { lanEnabled = status.lanEnabled }
+        if directOnline != status.directOnline { directOnline = status.directOnline }
+        if directListening != status.directListening { directListening = status.directListening }
+        if directNote != status.directNote { directNote = status.directNote }
         if status.gatewayReady && phonePaused != status.phonePaused {
             phonePaused = status.phonePaused
             onPhonePaused(status.phonePaused)

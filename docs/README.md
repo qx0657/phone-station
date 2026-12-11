@@ -1,18 +1,19 @@
 # 文档
 
-日常用法在 [../README.md](../README.md)。那篇按事情排：Mac 菜单栏、Android 应用，然后是共享剪贴板、会话提醒、闪光灯、远程命令与安装、文件、屏幕，最后是准备和连接。无线调试保持写在 Android 应用里。这里是命令表面看不出来的做法：当时怎么验证的、机型上的差异、失败时实际碰到的情况。机型差异写在各篇里，不另开「某台手机」的目录。
+日常用法在 [../README.md](../README.md)。那篇按事情排：Mac 主窗口、设置和控制中心，Android 应用，然后是共享剪贴板、会话提醒、闪光灯、远程命令与安装、文件、屏幕，最后是准备和连接。无线调试保持写在 Android 应用里。这里是命令表面看不出来的做法：当时怎么验证的、机型上的差异、失败时实际碰到的情况。机型差异写在各篇里，不另开「某台手机」的目录。
 
-界面开发先看 [DESIGN.md 开发约束](../DESIGN.md#开发约束)，页面分工、控制与状态语义以此为准；按 [界面改动验收](validation.md#界面改动验收) 核对受影响情形。配色、字体和共用组件也在 DESIGN.md，原生元数据在 [.impeccable/design.json](../.impeccable/design.json)。
+界面开发先看 [DESIGN.md 开发约束](../DESIGN.md#开发约束)，页面分工、控制与状态语义以此为准；按 [界面改动验收](validation.md#界面改动验收) 核对受影响情形。配色、字体和共用组件也在 DESIGN.md，原生元数据在 [.impeccable/design.json](../.impeccable/design.json)。产品定位与已定决定在 [PRODUCT.md](../PRODUCT.md)，产品与界面的重构方案在 [redesign.md](redesign.md)。
 
 | 文档 | 对应 | 这篇里有什么 |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | 三端系统与源码 | 组件关系、能力矩阵、身份边界及源码唯一归属 |
+| [redesign.md](redesign.md) | 产品与界面重构 | 双向工作台方案：决定与边界、两档模式、局域网直连、Mac 主窗口与菜单栏、Android 三页、新能力设计、收费与开源边界、U0–U7 阶段与验收 |
 | [security.md](security.md) | 远程权限与攻击边界 | 手机端默认拒绝、分项授权、撤销、请求收紧与中继信任范围 |
 | [troubleshooting.md](troubleshooting.md) | 状态与任务恢复 | 认证、通道、Shizuku、结果未知、安装恢复和中继存储的排障入口 |
 | [releases.md](releases.md) | 三端发布与部署 | 版本、提交、产物摘要、独立完成层次、升级顺序与安全回滚 |
 | [history/](history/README.md) | 历史证据 | 日期与版本限定的测试、界面、安装和部署记录 |
 | [validation.md](validation.md) | `scripts/check.sh`、CI | 统一本机回归、依赖、Android 打包与真机验证的区别，以及三端联合检查与剩余实机边界 |
-| [mac-app.md](mac-app.md) | `scripts/build-mac-app.sh` | 菜单栏 App 的构建、脚本打包、面板上的亮屏和闪光灯，以及录屏、跟随声音的结束方式。图标不在菜单栏上时，看 Hidden Bar 记下的位置，以及控制中心是否把它算进已禁用的 App |
+| [mac-app.md](mac-app.md) | `scripts/build-mac-app.sh` | Mac 应用的构建、脚本打包、主窗口、设置窗口和菜单栏控制中心，以及录屏、跟随声音的结束方式。图标不在菜单栏上时，看 Hidden Bar 记下的位置，以及系统控制中心是否把它算进已禁用的 App |
 | [mcp.md](mcp.md) | `scripts/mcp.sh` | 当前入口：网关 `18765`、本地 `/v2/link`、令牌与 Shizuku 边界。2026-10-18 前的完整服务说明在 [history/mcp-service.md](history/mcp-service.md) |
 | [mcp-clients.md](mcp-clients.md) | `mcp.sh clients` | 独立令牌、文件读写与 shell 权限、撤销和隔离边界 |
 | [relay-contract.md](history/relay-contract.md) | 历史，中继 5 | 2026-10-18 转入。当时的会话编号、持久回执和联合检查；当前协议见 [link-v2.md](link-v2.md) |

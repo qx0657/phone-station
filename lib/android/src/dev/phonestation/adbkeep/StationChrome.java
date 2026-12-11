@@ -28,12 +28,26 @@ import android.widget.Button;
 import android.text.InputType;
 import android.view.inputmethod.EditorInfo;
 
-/** 首页和子页共用的页面、卡片和行。 */
+/** 首页和子页共用的页面、卡片和行。间距和字号集中在这里，颜色仍用现有资源。 */
 final class StationChrome {
+    static final class Metrics {
+        static final int pagePad = 18;
+        static final int cardGap = 14;
+        static final int titleSp = 20;
+        static final int bodySp = 16;
+        static final int captionSp = 14;
+        static final int heroSp = 26;
+        static final int touch = 48;
+
+        private Metrics() {}
+    }
+
     final Activity activity;
     final boolean night;
     final LinearLayout column;
     final ScrollView scroll;
+    private final LinearLayout tabs;
+    private Button[] tabButtons = new Button[0];
     private android.os.Bundle displayState;
     private final java.util.List<Disclosure> disclosures = new java.util.ArrayList<>();
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -48,7 +62,21 @@ final class StationChrome {
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(false);
         scroll.setClipToPadding(true);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+        scroll.setBackgroundColor(color(R.color.page));
+
+        column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setClipChildren(false);
+        column.setClipToPadding(false);
+        int pad = dp(Metrics.pagePad);
+        column.setPadding(pad, dp(8), pad, dp(28));
+        scroll.addView(column, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(color(R.color.page));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
@@ -59,19 +87,16 @@ final class StationChrome {
             }
             return insets;
         });
-        scroll.setBackgroundColor(color(R.color.page));
-
-        column = new LinearLayout(activity);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setClipChildren(false);
-        column.setClipToPadding(false);
-        int pad = dp(18);
-        column.setPadding(pad, dp(8), pad, dp(28));
-        scroll.addView(column, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        activity.setContentView(scroll);
-        scroll.requestApplyInsets();
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        tabs = new LinearLayout(activity);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setVisibility(View.GONE);
+        tabs.setMinimumHeight(dp(Metrics.touch));
+        root.addView(tabs, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        activity.setContentView(root);
+        root.requestApplyInsets();
         if (activity instanceof StationActivity) { ((StationActivity) activity).chrome(this); }
     }
 
@@ -97,14 +122,14 @@ final class StationChrome {
         card.setPadding(0, dp(6), 0, dp(6));
         LinearLayout.LayoutParams params = matchWrap();
         if (column.getChildCount() > 0) {
-            params.topMargin = dp(14);
+            params.topMargin = dp(Metrics.cardGap);
         }
         column.addView(card, params);
         return card;
     }
 
     void groupTitle(LinearLayout card, String label) {
-        TextView title = text(20);
+        TextView title = text(Metrics.titleSp);
         title.setText(StationText.translate(label));
         title.setTypeface(medium);
         title.setIncludeFontPadding(false);
@@ -792,6 +817,31 @@ final class StationChrome {
             toggle.setEnabled(enabled);
             row.setEnabled(enabled);
             row.setAlpha(enabled ? 1f : 0.5f);
+        }
+    }
+
+    void enableTabs(String[] labels, java.util.function.IntConsumer select) {
+        tabs.removeAllViews();
+        tabButtons = new Button[labels.length];
+        for (int index = 0; index < labels.length; index++) {
+            Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+            button.setText(StationText.translate(labels[index]));
+            button.setAllCaps(false);
+            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
+            button.setMinHeight(dp(Metrics.touch));
+            button.setMinimumHeight(dp(Metrics.touch));
+            final int chosen = index;
+            button.setOnClickListener(view -> select.accept(chosen));
+            tabs.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabButtons[index] = button;
+        }
+        tabs.setVisibility(View.VISIBLE);
+        selectTab(0);
+    }
+
+    void selectTab(int index) {
+        for (int i = 0; i < tabButtons.length; i++) {
+            tabButtons[i].setTextColor(i == index ? held() : muted());
         }
     }
 

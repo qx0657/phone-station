@@ -20,14 +20,19 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     private let station = Station()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var workspaceWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var pageSubscription: AnyCancellable?
-    private var menuBarShowsConnected: Bool?
-    private var menuBarShowsPaused: Bool?
+    private var workspaceSubscription: AnyCancellable?
+    private var settingsSubscription: AnyCancellable?
+    private var menuBarPhase: WorkstationConnection.Phase?
+    private var menuBarShowsBusy: Bool?
+    private var menuBarShowsAttention: Bool?
     private var appearanceSubscription: AnyCancellable?
+    private var settingsTitleSubscription: AnyCancellable?
     /// Clicks in other apps never reach an `LSUIElement` popover, so `.transient` stays open.
     private var outsideClickMonitor: Any?
     private var localDismissMonitor: Any?
+    private var escapeMonitor: Any?
 
     static func main() {
         if CommandLine.arguments.dropFirst().contains("--register-station") {
@@ -62,15 +67,26 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         Self.exposeToAccessibility()
         station.appearance.applyTheme()
         repairPreferredPositionIfNeeded()
+        installMainMenu()
+        if station.alwaysShowInDock { NSApp.setActivationPolicy(.regular) }
         installStatusItem()
+        installEscapeMonitor()
+        settingsTitleSubscription = station.$settingsPage
+            .combineLatest(station.$featureGroup)
+            .sink { [weak self] _, _ in
+                DispatchQueue.main.async {
+                    guard let self, let window = self.settingsWindow else { return }
+                    let title = self.station.settingsWindowTitle
+                    if window.title != title { window.title = title }
+                }
+            }
         appearanceSubscription = station.appearance.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
-                let connected = self.menuBarShowsConnected ?? false
-                self.menuBarShowsConnected = nil
-                self.menuBarShowsPaused = nil
-                self.applyMenuBar(connected: connected)
-                self.settingsWindow?.title = self.station.windowTitle
+                self.menuBarPhase = nil
+                self.applyMenuBar()
+                self.settingsWindow?.title = self.station.settingsWindowTitle
+                self.workspaceWindow?.title = self.station.workspaceWindowTitle
                 NotificationBannerCenter.shared.refreshAppearance()
                 for window in NSApp.windows where ["手机工位 · 远程投屏", "Phone Station · Remote mirroring"].contains(window.title) {
                     window.title = StationL10n.text("手机工位 · 远程投屏")
@@ -100,61 +116,102 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         let openSettings = NSAccessibilityCustomAction(name: StationL10n.text("设置")) { [weak self] in
             guard let self else { return false }
-            self.station.page = .more
+            self.station.showSettings(.settingsGeneral)
             return true
         }
         button.setAccessibilityCustomActions([openSettings])
         statusItem = item
-        station.link.onMenuIcon = { [weak self] connected in
-            self?.applyMenuBar(connected: connected)
+        station.link.onMenuIcon = { [weak self] _ in
+            self?.applyMenuBar()
         }
-        applyMenuBar(connected: false)
+        applyMenuBar()
 
         let panel = NSPopover()
         panel.behavior = .transient
         panel.animates = false
         panel.delegate = self
-        let host = NSHostingController(rootView: MainPage(station: station))
-        // Hug whichever page is showing. A fixed height leaves a gap under the shorter ones.
+        let host = NSHostingController(rootView: ControlCenter(station: station))
         host.sizingOptions = .preferredContentSize
         panel.contentSize = NSSize(width: 360, height: 420)
         panel.contentViewController = host
         popover = panel
-        pageSubscription = station.$page.sink { [weak self] page in
-            DispatchQueue.main.async { self?.syncSettingsWindow(page) }
+        workspaceSubscription = station.$workspaceOpen.dropFirst().sink { [weak self] open in
+            DispatchQueue.main.async { self?.syncWorkspace(open) }
+        }
+        settingsSubscription = station.$settingsOpen.dropFirst().sink { [weak self] open in
+            DispatchQueue.main.async { self?.syncSettings(open) }
         }
         NotificationBannerCenter.shared.onOpen = { [weak self] in
-            self?.station.page = .notifications
+            self?.station.relayTab = .notifications
+            self?.station.showWorkspace(.relay)
         }
         station.link.startWatch()
         station.microphone.start()
         station.mcp.startWatch()
         station.startLocalEvents()
+        watchMenuBarSources()
     }
 
-    private func applyMenuBar(connected: Bool) {
-        guard let button = statusItem?.button else { return }
-        let paused = station.isPhonePaused
-        let showConnected = connected && !paused
-        if menuBarShowsConnected != showConnected || menuBarShowsPaused != paused {
-            menuBarShowsConnected = showConnected
-            menuBarShowsPaused = paused
-            button.image = menuBarImage(connected: showConnected, paused: paused)
-            logger.notice("Menu bar icon tracks link, connected: \(showConnected, privacy: .public), paused: \(paused, privacy: .public), status: \(self.station.link.statusLabel, privacy: .public)")
+    private var iconWatch = Set<AnyCancellable>()
+
+    private func watchMenuBarSources() {
+        let refresh: () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                self?.applyMenuBar()
+            }
         }
-        let line = StationL10n.text(station.link.connectionLine)
-        let name = StationL10n.text(station.link.headline)
-        let tip = StationL10n.format("手机工位：{0}", StationL10n.text("\(station.link.statusLabel)")) + "\n" + name + (line.isEmpty ? "" : "\n\(line)")
+        station.mcp.objectWillChange.sink { _ in refresh() }.store(in: &iconWatch)
+        station.screen.objectWillChange.sink { _ in refresh() }.store(in: &iconWatch)
+        station.microphone.objectWillChange.sink { _ in refresh() }.store(in: &iconWatch)
+        station.remoteControls.objectWillChange.sink { _ in refresh() }.store(in: &iconWatch)
+        station.health.objectWillChange.sink { _ in refresh() }.store(in: &iconWatch)
+    }
+
+    private func applyMenuBar() {
+        guard let button = statusItem?.button else { return }
+        let connection = station.workstationConnection
+        let showConnected = connection.phase == .online
+        let busy = station.screen.isRecording || station.microphone.status == .receiving || station.remoteControls.findingPhone
+        let attention = showConnected && !station.health.issues.isEmpty
+        let description = Self.menuBarDescription(phase: connection.phase, busy: busy, attention: attention)
+        if menuBarPhase != connection.phase || menuBarShowsBusy != busy || menuBarShowsAttention != attention {
+            menuBarPhase = connection.phase
+            menuBarShowsBusy = busy
+            menuBarShowsAttention = attention
+            button.image = menuBarImage(phase: connection.phase, busy: busy, attention: attention, description: description)
+            logger.notice("Menu bar connection: \(connection.title, privacy: .public)")
+        }
+        let name = StationL10n.text(station.workstationDeviceName)
+        let tip = StationL10n.format("手机工位：{0}", connection.summary) + "\n" + name
         if button.toolTip != tip {
             button.toolTip = tip
         }
+        if button.accessibilityLabel() != description {
+            button.setAccessibilityLabel(description)
+        }
+    }
+
+    private static func menuBarDescription(phase: WorkstationConnection.Phase, busy: Bool, attention: Bool) -> String {
+        switch phase {
+        case .paused: return StationL10n.text("手机已暂停")
+        case .checking: return StationL10n.text("确认连接中")
+        case .offline: return StationL10n.text("手机未连接")
+        case .online: break
+        }
+        if attention { return StationL10n.text("手机需要处理") }
+        if busy { return StationL10n.text("手机正在使用") }
+        return StationL10n.text("手机已连接")
     }
 
     /// Do not assign `size` on this image. A 12×12 box clips the symbol and the slot looks empty.
     /// Both symbols share a point size so the status item does not jump when the link changes.
-    private func menuBarImage(connected: Bool, paused: Bool) -> NSImage {
-        let symbolName = connected ? "iphone" : "iphone.slash"
-        let description = paused ? StationL10n.text("手机已暂停") : connected ? StationL10n.text("手机已连接") : StationL10n.text("手机未连接")
+    private func menuBarImage(phase: WorkstationConnection.Phase, busy: Bool, attention: Bool, description: String) -> NSImage {
+        let symbolName: String
+        switch phase {
+        case .offline, .paused: symbolName = "iphone.slash"
+        case .checking: symbolName = "iphone"
+        case .online: symbolName = attention ? "iphone.badge.exclamationmark" : busy ? "iphone.radiowaves.left.and.right" : "iphone"
+        }
         let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)?
             .withSymbolConfiguration(config) {
@@ -168,7 +225,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
                                     xRadius: 2.2, yRadius: 2.2)
             body.lineWidth = 1.6
             body.stroke()
-            if !connected {
+            if phase == .offline || phase == .paused {
                 let slash = NSBezierPath()
                 slash.move(to: NSPoint(x: 3, y: 16))
                 slash.line(to: NSPoint(x: 15, y: 2))
@@ -220,24 +277,36 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     private func showPhoneMenu() {
         guard let button = statusItem?.button else { return }
-        let phones = station.link.phones
-        guard phones.count > 1 else {
-            togglePopoverFromMenu()
-            return
-        }
         let menu = NSMenu()
-        let header = NSMenuItem(title: StationL10n.text("切换手机"), action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        for seat in phones {
-            let title = StationL10n.text(seat.transport) + " · " + seat.identity
-            let item = NSMenuItem(title: title, action: #selector(choosePhone(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = seat.serial
-            let current = station.link.serial
-            item.state = current == seat.serial || seat.aliases.contains(current ?? "") ? .on : .off
-            menu.addItem(item)
+        func item(_ title: String, _ action: Selector) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            return entry
         }
+        menu.addItem(item(StationL10n.text("打开手机工位"), #selector(openWorkspaceFromMenu)))
+        menu.addItem(item(StationL10n.text("投屏"), #selector(toggleMirrorFromMenu)))
+        menu.addItem(item(StationL10n.text("截图"), #selector(screenshotFromMenu)))
+        menu.addItem(item(StationL10n.text("录屏"), #selector(toggleRecordFromMenu)))
+        menu.addItem(item(StationL10n.text("找手机"), #selector(toggleFindPhoneFromMenu)))
+        let phones = station.link.phones
+        if phones.count > 1 {
+            let phonesMenu = NSMenu()
+            for seat in phones {
+                let title = StationL10n.text(seat.transport) + " · " + seat.identity
+                let entry = NSMenuItem(title: title, action: #selector(choosePhone(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = seat.serial
+                let current = station.link.serial
+                entry.state = current == seat.serial || seat.aliases.contains(current ?? "") ? .on : .off
+                phonesMenu.addItem(entry)
+            }
+            let parent = NSMenuItem(title: StationL10n.text("切换手机"), action: nil, keyEquivalent: "")
+            parent.submenu = phonesMenu
+            menu.addItem(parent)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item(StationL10n.text("设置"), #selector(openSettingsFromMenu)))
+        menu.addItem(item(StationL10n.text("退出"), #selector(quitFromMenu)))
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
     }
 
@@ -251,54 +320,141 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     }
 
     private func showMainPanel(offerPairing: Bool) {
-        guard let button = statusItem?.button, let popover else { return }
-        if popover.isShown { return }
-        if station.page != .main { station.page = .main }
-        // popoverDidShow refreshes the page once it is visible.
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if offerPairing && station.link.needsWirelessPairing { station.page = .connection }
-    }
-
-    private func syncSettingsWindow(_ page: StationPage) {
-        // Published page changes are delivered asynchronously. Ignore an obsolete route.
-        guard page == station.page else { return }
-        if page == .main {
-            // Explicit window close clears settingsOpen before resetting the route.
-            // Returning from a detail page keeps it set until home is visible again.
-            let returningHome = station.settingsOpen
-            station.settingsOpen = false
-            settingsWindow?.orderOut(nil)
-            if popover?.isShown != true { statusItem?.button?.setAccessibilityChildren(nil) }
-            if returningHome { showMainPanel(offerPairing: false) }
+        if offerPairing && station.link.needsWirelessPairing {
+            station.showSettings(.connection)
             return
         }
-        let window = ensureSettingsWindow()
-        window.title = station.windowTitle
-        station.settingsOpen = true
-        window.level = .floating
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        guard let button = statusItem?.button, let popover else { return }
+        if popover.isShown { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        NSAccessibility.post(element: window, notification: .created)
-        if popover?.isShown == true { popover?.performClose(nil) }
+    }
+
+    private func syncWorkspace(_ open: Bool) {
+        if open {
+            _ = ensureWorkspaceWindow()
+            NSApp.setActivationPolicy(.regular)
+            raiseWorkspaceWindow()
+        } else {
+            workspaceWindow?.orderOut(nil)
+        }
+        applyPresence()
+    }
+
+    /// 打开或再次激活时，已在屏幕上的主窗口也要到最前并成为 key window。
+    private func raiseWorkspaceWindow() {
+        guard let window = workspaceWindow else { return }
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    private func syncSettings(_ open: Bool) {
+        if open {
+            let window = ensureSettingsWindow()
+            window.title = station.settingsWindowTitle
+            NSApp.setActivationPolicy(.regular)
+            if !window.isVisible {
+                window.makeKeyAndOrderFront(nil)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            }
+        } else {
+            settingsWindow?.orderOut(nil)
+        }
+        applyPresence()
+    }
+
+    private func ensureWorkspaceWindow() -> NSWindow {
+        if let workspaceWindow { return workspaceWindow }
+        let host = NSHostingController(rootView: WorkstationView(station: station))
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.minSize = NSSize(width: 900, height: 560)
+        window.setContentSize(NSSize(width: 1120, height: 740))
+        window.title = station.workspaceWindowTitle
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        applyDeskWindow(window)
+        workspaceWindow = window
+        return window
     }
 
     private func ensureSettingsWindow() -> NSWindow {
         if let settingsWindow { return settingsWindow }
-        let host = NSHostingController(rootView: StationView(station: station))
-        host.sizingOptions = .preferredContentSize
-        let window = StationDetailWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.level = .floating
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.setContentSize(NSSize(width: 360, height: 560))
-        window.title = station.windowTitle
+        let host = NSHostingController(rootView: SettingsView(station: station))
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.minSize = NSSize(width: 760, height: 520)
+        window.setContentSize(NSSize(width: 920, height: 660))
+        window.title = station.settingsWindowTitle
         window.isReleasedWhenClosed = false
         window.delegate = self
+        applyDeskWindow(window)
         settingsWindow = window
         return window
+    }
+
+    /// No drawn title. The close buttons sit on the same surface as the content.
+    private func applyDeskWindow(_ window: NSWindow) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = StationPalette.windowBackground
+    }
+
+    private func applyPresence() {
+        let regular = station.alwaysShowInDock || station.workspaceOpen || station.settingsOpen
+        let policy: NSApplication.ActivationPolicy = regular ? .regular : .accessory
+        if NSApp.activationPolicy() != policy {
+            NSApp.setActivationPolicy(policy)
+        }
+    }
+
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+        appMenu.addItem(menuItem(StationL10n.text("关于手机工位"), #selector(openAboutFromMenu), ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(menuItem(StationL10n.text("设置…"), #selector(openSettingsFromMenu), ","))
+        appMenu.addItem(.separator())
+        let quit = NSMenuItem(title: StationL10n.text("退出手机工位"), action: #selector(quitFromMenu), keyEquivalent: "q")
+        quit.target = self
+        appMenu.addItem(quit)
+        let windowItem = NSMenuItem()
+        main.addItem(windowItem)
+        let windowMenu = NSMenu(title: StationL10n.text("窗口"))
+        windowItem.submenu = windowMenu
+        windowMenu.addItem(menuItem(StationL10n.text("手机工位"), #selector(openWorkspaceFromMenu), "1"))
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windowMenu
+    }
+
+    private func menuItem(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    @objc private func openWorkspaceFromMenu() {
+        station.showWorkspace(station.page == .editCommand ? .commands : station.page)
+        raiseWorkspaceWindow()
+    }
+    @objc private func openSettingsFromMenu() { station.showSettings(station.settingsOpen ? station.settingsPage : .settingsGeneral) }
+    @objc private func openAboutFromMenu() { station.showSettings(.about) }
+    @objc private func quitFromMenu() { station.quit() }
+    @objc private func toggleMirrorFromMenu() {
+        station.screen.isMirroring ? station.screen.stopMirror() : station.screen.startMirror()
+    }
+    @objc private func screenshotFromMenu() { station.screenshot() }
+    @objc private func toggleRecordFromMenu() {
+        station.screen.isRecording ? station.screen.stopRecording() : station.screen.startRecording()
+    }
+    @objc private func toggleFindPhoneFromMenu() {
+        station.remoteControls.setFindPhone(!station.remoteControls.findingPhone)
     }
 
     private func installDismissMonitors() {
@@ -310,15 +466,41 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
                 self?.closeFromOutsideClick(at: point)
             }
         }
-        localDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: [clicks, .keyDown]) { [weak self] event in
-            let escape = event.type == .keyDown && event.keyCode == 53
-            let mouse = event.type == .leftMouseDown || event.type == .rightMouseDown
+        localDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             let point = NSEvent.mouseLocation
             let swallow = MainActor.assumeIsolated { () -> Bool in
-                self?.handleLocalDismiss(escape: escape, mouse: mouse, at: point) ?? false
+                self?.handleLocalDismiss(mouse: true, at: point) ?? false
             }
             return swallow ? nil : event
         }
+    }
+
+    /// Hardware Escape reaches this monitor even when a list or field has focus.
+    /// SwiftUI `onExitCommand` stays as the same policy for events this monitor does not swallow.
+    private func installEscapeMonitor() {
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53, !event.isARepeat else { return event }
+            if !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                return event
+            }
+            let swallow = MainActor.assumeIsolated { self?.handleEscape() ?? false }
+            return swallow ? nil : event
+        }
+    }
+
+    private func handleEscape() -> Bool {
+        let key = NSApp.keyWindow
+        if key != nil && (key === workspaceWindow || key === settingsWindow) {
+            return station.performEscape(settings: key === settingsWindow)
+        }
+        guard popover?.isShown == true else { return false }
+        if station.dialog != nil {
+            station.dialog = nil
+            return true
+        }
+        logger.notice("Menu bar panel closed from Escape")
+        popover?.performClose(nil)
+        return true
     }
 
     private func removeDismissMonitors() {
@@ -340,18 +522,9 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         popover?.performClose(nil)
     }
 
-    /// Escape is swallowed. An outside click still goes through, so the window under it is reached.
-    private func handleLocalDismiss(escape: Bool, mouse: Bool, at point: NSPoint) -> Bool {
+    /// An outside click still goes through, so the window under it is reached.
+    private func handleLocalDismiss(mouse: Bool, at point: NSPoint) -> Bool {
         guard popover?.isShown == true else { return false }
-        if escape {
-            if station.dialog != nil {
-                station.dialog = nil
-                return true
-            }
-            logger.notice("Menu bar panel closed from Escape")
-            popover?.performClose(nil)
-            return true
-        }
         if mouse, !clickHitsStatusItem(point), !clickHitsPopover(point) {
             logger.notice("Menu bar panel closed from an outside click")
             popover?.performClose(nil)
@@ -391,9 +564,7 @@ extension PhoneStationApp: NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        if !station.settingsOpen {
-            statusItem?.button?.setAccessibilityChildren(nil)
-        }
+        statusItem?.button?.setAccessibilityChildren(nil)
         let keepSettings = station.settingsOpen
         station.panelVisible = false
         removeDismissMonitors()
@@ -402,14 +573,23 @@ extension PhoneStationApp: NSPopoverDelegate {
         station.dialog = nil
         station.remoteControls.monitoring = false
         station.files.dismissPreview()
-        station.page = .main
     }
 }
 
 extension PhoneStationApp: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
-        station.settingsOpen = false
-        if station.page != .main { station.page = .main }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === workspaceWindow { station.workspaceOpen = false }
+        if window === settingsWindow {
+            station.settingsOpen = false
+            station.pairing.stop()
+        }
+        DispatchQueue.main.async { self.applyPresence() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        station.showWorkspace(.overview)
+        raiseWorkspaceWindow()
+        return true
     }
 }

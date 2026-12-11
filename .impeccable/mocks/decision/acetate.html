@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,560&family=Barlow:wght@500;600&family=Azeret+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1440px; height: 900px; overflow: hidden; background: #F2C200; color: #1C1A16; }
+  .lights { position: absolute; top: 18px; left: 22px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; background: #1C1A16; opacity: .35; }
+  .rail { position: absolute; top: 52px; left: 0; bottom: 0; width: 196px; }
+  .brand { font: 600 22px/1 Barlow, sans-serif; letter-spacing: .12em; padding: 8px 22px 18px; }
+  .tab { height: 36px; margin: 0 0 6px 18px; display: flex; align-items: center; padding-left: 14px; font: 500 22px/1 Barlow, sans-serif; background: #1C1A16; color: #F4F1E8; }
+  .tab.on { margin-left: 0; background: #F2C200; color: #1C1A16; border-top: 2px solid #1C1A16; border-bottom: 2px solid #1C1A16; }
+  .t2 { background: #1F7A6D; } .t3 { background: #3E7A32; height: 52px; } .t4 { background: #8A5A2B; height: 28px; }
+  .leaf { position: absolute; top: 64px; left: 220px; right: 36px; bottom: 36px; background: rgba(244,241,232,.9); box-shadow: -8px 0 0 #1C1A16; }
+  .hole { position: absolute; left: 16px; width: 22px; height: 22px; border-radius: 50%; background: #F2C200; box-shadow: inset 0 0 0 2px #1C1A16; }
+  .h1 { top: 28px; } .h2 { top: 64px; }
+  .body { padding: 36px 48px 36px 64px; }
+  .name { font: 560 72px/1 Literata, serif; margin: 0; }
+  .meta { font: 500 28px/1 "Azeret Mono", monospace; margin: 14px 0 0; }
+  .row { display: flex; gap: 28px; margin-top: 36px; }
+  .stat { font: 500 42px/1 "Azeret Mono", monospace; }
+  .stat small { display: block; font: 500 22px/1 Barlow, sans-serif; margin-bottom: 8px; }
+  .acts { display: flex; gap: 12px; margin-top: 40px; }
+  .acts b { font: 600 22px/1 Barlow, sans-serif; border: 2px solid #1C1A16; padding: 12px 18px; font-weight: 600; }
+  .err { position: absolute; left: 64px; right: 48px; bottom: 36px; background: #E23D28; color: #F4F1E8; font: 600 22px/1 Barlow, sans-serif; padding: 16px 18px; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+  <div class="lights"><i></i><i></i><i></i></div>
+  <nav class="rail">
+    <div class="brand">手机工位</div>
+    <div class="tab on">概览</div>
+    <div class="tab t2">屏幕</div>
+    <div class="tab t3">文件</div>
+    <div class="tab t4">照片</div>
+    <div class="tab">应用</div>
+    <div class="tab t2">清理</div>
+    <div class="tab t3">接力</div>
+    <div class="tab t4">外设</div>
+  </nav>
+  <main class="leaf">
+    <i class="hole h1"></i><i class="hole h2"></i>
+    <div class="body">
+      <p class="name">PGT-AN20</p>
+      <p class="meta">已连接 · 无线</p>
+      <div class="row">
+        <div class="stat"><small>电量</small>82%</div>
+        <div class="stat"><small>存储</small>186 / 256 GB</div>
+      </div>
+      <div class="acts"><b>投屏</b><b>截图</b><b>录屏</b><b>传文件</b></div>
+    </div>
+    <div class="err"><span>勘误 · Shizuku 未启动</span><span>处理</span></div>
+  </main>
+</body>
+</html>

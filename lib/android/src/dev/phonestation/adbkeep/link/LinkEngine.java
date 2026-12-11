@@ -175,6 +175,17 @@ public final class LinkEngine {
         }
     }
 
+    /** 这条流还能再排多少字节。流已结束或不存在时是 0。 */
+    public int sendCredit(long channel) {
+        synchronized (lock) {
+            Stream stream = streams.get(channel);
+            if (stream == null || stream.dead || stream.ended) {
+                return 0;
+            }
+            return stream.send;
+        }
+    }
+
     public void send(int priority, Frame frame) {
         synchronized (lock) {
             boolean account = frame.kind == LinkFrame.KIND_DATA || frame.kind == LinkFrame.KIND_MESSAGE;

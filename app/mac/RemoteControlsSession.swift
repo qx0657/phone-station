@@ -111,6 +111,8 @@ final class RemoteControlsSession: ObservableObject {
               Date().timeIntervalSince(readAt) < 30, reading?.supportedModel == true else { return nil }
         return reading
     }
+    var currentModel: String? { current?.model }
+
     var accessState: RemoteAccessState {
         guard let route = route(), let readRoute, route.0 == readRoute.0, route.1 == readRoute.1,
               Date().timeIntervalSince(readAt) < 30, let reading else {

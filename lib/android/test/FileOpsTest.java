@@ -139,6 +139,73 @@ final class FileOpsTest {
             }
             expect(true, download);
             expect(true, summary.get("freeBytes").longValue() >= 0);
+            expect(false, summary.get("trash").get("exists").boolValue());
+
+            ops.writeText("gone.txt", "hello", null);
+            Json listedBefore = ops.list("");
+            boolean sawGone = false;
+            for (int i = 0; i < listedBefore.get("entries").array().size(); i++) {
+                if ("gone.txt".equals(listedBefore.get("entries").array().get(i).get("name").string())) {
+                    sawGone = true;
+                }
+            }
+            expect(true, sawGone);
+            Json trashed = ops.trashPut("gone.txt");
+            String trashId = trashed.get("id").string();
+            expect(32, trashId.length());
+            expect(false, Files.exists(home.resolve("gone.txt")));
+            expect(true, Files.exists(home.resolve(".phonestation-trash").resolve(trashId).resolve("body")));
+            Json hidden = ops.list("");
+            for (int i = 0; i < hidden.get("entries").array().size(); i++) {
+                expect(false, ".phonestation-trash".equals(hidden.get("entries").array().get(i).get("name").string()));
+            }
+            mustThrow(() -> ops.list(".phonestation-trash"), "回收站");
+            mustThrow(() -> ops.delete("gone.txt"), "没有这个文件");
+            Json bin = ops.trashList();
+            expect(1, bin.get("items").array().size());
+            expect(trashId, bin.get("items").array().get(0).get("id").string());
+            expect(false, bin.get("items").array().get(0).get("expired").boolValue());
+            expect(true, ops.summary().get("trash").get("path").string().endsWith(".phonestation-trash"));
+            expect(true, ops.summary().get("trash").get("bytes").longValue() > 0);
+            ops.writeText("busy.txt", "stay", null);
+            Files.move(home.resolve("busy.txt"), home.resolve("gone.txt"));
+            mustThrow(() -> ops.trashRestore(trashId), "目标已存在");
+            expect(true, Files.exists(home.resolve(".phonestation-trash").resolve(trashId).resolve("body")));
+            Files.delete(home.resolve("gone.txt"));
+            Json restored = ops.trashRestore(trashId);
+            expect(true, restored.get("restored").boolValue());
+            expect("hello", ops.readText("gone.txt", 1, 5).get("text").string());
+            expect(0, ops.trashList().get("items").array().size());
+
+            ops.createDirectory("box");
+            ops.writeText("box/inside.txt", "in", null);
+            Json folder = ops.trashPut("box");
+            expect(true, folder.get("directory").boolValue());
+            mustThrow(() -> ops.trashPurge(folder.get("id").string(), false), "再次确认");
+            expect(1, ops.trashList().get("items").array().size());
+            Json purged = ops.trashPurge(folder.get("id").string(), true);
+            expect(true, purged.get("purged").boolValue());
+            expect(false, Files.exists(home.resolve(".phonestation-trash").resolve(folder.get("id").string())));
+            expect(0, ops.trashList().get("items").array().size());
+
+            ops.writeText("old.txt", "old", null);
+            Json old = ops.trashPut("old.txt");
+            FileOps.trashNowOverride = old.get("trashedAt").longValue() + FileOps.TRASH_KEEP_MS;
+            try {
+                Json aged = ops.trashList();
+                expect(1, aged.get("items").array().size());
+                expect(true, aged.get("items").array().get(0).get("expired").boolValue());
+                expect(true, Files.exists(home.resolve(".phonestation-trash").resolve(old.get("id").string())));
+                ops.writeText("fresh.txt", "new", null);
+                ops.trashPut("fresh.txt");
+                expect(false, Files.exists(home.resolve(".phonestation-trash").resolve(old.get("id").string())));
+                Json left = ops.trashList();
+                expect(1, left.get("items").array().size());
+                expect("fresh.txt", left.get("items").array().get(0).get("name").string());
+            } finally {
+                FileOps.trashNowOverride = -1;
+            }
+            mustThrow(() -> ops.trashPut("Android"), "不能删除这一层目录");
             System.out.println("FileOpsTest ok");
         } finally {
             deleteTree(home);

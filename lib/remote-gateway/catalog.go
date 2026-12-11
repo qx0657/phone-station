@@ -106,6 +106,48 @@ func aiTools() []catalogTool {
 		aiTool("files_transfer", "Read or write file bytes.", false, true, schema([]string{"path"},
 			field("path", "string", "File path."),
 			field("action", "string", "pull or push."))),
+		aiTool("trash_list", "List the shared-storage recycle bin. Items older than 30 days are marked expired and are not deleted here.", true, false, schema(nil)),
+		aiTool("trash_put", "Move a shared-storage file or directory into the recycle bin and return its receipt id. Does not use Shizuku.", false, true, schema([]string{"path"},
+			field("path", "string", "File or directory path."))),
+		aiTool("trash_restore", "Restore one recycle-bin item when the original path is free. Returns the same receipt id. Does not use Shizuku.", false, false, schema([]string{"id"},
+			field("id", "string", "Receipt id from trash_put or trash_list."))),
+		aiTool("trash_purge", "Permanently delete one recycle-bin item. confirm must be true. Returns the same receipt id. Does not use Shizuku.", false, true, schema([]string{"id", "confirm"},
+			field("id", "string", "Receipt id."),
+			field("confirm", "boolean", "Must be true."))),
+		aiTool("storage_scan", "Read shared-storage usage and cleanup suggestions. Does not delete or browse Android/data contents.", true, false, schema(nil)),
+		aiTool("storage_clean", "Preview or clear app cache only. Standard mode clears this app. Enhanced mode uses Shizuku for other apps. Cache cleanup cannot be undone.", false, true, schema(nil,
+			field("action", "string", "preview, execute, or status."),
+			field("mode", "string", "standard or enhanced."),
+			field("confirm", "boolean", "Must be true for execute."),
+			field("packages", "array", "Package names from the preview."),
+			field("id", "string", "Receipt id for status."))),
+		aiTool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false, schema(nil)),
+		aiTool("media_items", "List photos and videos in one album, newest first.", true, false, schema(nil,
+			field("album", "string", "Album id, or all."))),
+		aiTool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema([]string{"path"},
+			field("path", "string", "Photo or video path."))),
+		aiTool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema([]string{"path"},
+			field("path", "string", "Photo or video path."))),
+		aiTool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. System apps are read-only.", true, false, schema(nil)),
+		aiTool("apps_uninstall", "Uninstall one non-system app. Standard mode opens the system confirm dialog. Enhanced mode is silent. confirm must be true.", false, true, schema([]string{"package", "confirm"},
+			field("package", "string", "Package name."),
+			field("mode", "string", "standard or enhanced."),
+			field("confirm", "boolean", "Must be true."),
+			field("action", "string", "status queries a receipt."),
+			field("id", "string", "Receipt id."))),
+		aiTool("apps_set_enabled", "Enhanced mode enables or disables one non-system app through Shizuku. Standard mode is refused. confirm must be true.", false, true, schema([]string{"package", "enabled", "confirm"},
+			field("package", "string", "Package name."),
+			field("enabled", "boolean", "True enables."),
+			field("mode", "string", "enhanced."),
+			field("confirm", "boolean", "Must be true."))),
+		aiTool("activity_list", "Read receipt activity. Clipboard and notification bodies are omitted. Optional id looks up one receipt and does not run it again.", true, false, schema(nil,
+			field("id", "string", "Receipt id."))),
+		aiTool("camera_sources", "List in-app cameras. Standard mode uses CameraManager and needs confirmation on the phone. Enhanced scrcpy is not verified. No virtual camera.", true, false, schema(nil)),
+		aiTool("camera_snapshot", "Request one camera snapshot after the phone confirms. The picture is not saved by this computer call. Destination is Pictures/手机工位.", false, false, schema([]string{"source", "confirm"},
+			field("source", "string", "back or front."),
+			field("confirm", "boolean", "Must be true only after the phone confirms."),
+			field("sourceKind", "string", "person, mac, or ai."),
+			field("sourceName", "string", "Who asked."))),
 		aiTool("app_install", "Install an APK that is already on the phone.", false, true, schema([]string{"path"},
 			field("path", "string", "APK path."))),
 		aiTool("screenshot", "Capture the current screen.", false, false, schema(nil,
@@ -240,6 +282,38 @@ func rewriteAICall(name string, raw json.RawMessage) (aiRoute, error) {
 			method = "file.writebytes"
 		}
 		return aiRoute{method: method, params: mustArgs(args)}, nil
+	case "trash_list":
+		return aiRoute{method: "trash.list", params: mustArgs(args)}, nil
+	case "trash_put":
+		return aiRoute{method: "trash.put", params: mustArgs(args)}, nil
+	case "trash_restore":
+		return aiRoute{method: "trash.restore", params: mustArgs(args)}, nil
+	case "trash_purge":
+		return aiRoute{method: "trash.purge", params: mustArgs(args)}, nil
+	case "storage_scan":
+		return aiRoute{method: "storage.scan", params: mustArgs(args)}, nil
+	case "storage_clean":
+		return aiRoute{method: "storage.clean", params: mustArgs(args)}, nil
+	case "media_albums":
+		return aiRoute{method: "media.albums", params: mustArgs(args)}, nil
+	case "media_items":
+		return aiRoute{method: "media.items", params: mustArgs(args)}, nil
+	case "media_thumbnail":
+		return aiRoute{method: "media.thumbnail", params: mustArgs(args)}, nil
+	case "media_delete":
+		return aiRoute{method: "media.delete", params: mustArgs(args)}, nil
+	case "apps_list":
+		return aiRoute{method: "apps.list", params: mustArgs(args)}, nil
+	case "apps_uninstall":
+		return aiRoute{method: "apps.uninstall", params: mustArgs(args)}, nil
+	case "apps_set_enabled":
+		return aiRoute{method: "apps.setenabled", params: mustArgs(args)}, nil
+	case "activity_list":
+		return aiRoute{method: "activity.list", params: mustArgs(args)}, nil
+	case "camera_sources":
+		return aiRoute{method: "camera.sources", params: mustArgs(args)}, nil
+	case "camera_snapshot":
+		return aiRoute{method: "camera.snapshot", params: mustArgs(args)}, nil
 	case "app_install":
 		return aiRoute{method: "install.run", params: mustArgs(args)}, nil
 	case "screenshot":

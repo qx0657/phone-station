@@ -41,6 +41,7 @@ public final class MainActivity extends StationActivity {
     private boolean stoppingMicrophone;
     private String shownHealth;
     private boolean active;
+    private StationDesk desk;
     private final Runnable connectionChanged = () -> { if (active) { render(); } };
 
     @Override protected void onCreate(Bundle saved) {
@@ -60,7 +61,7 @@ public final class MainActivity extends StationActivity {
         header.addView(hero.plate, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        headline = ui.text(26);
+        headline = ui.text(StationChrome.Metrics.heroSp);
         headline.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         headline.setIncludeFontPadding(false);
         headline.setAccessibilityHeading(true);
@@ -111,10 +112,11 @@ public final class MainActivity extends StationActivity {
         ui.hairline(microphoneBanner, 16);
         StationChrome.Link micLink = ui.statusLinkRow(microphoneBanner, R.drawable.ic_status_mic,
                 "麦克风正在使用", "电脑正在使用这台手机的麦克风",
-                view -> startActivity(new Intent(this, FeaturesActivity.class)));
+                view -> { if (desk != null) { desk.show(StationDesk.CAPABILITY); } });
         ui.paintOn(micLink.mark, true);
         stopMicrophoneButton = ui.action(microphoneBanner, "停止共享", false, view -> stopMicrophoneSharing());
         overview.addView(microphoneBanner, matchWrap());
+        desk = new StationDesk(this, ui);
 
         LinearLayout collaboration = ui.card();
         mcpLink = ui.statusLinkRow(collaboration, R.drawable.ic_status_mcp, "MCP 服务", "文件、命令、屏幕与手机控制",
@@ -125,6 +127,8 @@ public final class MainActivity extends StationActivity {
         ui.hairline(collaboration, 62);
         notificationLink = ui.statusLinkRow(collaboration, R.drawable.ic_status_notify, "通知", "手机通知与电脑提醒",
                 view -> startActivity(new Intent(this, NotificationActivity.class)));
+        desk.bindHome(overview, collaboration);
+        ui.enableTabs(new String[] {"首页", "能力", "活动"}, desk::show);
 
         render();
         openRequestedPage();
@@ -165,12 +169,8 @@ public final class MainActivity extends StationActivity {
     private void openRequestedPage() {
         String page = getIntent().getStringExtra(EXTRA_PAGE);
         getIntent().removeExtra(EXTRA_PAGE);
-        if ("features".equals(page)) { startActivity(new Intent(this, FeaturesActivity.class)); }
-        else if ("permissions".equals(page)) { startActivity(new Intent(this, PermissionActivity.class)); }
-        else if ("remotePermissions".equals(page)) {
-            String scope = getIntent().getStringExtra(RemotePermissionsActivity.EXTRA_SCOPE);
-            getIntent().removeExtra(RemotePermissionsActivity.EXTRA_SCOPE);
-            startActivity(RemotePermissionsActivity.intent(this, scope));
+        if ("features".equals(page) || "permissions".equals(page) || "remotePermissions".equals(page) || "capabilities".equals(page)) {
+            if (desk != null) { desk.show(StationDesk.CAPABILITY); }
         }
         else if ("clipboard".equals(page)) { startActivity(new Intent(this, ClipboardActivity.class)); }
         else if ("mcp".equals(page)) {
@@ -220,6 +220,7 @@ public final class MainActivity extends StationActivity {
             ui.setActionIcon(master, masterIcon);
         }
         paintMcp(); paintClipboard(); paintNotification(); paintHealth(); paintMicrophone();
+        if (desk != null) { desk.render(host); }
     }
 
     private void paintMicrophone() {

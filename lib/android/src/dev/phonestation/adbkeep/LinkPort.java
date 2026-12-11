@@ -83,7 +83,7 @@ final class LinkPort implements McpHttp.Upgrade {
         try {
             List<LocalLink.Device> granted = allow.get();
             LocalLink.Session session = LocalLink.acceptHttp(socket, input, headers, self,
-                    granted == null ? List.of() : granted, receipts, this::localCall, files::shareDrop, this::relayInvite);
+                    granted == null ? List.of() : granted, receipts, this::localCall, shareSink(), this::relayInvite);
             synchronized (sessions) {
                 sessions.add(session);
             }
@@ -94,6 +94,25 @@ final class LinkPort implements McpHttp.Upgrade {
         } catch (Exception error) {
             return false;
         }
+    }
+
+    /** 手机拨到已记住的 Mac。会话和回环接入共用同一套调用。 */
+    LocalLink.Session openMic(String host, int port) throws Exception {
+        List<LocalLink.Device> granted = allow.get();
+        return LocalLink.openMic(self, granted == null ? List.of() : granted, host, port);
+    }
+
+    LocalLink.Session dialDirect(String host, int port) throws Exception {
+        List<LocalLink.Device> granted = allow.get();
+        LocalLink.Session session = LocalLink.dialDirect(self, granted == null ? List.of() : granted, host, port,
+                receipts, this::localCall);
+        synchronized (sessions) {
+            sessions.add(session);
+        }
+        if (this.host != null) {
+            this.host.noteAuthenticated();
+        }
+        return session;
     }
 
     void closePeer(byte[] id) {
@@ -111,6 +130,69 @@ final class LinkPort implements McpHttp.Upgrade {
         }
         for (LocalLink.Session session : found) {
             session.close();
+        }
+    }
+
+    private LocalLink.ShareWriter shareSink() {
+        FileOps.ShareDrop drop = files.new ShareDrop();
+        return new LocalLink.ShareWriter() {
+            @Override public boolean streaming() { return true; }
+
+            @Override public void write(String name, byte[] body) throws Exception {
+                begin(name, body == null ? 0 : body.length);
+                try {
+                    if (body != null && body.length > 0) {
+                        chunk(body);
+                    }
+                    finish();
+                } catch (Exception error) {
+                    abort();
+                    throw error;
+                }
+            }
+
+            @Override public void begin(String name, int size) throws Exception { drop.begin(name, size); }
+
+            @Override public void chunk(byte[] data) throws Exception { drop.chunk(data); }
+
+            @Override public void finish() throws Exception { drop.finish(); }
+
+            @Override public void abort() { drop.abort(); }
+        };
+    }
+
+    /** 按已知长度从输入流送给一条会话。流只能读一次，所以不复制给第二条连接。 */
+    boolean offer(String name, InputStream input, int size) {
+        if (input == null || size < 0) {
+            return false;
+        }
+        LocalLink.Session session = null;
+        LinkRemote running = remote;
+        if (running != null) {
+            LocalLink.Session live = running.liveSession();
+            if (live != null && !live.ended()) {
+                session = live;
+            }
+        }
+        if (session == null) {
+            synchronized (sessions) {
+                for (int i = sessions.size() - 1; i >= 0; i--) {
+                    LocalLink.Session candidate = sessions.get(i);
+                    if (!candidate.ended()) {
+                        session = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        if (session == null) {
+            return false;
+        }
+        try {
+            session.offer(name, input, size);
+            return true;
+        } catch (Exception error) {
+            return false;
         }
     }
 

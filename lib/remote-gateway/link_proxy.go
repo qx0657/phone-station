@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,14 +34,18 @@ func (g *gateway) proxyLink(parent context.Context, w http.ResponseWriter, body 
 	g.usage.request("local")
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
-		g.proxyLinkBatch(ctx, w, body)
+		g.proxyCallerBatch(ctx, w, body, g.callLink)
 		return
 	}
 	reply, status := g.oneLink(ctx, body)
 	writeRaw(w, status, reply)
 }
 
-func (g *gateway) proxyLinkBatch(ctx context.Context, w http.ResponseWriter, body []byte) {
+func (g *gateway) oneLink(ctx context.Context, body []byte) ([]byte, int) {
+	return g.oneCaller(ctx, body, g.callLink)
+}
+
+func (g *gateway) proxyCallerBatch(ctx context.Context, w http.ResponseWriter, body []byte, call func(context.Context, string, string, []byte) (string, []byte, error)) {
 	var items []json.RawMessage
 	if json.Unmarshal(body, &items) != nil || len(items) == 0 || len(items) > 64 {
 		writeRPCError(w, nil, http.StatusOK, -32600, "批量请求需要 1 到 64 项")
@@ -48,7 +53,7 @@ func (g *gateway) proxyLinkBatch(ctx context.Context, w http.ResponseWriter, bod
 	}
 	replies := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
-		reply, status := g.oneLink(ctx, item)
+		reply, status := g.oneCaller(ctx, item, call)
 		if status == http.StatusBadGateway {
 			writeMCPError(w, requestID(item), http.StatusBadGateway, "无法连接手机")
 			return
@@ -67,10 +72,6 @@ func (g *gateway) proxyLinkBatch(ctx context.Context, w http.ResponseWriter, bod
 		return
 	}
 	writeRaw(w, http.StatusOK, encoded)
-}
-
-func (g *gateway) oneLink(ctx context.Context, body []byte) ([]byte, int) {
-	return g.oneCaller(ctx, body, g.callLink)
 }
 
 func (g *gateway) oneCaller(ctx context.Context, body []byte, call func(context.Context, string, string, []byte) (string, []byte, error)) ([]byte, int) {
@@ -117,32 +118,38 @@ func (g *gateway) shareUpload(w http.ResponseWriter, r *http.Request, value conf
 		return
 	}
 	name := r.Header.Get("Phone-Station-Name")
-	body, err := readBody(r.Body, 128<<10)
-	if err != nil {
+	if g.sharePut != nil {
+		body, err := readBody(r.Body, int64(link.MaxShareBytes))
+		if err != nil {
+			http.Error(w, "share", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if err := g.sharePut(name, body); err != nil {
+			http.Error(w, "share", http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.ContentLength < 0 || r.ContentLength > int64(link.MaxShareBytes) {
 		http.Error(w, "share", http.StatusRequestEntityTooLarge)
 		return
 	}
-	put := g.sharePut
-	if put == nil {
-		put = func(name string, body []byte) error {
-			return g.putLinkFile(r.Context(), name, body)
-		}
-	}
-	if err := put(name, body); err != nil {
+	if err := g.putLinkReader(r.Context(), name, r.Body, int(r.ContentLength)); err != nil {
 		http.Error(w, "share", http.StatusBadGateway)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (g *gateway) putLinkFile(ctx context.Context, name string, body []byte) error {
+func (g *gateway) putLinkReader(ctx context.Context, name string, body io.Reader, size int) error {
 	g.linkMu.Lock()
 	defer g.linkMu.Unlock()
 	session, err := g.ensureLinkLocked()
 	if err != nil {
 		return err
 	}
-	if err := session.PutFile(ctx, name, body); err != nil {
+	if err := session.PutReader(ctx, name, body, size); err != nil {
 		_ = session.Close()
 		g.linkSession = nil
 		g.eventsReady = false
@@ -885,6 +892,7 @@ func linkExchange() error {
 					continue
 				}
 				info, err := entry.Info()
+				// 这条诊断只读回小文件。分享通道本身按窗口传送，不受这里的 128 KiB 限制。
 				if err != nil || info.Size() <= 0 || info.Size() > 128*1024 || info.ModTime().Before(started) {
 					continue
 				}

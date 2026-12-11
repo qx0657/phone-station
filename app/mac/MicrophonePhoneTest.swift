@@ -57,6 +57,7 @@ import Foundation
         let maximum = Data(Array(repeating: fullScale, count: 480).flatMap { $0 })
         let loud = try decoder.push(maximum + maximum)
         precondition(loud.count == 2 && loud[0].prefix(2) == Data([0xff, 0x7f]) && loud[0] == loud[1])
+        precondition(AppMicrophoneChannel.endpoint()?.host == "127.0.0.1" && AppMicrophoneChannel.endpoint()?.path == "/__mic")
         var invalid = MicrophonePCM()
         precondition((try? invalid.push(Data("NOPE".utf8))) == nil)
 

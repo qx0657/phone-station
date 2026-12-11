@@ -24,6 +24,28 @@ final class McpCatalog {
                 schema(new String[] {"path", "query"}, props().put("path", text("Directory path.")).put("query", text("Text to find.")))));
         tools.add(tool("files_transfer", "Read or write file bytes.", false, true,
                 schema(new String[] {"path"}, props().put("path", text("File path.")).put("action", text("pull or push.")))));
+        tools.add(tool("trash_list", "List the shared-storage recycle bin. Items older than 30 days are marked expired and are not deleted here.", true, false,
+                schema(new String[] {}, props())));
+        tools.add(tool("trash_put", "Move a shared-storage file or directory into the recycle bin and return its receipt id. Does not use Shizuku.", false, true,
+                schema(new String[] {"path"}, props().put("path", text("File or directory path.")))));
+        tools.add(tool("trash_restore", "Restore one recycle-bin item when the original path is free. Returns the same receipt id. Does not use Shizuku.", false, false,
+                schema(new String[] {"id"}, props().put("id", text("Receipt id from trash_put or trash_list.")))));
+        tools.add(tool("trash_purge", "Permanently delete one recycle-bin item. confirm must be true. Returns the same receipt id. Does not use Shizuku.", false, true,
+                schema(new String[] {"id", "confirm"}, props().put("id", text("Receipt id.")).put("confirm", bool("Must be true.")))));
+        tools.add(tool("storage_scan", "Read shared-storage usage and cleanup suggestions. Does not delete or browse Android/data contents.", true, false,
+                schema(new String[] {}, props())));
+        tools.add(tool("storage_clean", "Preview or clear app cache only. Standard mode clears this app. Enhanced mode uses Shizuku for other apps. Cache cleanup cannot be undone.", false, true,
+                schema(new String[] {}, props().put("action", text("preview, execute, or status.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true for execute.")).put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")).put("id", text("Receipt id for status.")))));
+        tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false, schema(new String[] {}, props())));
+        tools.add(tool("media_items", "List photos and videos in one album, newest first.", true, false, schema(new String[] {}, props().put("album", text("Album id, or all.")))));
+        tools.add(tool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
+        tools.add(tool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
+        tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. System apps are read-only.", true, false, schema(new String[] {}, props())));
+        tools.add(tool("apps_uninstall", "Uninstall one non-system app. Standard mode opens the system confirm dialog. Enhanced mode is silent. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true.")).put("action", text("status queries a receipt.")).put("id", text("Receipt id.")))));
+        tools.add(tool("apps_set_enabled", "Enhanced mode enables or disables one non-system app through Shizuku. Standard mode is refused. confirm must be true.", false, true, schema(new String[] {"package", "enabled", "confirm"}, props().put("package", text("Package name.")).put("enabled", bool("True enables.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
+        tools.add(tool("activity_list", "Read receipt activity. Clipboard and notification bodies are omitted. Optional id looks up one receipt and does not run it again.", true, false, schema(new String[] {}, props().put("id", text("Receipt id.")))));
+        tools.add(tool("camera_sources", "List in-app cameras. Standard mode uses CameraManager and needs confirmation on the phone. Enhanced scrcpy is not verified. No virtual camera.", true, false, schema(new String[] {}, props())));
+        tools.add(tool("camera_snapshot", "Request one camera snapshot after the phone confirms. The picture is not saved by this computer call. Destination is Pictures/手机工位.", false, false, schema(new String[] {"source", "confirm"}, props().put("source", text("back or front.")).put("confirm", bool("Must be true only after the phone confirms.")).put("sourceKind", text("person, mac, or ai.")).put("sourceName", text("Who asked.")))));
         tools.add(tool("app_install", "Install an APK that is already on the phone.", false, true,
                 schema(new String[] {"path"}, props().put("path", text("APK path.")))));
         tools.add(tool("screenshot", "Capture the current screen.", false, false,
@@ -63,6 +85,22 @@ final class McpCatalog {
             case "files_manage": return "station_file_delete";
             case "files_grep": return "station_file_search_text";
             case "files_transfer": return "station_file_read_bytes";
+            case "trash_list": return "station_trash_list";
+            case "trash_put": return "station_trash_put";
+            case "trash_restore": return "station_trash_restore";
+            case "trash_purge": return "station_trash_purge";
+            case "storage_scan": return "station_storage_scan";
+            case "storage_clean": return "station_storage_clean";
+            case "media_albums": return "station_media_albums";
+            case "media_items": return "station_media_items";
+            case "media_thumbnail": return "station_media_thumbnail";
+            case "media_delete": return "station_media_delete";
+            case "apps_list": return "station_apps_list";
+            case "apps_uninstall": return "station_apps_uninstall";
+            case "apps_set_enabled": return "station_apps_set_enabled";
+            case "activity_list": return "station_activity_list";
+            case "camera_sources": return "station_camera_sources";
+            case "camera_snapshot": return "station_camera_snapshot";
             case "app_install": case "shell_run": return "station_shell_exec";
             case "screenshot": return "station_screen_capture";
             case "clipboard_read": return "station_clipboard_get";
@@ -104,6 +142,22 @@ final class McpCatalog {
                 }
             case "files_grep": return "station_file_search_text";
             case "files_transfer": return "push".equals(action) ? "station_file_write_bytes" : "station_file_read_bytes";
+            case "trash_list": return "station_trash_list";
+            case "trash_put": return "station_trash_put";
+            case "trash_restore": return "station_trash_restore";
+            case "trash_purge": return "station_trash_purge";
+            case "storage_scan": return "station_storage_scan";
+            case "storage_clean": return "station_storage_clean";
+            case "media_albums": return "station_media_albums";
+            case "media_items": return "station_media_items";
+            case "media_thumbnail": return "station_media_thumbnail";
+            case "media_delete": return "station_media_delete";
+            case "apps_list": return "station_apps_list";
+            case "apps_uninstall": return "station_apps_uninstall";
+            case "apps_set_enabled": return "station_apps_set_enabled";
+            case "activity_list": return "station_activity_list";
+            case "camera_sources": return "station_camera_sources";
+            case "camera_snapshot": return "station_camera_snapshot";
             case "app_install": return "station_shell_exec";
             case "screenshot":
                 switch (action) {
@@ -155,7 +209,11 @@ final class McpCatalog {
     }
 
     static boolean fileTool(String name) {
-        return name.startsWith("station_file_") || "station_storage_summary".equals(name) || name.startsWith("files_");
+        return name.startsWith("station_file_") || name.startsWith("station_trash_")
+                || name.startsWith("station_storage_") || name.startsWith("storage_")
+                || name.startsWith("station_media_") || name.startsWith("media_")
+                || "station_camera_snapshot".equals(name) || "camera_snapshot".equals(name)
+                || "station_storage_summary".equals(name) || name.startsWith("files_") || name.startsWith("trash_");
     }
 
     private static Json tool(String name, String description, boolean readOnly, boolean destructive, Json inputSchema) {

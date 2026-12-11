@@ -5,7 +5,7 @@ struct NotificationPage: View {
     @ObservedObject var notifications: NotificationSession
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StationRows.subpageHeader(StationL10n.text("手机通知"), backTitle: station.backPageTitle) { station.goBack() }
+            StationBackHeader(station: station, title: StationL10n.text("通知"), settings: false)
             StationPageScroll(maxHeight: 600) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(spacing: 0) {
@@ -59,7 +59,7 @@ struct NotificationPage: View {
                             Text(StationL10n.text("应用图标横幅在鼠标停留时保持，点击打开本页。系统通知中心继续留记录；自定义横幅独立于系统专注模式。关闭此项恢复系统横幅，通知预览与声音由 macOS 通知设置管理。"))
                         }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                     }.font(.subheadline)
-                }.padding(16)
+                }.padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 16)
             }
         }.onAppear { notifications.show() }
     }

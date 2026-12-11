@@ -8,7 +8,7 @@ public final class SharePaths {
 
     public static String phoneDownload(String name) {
         if (!fileName(name)) { throw new IllegalArgumentException("share"); }
-        return PHONE_HOME + "/Download/" + name;
+        return PHONE_HOME + "/Download/手机工位/" + name;
     }
 
     /** 分享到 Mac 的文件名。显示名优先，不能当文件名时用路径最后一段，再不行用 shared.bin。 */

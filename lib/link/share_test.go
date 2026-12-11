@@ -13,7 +13,7 @@ import (
 
 func TestSharePaths(t *testing.T) {
 	got, err := DropPhonePath("photo.png")
-	if err != nil || got != "/storage/emulated/0/Download/photo.png" {
+	if err != nil || got != "/storage/emulated/0/Download/手机工位/photo.png" {
 		t.Fatalf("%v %s", err, got)
 	}
 	for _, name := range []string{"", ".", "..", "a/b", `a\b`} {
@@ -21,7 +21,7 @@ func TestSharePaths(t *testing.T) {
 			t.Fatalf("accepted %q", name)
 		}
 	}
-	name, err := ShareMacName("/storage/emulated/0/Download/photo.png")
+	name, err := ShareMacName("/storage/emulated/0/Download/手机工位/photo.png")
 	if err != nil || name != "photo.png" {
 		t.Fatalf("%v %s", err, name)
 	}
@@ -36,7 +36,7 @@ func TestShareResumeAndFrames(t *testing.T) {
 	if off, err := ResumeOffset(true, 4, 9); err != nil || off != 0 {
 		t.Fatalf("upload resume %v %d", err, off)
 	}
-	if off, err := ResumeOffset(false, 4, 9); err != nil || off != 4 {
+	if off, err := ResumeOffset(false, 4, 9); err != nil || off != 0 {
 		t.Fatalf("download resume %v %d", err, off)
 	}
 	if _, err := ResumeOffset(false, 10, 9); err == nil {
@@ -68,7 +68,7 @@ func TestShareResumeAndFrames(t *testing.T) {
 
 func TestShareOverLink(t *testing.T) {
 	dest, err := DropPhonePath("note.txt")
-	if err != nil || dest != "/storage/emulated/0/Download/note.txt" {
+	if err != nil || dest != "/storage/emulated/0/Download/手机工位/note.txt" {
 		t.Fatal(err)
 	}
 	body := []byte("hello phone")
@@ -149,6 +149,40 @@ func TestPutFile(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dir, "note.txt"))
 	if err != nil || !bytes.Equal(got, body) {
 		t.Fatalf("saved %v %q", err, got)
+	}
+}
+
+func TestPutFileLargerThanWindow(t *testing.T) {
+	body := bytes.Repeat([]byte("w"), InitialWindow+100)
+	phone, mac := newPair(t)
+	listener := listenPair(t, phone, mac)
+	defer listener.Close()
+	accepted := acceptAsync(listener)
+	session, err := DialLocal(listener.Addr(), mac.identity, phone.peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	remote := awaitSession(t, accepted)
+	defer remote.Close()
+	dir := t.TempDir()
+	remote.SetShareDir(dir)
+	if err := session.PutFile(context.Background(), "wide.bin", body); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "wide.bin"))
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("saved %v %d", err, len(got))
+	}
+
+	back := t.TempDir()
+	session.SetShareDir(back)
+	if err := remote.PutFile(context.Background(), "back.bin", body); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(filepath.Join(back, "back.bin"))
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("return %v %d", err, len(got))
 	}
 }
 

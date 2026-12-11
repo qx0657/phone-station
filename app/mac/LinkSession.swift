@@ -21,6 +21,24 @@ struct LinkReading: Sendable {
     var preferences: PhoneConnectionPreferences? = nil
 }
 
+/// 空闲探测离开主线程之后，面板关闭要能在调用 shell 之前拦住它。
+private final class IdlePermit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set(_ allowed: Bool) {
+        lock.lock()
+        value = allowed
+        lock.unlock()
+    }
+
+    var allowed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
 @MainActor
 final class LinkSession: ObservableObject {
     @Published private(set) var deviceName = "正在检查设备…"
@@ -76,6 +94,8 @@ final class LinkSession: ObservableObject {
     private var gatewayLocalOnline: Bool?
     private var localMcp: Bool?
     private var panelOpen = false
+    /// 面板关闭后，已经离开主线程的空闲探测在调用 shell 前再看一次。
+    private let idlePermit = IdlePermit()
     private var livenessInFlight = false
     private var livenessGeneration = 0
     private var idleTask: Task<Void, Never>?
@@ -686,13 +706,19 @@ final class LinkSession: ObservableObject {
     func notePanel(_ open: Bool) {
         guard panelOpen != open else { return }
         panelOpen = open
+        publishIdlePermit()
         restartIdleLiveness()
     }
 
     func noteLocalMcp(_ enabled: Bool?) {
         guard localMcp != enabled else { return }
         localMcp = enabled
+        publishIdlePermit()
         restartIdleLiveness()
+    }
+
+    private func publishIdlePermit() {
+        idlePermit.set(panelOpen && localMcp == false)
     }
 
     /// MCP 读不到功能开关时，用一次 shell 读手机投影出来的设置。
@@ -740,7 +766,7 @@ final class LinkSession: ObservableObject {
                 try? await Task.sleep(nanoseconds: self.idleLivenessNanoseconds)
                 if Task.isCancelled { return }
                 guard self.panelOpen, self.localMcp == false, let serial = self.listedSerial else { return }
-                await self.confirmAlive(serial)
+                await self.confirmAlive(serial, fromIdle: true)
             }
         }
     }
@@ -767,14 +793,18 @@ final class LinkSession: ObservableObject {
         running?.cancel()
     }
 
-    private func confirmAlive(_ serial: String) async {
+    private func confirmAlive(_ serial: String, fromIdle: Bool = false) async {
         if livenessInFlight { return }
         livenessInFlight = true
         let generation = livenessGeneration
         let check = shellAlive
-        let alive = await Task.detached { check(serial) }.value
+        let permit = idlePermit
+        let alive = await Task.detached { () -> Bool? in
+            if fromIdle, !permit.allowed { return nil }
+            return check(serial)
+        }.value
         livenessInFlight = false
-        guard generation == livenessGeneration else { return }
+        guard let alive, generation == livenessGeneration else { return }
         guard listedSerial == serial || self.serial == serial else { return }
         if alive {
             let recover = unreachableSerial == serial

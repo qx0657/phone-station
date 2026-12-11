@@ -4,7 +4,13 @@ import Foundation
 @MainActor
 final class ScreenSession: ObservableObject {
     @Published private(set) var isMirroring = false
-    @Published private(set) var isRecording = false
+    @Published private(set) var isRecording = false {
+        didSet {
+            if isRecording, !oldValue { recordingStarted = Date() }
+            if !isRecording { recordingStarted = nil }
+        }
+    }
+    @Published private(set) var recordingStarted: Date?
     @Published private(set) var isStoppingRecording = false
 
     var remoteRoute: () -> (String, String)? = { nil }
@@ -178,22 +184,12 @@ final class ScreenSession: ObservableObject {
 
     private static func yieldActivation(to pid: pid_t) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-        if #available(macOS 14.0, *) {
-            NSApp.yieldActivation(to: app)
-        }
+        NSApp.yieldActivation(to: app)
     }
 
     @discardableResult
     private static func activateRunningApp(_ app: NSRunningApplication) -> Bool {
-        if #available(macOS 14.0, *) {
-            return app.activate(from: .current, options: [.activateAllWindows])
-        }
-        return activateIgnoringOtherApps(app)
-    }
-
-    @available(macOS, introduced: 13.0, obsoleted: 14.0)
-    private static func activateIgnoringOtherApps(_ app: NSRunningApplication) -> Bool {
-        app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        app.activate(from: .current, options: [.activateAllWindows])
     }
 
     private static func processOwnsWindow(_ pid: pid_t) -> Bool {

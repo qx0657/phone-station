@@ -12,17 +12,21 @@ final class RemotePolicy {
     static {
         add("status", "station_device_status", "station_controls_status", "station_shell_status", "station_notification_status");
         add("files.read", "station_file_access_policy", "station_storage_summary", "station_file_list", "station_file_stat",
-                "station_file_read_text", "station_file_read_bytes", "station_file_search", "station_file_search_text");
+                "station_file_read_text", "station_file_read_bytes", "station_file_search", "station_file_search_text",
+                "station_trash_list", "station_storage_scan", "station_media_albums", "station_media_items",
+                "station_media_thumbnail", "station_apps_list", "station_activity_list", "station_camera_sources");
         add("files.write", "station_file_write_text", "station_file_replace_text", "station_file_append_text", "station_file_write_bytes",
                 "station_file_append_bytes", "station_file_patch_bytes", "station_file_create_directory", "station_file_delete_directory",
-                "station_file_truncate_bytes", "station_file_move", "station_file_copy", "station_file_delete");
+                "station_file_truncate_bytes", "station_file_move", "station_file_copy", "station_file_delete",
+                "station_trash_put", "station_trash_restore", "station_trash_purge", "station_storage_clean",
+                "station_media_delete", "station_camera_snapshot");
         add("personal", "station_clipboard_get", "station_clipboard_set", "station_clipboard_state", "station_clipboard_configure",
                 "station_clipboard_exchange", "station_notification_poll", "station_notification_icon", "station_notification_configure");
         add("controls", "station_find_phone", "station_file_open", "station_notify", "station_stay_awake", "station_torch", "station_screen_capture",
                 "station_screen_capture_start", "station_screen_capture_status", "station_screen_capture_release");
         add("screen", "station_screen_open", "station_screen_status");
         add("shell", "station_shell_exec", "station_shell_start", "station_terminal_open", "station_terminal_read",
-                "station_terminal_input", "station_terminal_resize");
+                "station_terminal_input", "station_terminal_resize", "station_apps_uninstall", "station_apps_set_enabled");
     }
     private static void add(String scope, String... tools) {
         for (String tool : tools) { TOOLS.put(tool, scope); }

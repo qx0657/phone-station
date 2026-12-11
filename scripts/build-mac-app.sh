@@ -22,7 +22,7 @@ if (( ${sdk_version%%.*} < 26 )); then
   print -u2 -- "Mac App 构建需要 macOS 26 或更新 SDK；请用 DEVELOPER_DIR 选择兼容的 Xcode/Command Line Tools。"
   exit 1
 fi
-TARGET="$(uname -m)-apple-macosx13.0"
+TARGET="$(uname -m)-apple-macosx14.0"
 mkdir -p "$ROOT/build/.phone-station"
 GO=$(command -v go || true)
 if [[ -z $GO ]]; then
@@ -198,7 +198,7 @@ audio_bin="$ROOT/lib/torch-audio/torch-audio"
 if [[ -x "$audio_bin" && ! "$audio_src" -nt "$audio_bin" ]]; then
   cp "$audio_bin" "$RESOURCES/lib/torch-audio/torch-audio"
 else
-  # Process tap 从 14.2 才有。沿用 App 的 13.0 时，swiftc 会直接拒绝这些调用。
+  # Process tap 从 14.2 才有。App 目标是 14.0，沿用它时 swiftc 会直接拒绝这些调用。
   "$SWIFTC" -O -framework CoreAudio -framework AudioToolbox \
     -target "$(uname -m)-apple-macosx14.2" -sdk "$SDK" \
     -o "$RESOURCES/lib/torch-audio/torch-audio" "$audio_src"
@@ -235,7 +235,7 @@ done
 ICON_WORK="$ROOT/build/.phone-station/icon-work"
 ICONSET="$ICON_WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
-"$SWIFTC" -O -target "$(uname -m)-apple-macosx13.0" -sdk "$SDK" \
+"$SWIFTC" -O -target "$(uname -m)-apple-macosx14.0" -sdk "$SDK" \
   -framework AppKit "$ROOT/app/mac/MakeIcon.swift" -o "$ICON_WORK/make-icon"
 "$ICON_WORK/make-icon" "$ICON_WORK/icon-1024.png"
 for size in 16 32 128 256 512; do

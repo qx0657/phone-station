@@ -18,10 +18,11 @@ const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 // wsConn is a binary WebSocket on one TCP connection. Compression stays off.
 // The phone test server uses this instead of a Java-WebSocket server.
 type wsConn struct {
-	c      net.Conn
-	r      *bufio.Reader
-	client bool
-	write  chan struct{}
+	c           net.Conn
+	r           *bufio.Reader
+	client      bool
+	write       chan struct{}
+	requestPath string
 }
 
 func newWS(conn net.Conn, client bool) *wsConn {
@@ -53,6 +54,10 @@ func (w *wsConn) WriteFrame(frame Frame) error {
 }
 
 func dialWS(addr string) (*wsConn, error) {
+	return dialPath(addr, LocalPath)
+}
+
+func dialPath(addr, path string) (*wsConn, error) {
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -68,7 +73,7 @@ func dialWS(addr string) (*wsConn, error) {
 	}
 	nonce := base64.StdEncoding.EncodeToString(key)
 	host := addr
-	req := "GET " + LocalPath + " HTTP/1.1\r\n" +
+	req := "GET " + path + " HTTP/1.1\r\n" +
 		"Host: " + host + "\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -100,12 +105,20 @@ func dialWS(addr string) (*wsConn, error) {
 }
 
 func acceptWS(conn net.Conn) (*wsConn, error) {
+	return acceptUpgrade(conn, AdmitLocal)
+}
+
+func acceptUpgrade(conn net.Conn, admit func(method, target, host string, origin bool) error) (*wsConn, error) {
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if tcp, ok := conn.(*net.TCPConn); ok {
 		_ = tcp.SetNoDelay(true)
 	}
 	ws := newWS(conn, false)
 	method, target, headers, err := readRequest(ws.r)
+	if err == nil {
+		path, _, _ := strings.Cut(target, "?")
+		ws.requestPath = path
+	}
 	if err != nil {
 		writeStatus(conn, 400, "bad request")
 		return nil, err
@@ -114,7 +127,7 @@ func acceptWS(conn net.Conn) (*wsConn, error) {
 	if _, ok := headers["origin"]; ok {
 		origin = true
 	}
-	if err := AdmitLocal(method, target, headers["host"], origin); err != nil {
+	if err := admit(method, target, headers["host"], origin); err != nil {
 		status := 400
 		switch err.Error() {
 		case "method":

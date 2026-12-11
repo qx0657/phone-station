@@ -31,7 +31,7 @@ struct StationInvite: Equatable {
         guard trimmed.count == 12, trimmed.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else {
             return "邀请码是 12 位小写十六进制。"
         }
-        return "邀请码格式正确。加入前要在手机上比对 6 位安全码。中继 6 还没部署，这一页不拨公网。"
+        return "邀请码格式正确。可在手机的「工位配对」中查看已授权设备。"
     }
 
     private var valid: Bool {

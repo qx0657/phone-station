@@ -75,14 +75,49 @@ final class LocalWire implements AutoCloseable {
         }
     }
 
+    /** 连到记住的地址。Host 用这个地址，端口来自发现结果，不写死。 */
+    static LocalWire connect(String host, int port) throws IOException {
+        return connect(host, port, LocalLink.PATH);
+    }
+
+    static LocalWire connect(String host, int port, String path) throws IOException {
+        if (host == null || host.isEmpty() || port < 1 || port > 65535 || path == null || path.isEmpty()) {
+            throw new IOException("address");
+        }
+        Socket socket = new Socket();
+        try {
+            socket.setTcpNoDelay(true);
+            socket.connect(new InetSocketAddress(host, port), 5000);
+            socket.setSoTimeout(5000);
+            return client(socket, headerHost(host), port, path);
+        } catch (IOException | RuntimeException error) {
+            socket.close();
+            if (error instanceof IOException) {
+                throw (IOException) error;
+            }
+            throw new IOException("address");
+        }
+    }
+
+    static String headerHost(String host) {
+        if (host.indexOf(':') >= 0 && !host.startsWith("[")) {
+            return "[" + host + "]";
+        }
+        return host;
+    }
+
     /** 已经连上的套接字做客户端升级。调用方负责只把回环地址交进来。 */
     static LocalWire client(Socket socket, String host, int port) throws IOException {
+        return client(socket, host, port, LocalLink.PATH);
+    }
+
+    static LocalWire client(Socket socket, String host, int port, String path) throws IOException {
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(5000);
         byte[] key = new byte[16];
         new SecureRandom().nextBytes(key);
         String nonce = Base64.getEncoder().encodeToString(key);
-        String request = "GET " + LocalLink.PATH + " HTTP/1.1\r\n"
+        String request = "GET " + path + " HTTP/1.1\r\n"
                 + "Host: " + host + ":" + port + "\r\n"
                 + "Upgrade: websocket\r\n"
                 + "Connection: Upgrade\r\n"

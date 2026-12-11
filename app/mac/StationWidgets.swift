@@ -38,20 +38,31 @@ extension View {
 
 enum StationPalette {
     static let background = Color(nsColor: dynamic(
-        dark: NSColor(srgbRed: 37 / 255, green: 37 / 255, blue: 39 / 255, alpha: 1),
-        light: NSColor(srgbRed: 0.95, green: 0.95, blue: 0.96, alpha: 1)))
+        dark: NSColor(srgbRed: 30 / 255, green: 28 / 255, blue: 25 / 255, alpha: 1),
+        light: NSColor(srgbRed: 247 / 255, green: 245 / 255, blue: 241 / 255, alpha: 1)))
+    static let rail = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 20 / 255, green: 19 / 255, blue: 18 / 255, alpha: 1),
+        light: NSColor(srgbRed: 239 / 255, green: 235 / 255, blue: 228 / 255, alpha: 1)))
     static let tile = Color(nsColor: dynamic(
-        dark: NSColor(srgbRed: 50 / 255, green: 50 / 255, blue: 52 / 255, alpha: 1),
-        light: NSColor.white))
-    static let connected = Color(nsColor: dynamic(
-        dark: NSColor(srgbRed: 0.463, green: 0.694, blue: 0.537, alpha: 1),
-        light: NSColor(srgbRed: 33 / 255, green: 107 / 255, blue: 64 / 255, alpha: 1)))
+        dark: NSColor(srgbRed: 40 / 255, green: 38 / 255, blue: 34 / 255, alpha: 1),
+        light: NSColor(srgbRed: 251 / 255, green: 249 / 255, blue: 246 / 255, alpha: 1)))
+    static let deviceSurface = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 0.19, green: 0.20, blue: 0.19, alpha: 1),
+        light: NSColor(srgbRed: 0.19, green: 0.21, blue: 0.20, alpha: 1)))
+    static let deviceInk = Color(white: 0.97)
+    static let secondaryInk = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 177 / 255, green: 172 / 255, blue: 164 / 255, alpha: 1),
+        light: NSColor(srgbRed: 97 / 255, green: 92 / 255, blue: 84 / 255, alpha: 1)))
+    static let connected = Color.primary
     static let caution = Color(nsColor: dynamic(
-        dark: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.36, alpha: 1),
-        light: NSColor(srgbRed: 0.70, green: 0.42, blue: 0.12, alpha: 1)))
+        dark: NSColor(srgbRed: 0.86, green: 0.62, blue: 0.34, alpha: 1),
+        light: NSColor(srgbRed: 0.62, green: 0.38, blue: 0.14, alpha: 1)))
     static let recording = Color(nsColor: dynamic(
-        dark: NSColor(srgbRed: 0.93, green: 0.45, blue: 0.42, alpha: 1),
-        light: NSColor(srgbRed: 0.74, green: 0.22, blue: 0.20, alpha: 1)))
+        dark: NSColor(srgbRed: 0.86, green: 0.42, blue: 0.38, alpha: 1),
+        light: NSColor(srgbRed: 0.66, green: 0.24, blue: 0.20, alpha: 1)))
+    static let windowBackground = dynamic(
+        dark: NSColor(srgbRed: 30 / 255, green: 28 / 255, blue: 25 / 255, alpha: 1),
+        light: NSColor(srgbRed: 247 / 255, green: 245 / 255, blue: 241 / 255, alpha: 1))
 
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -254,45 +265,109 @@ private struct StationContentHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+private struct StationFillsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var stationFills: Bool {
+        get { self[StationFillsKey.self] }
+        set { self[StationFillsKey.self] = newValue }
+    }
+}
+
 /// Hug short pages, while keeping expanded help and long states within the screen.
+/// The main window and Settings fill the available column instead of hugging a menu-bar height.
+private struct StationScrollIDKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var stationScrollID: String? {
+        get { self[StationScrollIDKey.self] }
+        set { self[StationScrollIDKey.self] = newValue }
+    }
+}
+
 struct StationPageScroll<Content: View>: View {
     var maxHeight: CGFloat = 560
+    @Environment(\.stationFills) private var fills
+    @Environment(\.stationScrollID) private var scrollID
     @ViewBuilder var content: () -> Content
     @StationViewState private var contentHeight: CGFloat = 300
 
     var body: some View {
-        ScrollView {
-            content().frame(maxWidth: .infinity, alignment: .leading)
-                .background(GeometryReader { geometry in
-                    Color.clear.preference(key: StationContentHeight.self, value: geometry.size.height)
-                })
+        ScrollViewReader { proxy in
+            ScrollView {
+                content().frame(maxWidth: .infinity, alignment: .leading)
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: StationContentHeight.self, value: geometry.size.height)
+                    })
+            }
+            .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil)
+            .frame(height: fills ? nil : min(contentHeight, maxHeight, max(200, (NSScreen.main?.visibleFrame.height ?? 900) - 96)))
+            .onPreferenceChange(StationContentHeight.self) { height in
+                if height > 0 { contentHeight = height }
+            }
+            .onAppear { scroll(proxy) }
+            .onChange(of: scrollID) { _, _ in scroll(proxy) }
         }
-        .frame(height: min(contentHeight, maxHeight, max(200, (NSScreen.main?.visibleFrame.height ?? 900) - 96)))
-        .onPreferenceChange(StationContentHeight.self) { height in
-            if height > 0 { contentHeight = height }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let scrollID else { return }
+        proxy.scrollTo(scrollID, anchor: .top)
+    }
+}
+
+struct StationBackHeader: View {
+    @ObservedObject var station: Station
+    var title: String
+    var settings: Bool
+
+    var body: some View {
+        if settings ? station.settingsCanGoBack : station.workspaceCanGoBack {
+            StationRows.subpageHeader(title, backTitle: settings ? station.settingsBackTitle : station.workspaceBackTitle) {
+                if settings { station.goBackSettings() } else { station.goBackWorkspace() }
+            }
         }
+    }
+}
+
+struct StationDialogOverlay<Content: View>: View {
+    @ObservedObject var station: Station
+    var settings: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ZStack {
+            content()
+                .disabled(station.dialog != nil)
+                .allowsHitTesting(station.dialog == nil)
+                .accessibilityHidden(station.dialog != nil)
+            if let dialog = station.dialog {
+                Color.black.opacity(0.24).onTapGesture { station.dialog = nil }
+                    .accessibilityHidden(true)
+                StationDialogContent(kind: dialog, appearance: station.appearance,
+                    removeRemote: { station.mcp.unpairRemote() }, cancel: { station.dialog = nil })
+                    .id(dialog).padding(16)
+            }
+        }
+        .environment(\.locale, station.appearance.locale)
+        .environment(\.stationTextFactor, station.appearance.textFactor)
+        .environment(\.stationFills, true)
+        .onExitCommand { _ = station.performEscape(settings: settings) }
     }
 }
 
 extension View {
-    /// Content is flush with the card. Row washes are rectangular; this clip
-    /// rounds the outer corners so the highlight fills the row, including the
-    /// corners, instead of leaving the original tile color around a smaller slab.
+    /// Full-width alignment for a group of rows. The page itself is the surface;
+    /// `StationRows.groupDivider` separates rows.
     func elevatedGroup() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: StationChrome.cardRadius, style: .continuous)
-                    .fill(StationPalette.tile)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: StationChrome.cardRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: StationChrome.cardRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            }
     }
 }
 
-/// Icon-above-title tile. Drawn here because the system bordered button clips the caption.
 struct ActionTile: View {
     let title: String
     let symbol: String
@@ -303,36 +378,25 @@ struct ActionTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            HStack(spacing: 9) {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .medium))
-                    .symbolRenderingMode(active ? .monochrome : .hierarchical)
                     .foregroundStyle(active ? tint : Color.primary)
+                    .frame(width: 21)
+                    .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .font(.system(size: 12))
-                    .foregroundStyle(active ? tint : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .stationFont(size: 13, weight: .medium)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? tint.opacity(0.16) : StationPalette.tile)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(active ? tint.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
-            }
-            .overlay { HoverWash(radius: 10, enabled: enabled) }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
+        .background { HoverWash(radius: 7, enabled: enabled) }
         .disabled(!enabled)
-        .opacity(enabled || active ? 1 : 0.4)
-        .animation(.easeOut(duration: 0.16), value: active)
-        .accessibilityLabel(StationL10n.text(title))
+        .opacity(enabled || active ? 1 : 0.55)
     }
 }
 

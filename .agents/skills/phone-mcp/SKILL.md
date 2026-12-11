@@ -36,7 +36,7 @@ Mac 19 起，可为独立 MCP 客户端签发 `status`、`files.read`、`files.w
 
 `places` 是截图、相机、下载、文档、电影、录音。`handoff` 的 inbox 和 outbox 在 `Download/手机工位/` 下，不会自动创建。要交接文件时用这两个目录，隔一会儿列一次。
 
-已有文件的写入要带上一次读到的 `targetVersion`。新建文件不带。删除不进回收站。写入、删除、移动和复制的结果里 `mediaScan` 为 true 时，媒体库扫描已经提交。
+已有文件的写入要带上一次读到的 `targetVersion`。新建文件不带。`files_manage` 的 delete 仍是永久删除，不进回收站。可恢复的删除用 `trash_put`，它把文件或目录移到共享存储根下的 `.phonestation-trash`，结果里的 `id` 是回收项回执。`trash_list` 只读列出，超过 30 天的项标 `expired` 但不删除。`trash_restore` 在目标路径已存在时拒绝。`trash_purge` 必须带 `confirm: true`。这四项不需要 Shizuku，标准模式和增强模式都能用共享存储。回收目录计入存储，文件列表里不出现浏览入口。没有批量删除。写入、删除、移动、复制和移入回收站的结果里 `mediaScan` 为 true 时，媒体库扫描已经提交。`storage_scan` 只读给出存储分布和建议，不浏览 `Android/data` 或 `Android/obb` 里的文件。`storage_clean` 只清缓存：先 `preview` 看将要清理的应用，`execute` 要 `confirm: true` 且 `packages` 来自这次预览，回执用 `status` 按 `id` 查询。标准模式只清本应用缓存。增强模式才经 Shizuku 清其他应用缓存，不读内容。缓存清理不能撤销。没有一键全清。`media_albums`、`media_items`、`media_thumbnail` 只读，不进入 `Android` 目录和回收站；缩略图由手机生成，解不了时 `decoded` 为 false。`media_delete` 把一张照片或一个视频移入回收站并返回编号，不永久删除。文字识别不能当删除依据。`apps_list` 只读，用量拿不到就留空。`apps_uninstall` 和 `apps_set_enabled` 要 `confirm: true`；标准模式卸载只打开系统确认，增强模式才静默卸载或停用；系统应用只读。拖入 APK 仍用现有传送和 `app_install`。这些照片和应用方法还没有在 PGT-AN20 上执行。`activity_list` 只读列出回执，带来源，不返回剪贴板正文或通知正文；带 `id` 时只查询，不重新执行。`camera_sources` 只读。`camera_snapshot` 在手机确认前会拒绝；目标目录是 `Pictures/手机工位`。增强模式的 scrcpy 摄像头源未验证，不要把它当可用。没有系统虚拟摄像头。这三项也还没有在 PGT-AN20 上执行。
 
 普通文件工具不开放 `Android/data`、`Android/obb` 和 `/data/user/0/<其他包>`。应用自己的外部目录返回「这条路径不开放」。别的应用的 `Android/data/<包名>` 可能返回「没有这个文件」，shell 仍能列出时，目录还在，只是这个应用看不到。
 

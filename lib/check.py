@@ -43,6 +43,7 @@ MAC_TESTS = {
     "PhoneRoster": ["PhoneRoster"],
     "FileShare": ["FileShare"],
     "ScreenRoute": ["ScreenRoute"],
+    "PhotoSignals": ["PhotoSignals"],
 }
 
 
@@ -72,7 +73,11 @@ def agent_docs():
 
 
 def page_subscriptions():
-    """每页视图里读到的 station.<会话> 必须出现在该页订阅表或常驻订阅里。"""
+    """每页视图里读到的 station.<会话> 必须出现在该页订阅表或常驻订阅里。
+
+    主窗口看 station.page，设置窗口看 station.settingsPage。bindPage 里两个 switch 的
+    observe 按页取并集。菜单栏控制中心和两个窗口的公共外壳只对照常驻订阅。
+    """
     mac = ROOT / "app/mac"
     station = (mac / "Station.swift").read_text()
     sessions = set()
@@ -86,32 +91,33 @@ def page_subscriptions():
     if not sessions:
         raise ValueError("没有解析到 Station 会话")
     body = station.split("private func bindPage()", 1)[1].split("private func observe", 1)[0]
-    head, tail = body.split("switch page", 1)
-    always = set(re.findall(r"observe\((\w+)\)", head))
+    switches = list(re.finditer(r"switch (?:page|settingsPage) \{", body))
+    if len(switches) != 2:
+        raise ValueError("bindPage 应有主窗口和设置窗口两个订阅 switch")
+    always = set(re.findall(r"observe\((\w+)\)", body[:switches[0].start()]))
     subscribed = {}
-    for part in re.split(r"\n\s+case ", tail)[1:]:
-        header, _, rest = part.partition(":")
-        names = [piece.strip()[1:] for piece in header.split(",") if piece.strip().startswith(".")]
-        observed = set(re.findall(r"observe\((\w+)\)", rest))
-        for name in names:
-            subscribed[name] = observed
+    for index, mark in enumerate(switches):
+        end = switches[index + 1].start() if index + 1 < len(switches) else len(body)
+        for part in re.split(r"\n\s+case ", body[mark.end():end])[1:]:
+            header, _, rest = part.partition(":")
+            names = [piece.strip()[1:] for piece in header.split(",") if piece.strip().startswith(".")]
+            observed = set(re.findall(r"observe\((\w+)\)", rest))
+            for name in names:
+                subscribed.setdefault(name, set()).update(observed)
     structs = {}
     for file in mac.glob("*.swift"):
+        if file.name.endswith("Test.swift"):
+            continue
         text = file.read_text()
         marks = list(re.finditer(r"(?m)^(struct|enum|final class|class|@main|private extension|extension) ([A-Za-z0-9_]+)", text))
         for index, mark in enumerate(marks):
             end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
             structs[mark.group(2)] = text[mark.start():end]
-    views = (mac / "StationView.swift").read_text().split("switch station.page", 1)[1]
-    missing = []
-    for part in re.split(r"\n\s+case ", views)[1:]:
-        header, _, rest = part.partition(":")
-        pages = [piece.strip()[1:] for piece in header.split(",") if piece.strip().startswith(".")]
-        block = rest.split("\n    }", 1)[0]
-        roots = re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*\(", block)
+
+    def reads_of(block):
         seen = []
         reads = set(re.findall(r"station\.([A-Za-z_][A-Za-z0-9_]*)", block)) & sessions
-        pending = [name for name in roots if name in structs]
+        pending = [name for name in re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*\(", block) if name in structs]
         while pending:
             name = pending.pop()
             if name in seen:
@@ -120,13 +126,62 @@ def page_subscriptions():
             chunk = structs[name]
             reads |= set(re.findall(r"station\.([A-Za-z_][A-Za-z0-9_]*)", chunk)) & sessions
             pending.extend(ref for ref in re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*\(", chunk) if ref in structs and ref not in seen)
-        for page in pages:
-            if page not in subscribed:
-                missing.append(f"{page} 没有订阅表")
-                continue
-            gap = reads - always - subscribed[page]
-            if gap:
-                missing.append(f"{page} 读了 {', '.join(sorted(gap))}，订阅表没有")
+        return reads
+
+    def without_page_switches(source):
+        result = []
+        index = 0
+        while True:
+            start = source.find("switch station.", index)
+            if start < 0:
+                result.append(source[index:])
+                break
+            result.append(source[index:start])
+            brace = source.find("{", start)
+            depth = 0
+            cursor = brace
+            while cursor < len(source):
+                if source[cursor] == "{":
+                    depth += 1
+                elif source[cursor] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        cursor += 1
+                        break
+                cursor += 1
+            index = cursor
+        return "".join(result)
+
+    missing = []
+    page_reads = {}
+    for file in mac.glob("*.swift"):
+        if file.name.endswith("Test.swift"):
+            continue
+        text = file.read_text()
+        for mark in re.finditer(r"switch station\.(?:page|settingsPage)", text):
+            for part in re.split(r"\n\s+case ", text[mark.end():])[1:]:
+                header, _, rest = part.partition(":")
+                pages = [piece.strip()[1:] for piece in header.split(",") if piece.strip().startswith(".")]
+                if not pages:
+                    continue
+                block = rest.split("\n    }", 1)[0]
+                found = reads_of(block)
+                for page in pages:
+                    page_reads.setdefault(page, set()).update(found)
+    if set(page_reads) != set(subscribed):
+        missing.append("视图与订阅表页面不一致：" + ", ".join(sorted(set(page_reads) ^ set(subscribed))))
+    for page, reads in sorted(page_reads.items()):
+        gap = reads - always - subscribed.get(page, set())
+        if gap:
+            missing.append(f"{page} 读了 {', '.join(sorted(gap))}，订阅表没有")
+    for name in ("ControlCenter", "StationDialogOverlay"):
+        gap = reads_of(structs[name]) - always
+        if gap:
+            missing.append(f"{name} 读了 {', '.join(sorted(gap))}，常驻订阅没有")
+    for name in ("WorkstationView", "SettingsView"):
+        gap = (set(re.findall(r"station\.([A-Za-z_][A-Za-z0-9_]*)", without_page_switches(structs[name]))) & sessions) - always
+        if gap:
+            missing.append(f"{name} 外壳读了 {', '.join(sorted(gap))}，常驻订阅没有")
     if missing:
         raise ValueError("页面订阅表与视图不一致：" + "；".join(missing))
     return len(subscribed)
@@ -205,7 +260,7 @@ def main():
             raise ValueError(f"Swift 测试清单未同步：{sorted(expected ^ actual)}")
         swift = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
         sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
-        command = [swift, "-parse-as-library", "-swift-version", "5", "-target", platform.machine() + "-apple-macosx13.0", "-sdk", sdk]
+        command = [swift, "-parse-as-library", "-swift-version", "5", "-target", platform.machine() + "-apple-macosx14.0", "-sdk", sdk]
         for name, sources in MAC_TESTS.items():
             binary = work / (name + "Test")
             run([*command, "-framework", "AppKit", "-framework", "CoreAudio", "-framework", "UserNotifications", "-framework", "Security", "-framework", "CryptoKit", *[mac / (source + ".swift") for source in dict.fromkeys(["StationLocalization", *sources])], mac / (name + "Test.swift"), "-o", binary])

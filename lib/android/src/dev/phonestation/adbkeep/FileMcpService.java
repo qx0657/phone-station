@@ -33,6 +33,7 @@ public final class FileMcpService extends Service {
 
     private McpHttp server;
     private LinkPort linkPort;
+    private DirectClient directClient;
     private static volatile LinkPort currentLink;
     private String token;
     private String serverRevision;
@@ -52,6 +53,14 @@ public final class FileMcpService extends Service {
     static boolean linkRemoteOnline() {
         LinkPort port = currentLink;
         return port != null && port.remoteOnline();
+    }
+
+    static LocalLink.Session openMicrophone(String host, int port) throws Exception {
+        LinkPort portLink = currentLink;
+        if (portLink == null) {
+            throw new IOException("link");
+        }
+        return portLink.openMic(host, port);
     }
 
     static Json status(Context context) {
@@ -107,6 +116,15 @@ public final class FileMcpService extends Service {
         if (server == null && KeeperStore.mcpEnabled(this)) {
             token = newToken();
             try {
+                FileOps.deviceOwnCache = getCacheDir().toPath();
+                StorageClean.receiptDir = getFilesDir().toPath().resolve("clean-receipts");
+                AppCatalog.receiptDir = getFilesDir().toPath().resolve("app-receipts");
+                ActivityLog.receiptRoot = getFilesDir().toPath().resolve("link-receipts");
+                CameraCatalog.receiptDir = getFilesDir().toPath().resolve("camera-receipts");
+                CameraCaptureHost.install(this);
+                CacheCleanHost.install(this);
+                MediaThumbnailHost.install();
+                AppCatalogHost.install(this);
                 FileOps files = FileOps.device();
                 files.setMediaNotice(new MediaScan(this));
                 StationBridge bridge = new StationBridge(this, files);
@@ -126,6 +144,7 @@ public final class FileMcpService extends Service {
                     LinkLiveEvents.flush();
                 }
                 openRemote();
+                openDirect();
                 server = McpHttp.open(PORT, token, files, bridge, versionName(), linkPort);
                 serverRevision = RemoteStore.permissionRevision(this);
             } catch (IOException error) {
@@ -258,7 +277,36 @@ public final class FileMcpService extends Service {
         return port != null && port.offer(name, body);
     }
 
+    static boolean offerToMac(String name, java.io.InputStream input, int size) {
+        LinkPort port = currentLink;
+        return port != null && port.offer(name, input, size);
+    }
+
+    private void openDirect() {
+        if (linkPort == null || directClient != null) {
+            return;
+        }
+        java.nio.file.Path dir = getFilesDir().toPath();
+        directClient = new DirectClient(this, linkPort, dir.resolve("link-direct"), () -> {
+            try {
+                return LinkGrants.open(dir.resolve("link-grants")).devices();
+            } catch (java.io.IOException error) {
+                return java.util.List.of();
+            }
+        });
+        directClient.start();
+    }
+
+    private void closeDirect() {
+        DirectClient client = directClient;
+        directClient = null;
+        if (client != null) {
+            client.stop();
+        }
+    }
+
     private void closeLink() {
+        closeDirect();
         LinkPort port = linkPort;
         linkPort = null;
         currentLink = null;

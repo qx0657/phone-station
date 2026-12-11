@@ -1,7 +1,13 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-03T04:27:32.903956Z",
+  "generatedAt": "2026-12-11T16:12:08Z",
   "title": "Design System: 手机工位",
+  "productShell": {
+    "updated": "2026-12-11",
+    "visualWorld": "Mac 使用暖石色侧栏和画布，石墨色设备区与语义文字显示连接。赭色表示待处理，红色表示正在录屏或出现错误。Android 沿用原生状态色。",
+    "macMinimum": "14",
+    "mac": "主窗口最小 900×560pt。十个目的地在左侧，设置固定在底部并打开独立的 760×520pt 窗口。侧栏随字号从 208pt 增至 258pt。概览将设备状态与四项操作组合，依次显示实际任务、待处理事项与活动记录。菜单栏打开一层控制中心。"
+  },
   "extensions": {
     "colorMeta": {
       "android-held-light": {
@@ -64,14 +70,6 @@
         "displayName": "Android 辅助文字 · 深色",
         "role": "neutral"
       },
-      "mac-connected-light": {
-        "displayName": "Mac 连通状态 · 浅色",
-        "role": "primary"
-      },
-      "mac-connected-dark": {
-        "displayName": "Mac 连通状态 · 深色",
-        "role": "primary"
-      },
       "mac-caution-light": {
         "displayName": "Mac 注意状态 · 浅色"
       },
@@ -85,19 +83,47 @@
         "displayName": "Mac 录屏与错误 · 深色"
       },
       "mac-background-light": {
-        "displayName": "Mac 面板底 · 浅色",
+        "displayName": "Mac 工作区底色 · 浅色",
         "role": "neutral"
       },
       "mac-background-dark": {
-        "displayName": "Mac 面板底 · 深色",
+        "displayName": "Mac 工作区底色 · 深色",
         "role": "neutral"
       },
       "mac-tile-light": {
-        "displayName": "Mac 分组与操作块 · 浅色",
+        "displayName": "Mac 操作条 · 浅色",
         "role": "neutral"
       },
       "mac-tile-dark": {
-        "displayName": "Mac 分组与操作块 · 深色",
+        "displayName": "Mac 操作条 · 深色",
+        "role": "neutral"
+      },
+      "mac-rail-light": {
+        "displayName": "Mac 侧栏 · 浅色",
+        "role": "neutral"
+      },
+      "mac-device-surface-light": {
+        "displayName": "Mac 设备区 · 浅色",
+        "role": "neutral"
+      },
+      "mac-secondary-ink-light": {
+        "displayName": "Mac 次要文字 · 浅色",
+        "role": "neutral"
+      },
+      "mac-rail-dark": {
+        "displayName": "Mac 侧栏 · 深色",
+        "role": "neutral"
+      },
+      "mac-device-surface-dark": {
+        "displayName": "Mac 设备区 · 深色",
+        "role": "neutral"
+      },
+      "mac-secondary-ink-dark": {
+        "displayName": "Mac 次要文字 · 深色",
+        "role": "neutral"
+      },
+      "mac-device-ink": {
+        "displayName": "Mac 设备区文字与符号",
         "role": "neutral"
       }
     },
@@ -135,12 +161,12 @@
         "purpose": "可选择的 MCP 本机地址。"
       },
       "mac-page-title": {
-        "displayName": "Mac 页面与连接标题",
-        "purpose": "semibold 页面标题与首页连接标题。"
+        "displayName": "Mac 根页标题",
+        "purpose": "侧栏选中任务的页面标题。"
       },
       "mac-section-title": {
-        "displayName": "Mac 主要小标题",
-        "purpose": "MCP 与连接页的 semibold 主要标题。"
+        "displayName": "Mac 概览小标题",
+        "purpose": "需要处理、活动记录等区域标题。"
       },
       "mac-field": {
         "displayName": "Mac 字段正文",
@@ -151,8 +177,8 @@
         "purpose": "medium 字段/分组标签；操作块标签使用 regular。"
       },
       "mac-status": {
-        "displayName": "Mac 状态胶囊",
-        "purpose": "medium 首页连接状态。"
+        "displayName": "Mac 设备连接",
+        "purpose": "已确认的连接方式或恢复说明。"
       },
       "mac-address": {
         "displayName": "Mac 地址",
@@ -169,6 +195,18 @@
       "mac-banner-body": {
         "displayName": "Mac 横幅正文",
         "purpose": "regular 通知正文，最多三行；空正文不保留正文行。"
+      },
+      "mac-device-name": {
+        "displayName": "Mac 设备名",
+        "purpose": "概览中当前设备的名称或离线状态。"
+      },
+      "mac-subpage-title": {
+        "displayName": "Mac 子页标题",
+        "purpose": "返回入口下的静态标题。"
+      },
+      "mac-action": {
+        "displayName": "Mac 常用操作",
+        "purpose": "设备区下方的操作名称，可随字号重新排列。"
       }
     },
     "shadows": [
@@ -184,11 +222,6 @@
       }
     ],
     "motion": [
-      {
-        "name": "mac-action-tile-state",
-        "value": "0.16s native easeOut",
-        "purpose": "ActionTile active 状态切换。"
-      },
       {
         "name": "mac-hover-wash",
         "value": "0.12s Core Animation easeOut",
@@ -213,7 +246,7 @@
       "systemDefaults": [
         "Android textColorPrimary、EditText 底线、次按钮和 ripple 由当前主题提供。",
         "macOS 系统字体、语义文字色、按钮强调色、roundedBorder、开关和对话框由 OS 提供。",
-        "通知横幅沿用 SwiftUI 语义文字色与 NSPanel 系统阴影；macOS 26+ 使用 Apple 原生 NSGlassEffectView clear 窗口根，macOS 13–25 保留 NSVisualEffectView popover 回退。"
+        "通知横幅沿用 SwiftUI 语义文字色与 NSPanel 系统阴影；macOS 26+ 使用 Apple 原生 NSGlassEffectView clear 窗口根，macOS 14–25 保留 NSVisualEffectView popover 回退。"
       ],
       "sources": [
         "lib/android/res/values/colors.xml",
@@ -223,8 +256,6 @@
         "lib/android/src/dev/phonestation/adbkeep/MainActivity.java",
         "lib/android/src/dev/phonestation/adbkeep/RemoteRelayActivity.java",
         "app/mac/StationWidgets.swift",
-        "app/mac/StationView.swift",
-        "app/mac/MainPage.swift",
         "app/mac/McpPage.swift",
         "app/mac/RemoteRelayPage.swift",
         "app/mac/ConnectionPage.swift",
@@ -235,9 +266,16 @@
         "app/mac/NotificationProtocol.swift",
         "app/mac/NotificationSession.swift",
         "app/mac/NotificationPage.swift",
-        "app/mac/NotificationDelivery.swift"
+        "app/mac/NotificationDelivery.swift",
+        "app/mac/WorkstationView.swift",
+        "app/mac/SettingsView.swift",
+        "app/mac/OverviewPage.swift",
+        "app/mac/WorkstationControls.swift",
+        "app/mac/ActivityList.swift",
+        "app/mac/ControlCenter.swift",
+        "app/mac/WorkstationConnection.swift"
       ],
-      "scope": "提取已实现首页、连接/MCP、远程配置、共享剪贴板与手机通知应用图标横幅的共用原生组件；局部扩展既有视觉世界，没有新的品牌假设。",
+      "scope": "Android 首页与原生分组，以及 Mac 工作区、设置、菜单栏、文件接力、通知与横幅的共享组件。",
       "representation": "原生组件用文字与源码引用记录。没有 HTML/CSS 预览、浏览器像素、合成色阶或未实现状态。",
       "verification": {
         "record": "docs/mcp.md#两端配置界面与独立配置验证",
@@ -422,26 +460,27 @@
       "description": "StationChrome.switchRow()/linkRow()；原生 Switch 或尾部箭头，系统 ripple 和文字状态。"
     },
     {
-      "name": "Mac 分组",
+      "name": "Mac 设备与常用操作",
       "kind": "card",
-      "refersTo": "mac-group-light",
-      "description": "StationWidgets.swift elevatedGroup()；深色对应 mac-group-dark，统一裁剪行 hover。"
+      "refersTo": "mac-device-group",
+      "description": "OverviewPage 将设备状态与常用操作放在同一组。一般列表使用行分隔线。"
     },
     {
       "name": "Mac 操作块",
       "kind": "button",
-      "refersTo": "mac-action-tile-light",
-      "description": "StationWidgets.swift ActionTile；深色对应 mac-action-tile-dark，图标上、文字下，具有启用与禁用状态。"
+      "refersTo": "mac-action-tile",
+      "description": "ActionTile 并排显示 SF Symbol 和文字。字号较大时，四项操作排列为两列或单列。"
     },
     {
-      "name": "Mac 连接状态胶囊",
+      "name": "Mac 设备区",
       "kind": "chip",
-      "description": "MainPage.swift statusChip；Capsule 以状态色文字和透明底表达连接状态。"
+      "description": "DeviceOverview 显示当前手机、连接摘要和处理入口。深色使用 mac-device-header-dark，电量取自设备读数。",
+      "refersTo": "mac-device-header-light"
     },
     {
       "name": "Mac 导航与返回",
       "kind": "nav",
-      "description": "StationRows.navigationRow()/subpageHeader()；SF Symbols、辅助文字与原生按钮动作。"
+      "description": "DeskRail 共用于工作区与独立设置。当前项有浅底和加重字，嵌套页通过返回入口回到所属窗口的上一级。"
     },
     {
       "name": "Mac 远程配置字段与操作",
@@ -451,7 +490,7 @@
     {
       "name": "Mac MCP 通道状态",
       "kind": "custom",
-      "description": "McpPage.swift channelRow()；本地 adb/远程中继并列状态，使用中、可用、未连通均有文字。"
+      "description": "ConnectionPage 的连接检查提供本地、远程与局域网的事实，具体操作再检查所需能力。"
     },
     {
       "name": "Android 剪贴板预览与手动复制",
@@ -459,9 +498,9 @@
       "description": "ClipboardActivity.java；两端可选择的正文预览复用 StationChrome.card()，最多八行；Mac 文字预览下方使用现有原生主按钮，关闭共享时预览显示开启提示。"
     },
     {
-      "name": "Mac 剪贴板预览与手动复制",
+      "name": "Mac 剪贴板状态",
       "kind": "custom",
-      "description": "ClipboardPage.swift preview()；elevatedGroup() 内依次为 semibold 标题、76pt 可选择文字滚动区和原生 borderless 复制按钮；手机未连接、busy 或非文字内容时禁用。"
+      "description": "接力页显示共享开关、同步状态、最近完成的方向和时间，以及缺项处理入口。"
     },
     {
       "name": "Mac 手机通知设置",
@@ -476,6 +515,6 @@
     }
   ],
   "narrative": {
-    "overview": "本记录提取 Android 应用与 Mac 菜单栏面板已实现的原生界面。两端沿用现有平台控件、系统字体和明暗外观，以连接状态、功能分组、配置字段与操作反馈构成层级。各端尺寸分别使用 Android 的 dp/sp 与 macOS 的 pt；这些是原生单位，不代表浏览器 CSS 像素。Mac 的 `rgb()` 百分比逐项对应源码 sRGB 分量，Android 颜色来自资源文件。\n\n实现来源为 [Android 共用界面](lib/android/src/dev/phonestation/adbkeep/StationChrome.java)、[首页](lib/android/src/dev/phonestation/adbkeep/MainActivity.java)、[远程中继页](lib/android/src/dev/phonestation/adbkeep/RemoteRelayActivity.java)、[浅色资源](lib/android/res/values/colors.xml)、[深色资源](lib/android/res/values-night/colors.xml)，以及 [Mac 共用组件](app/mac/StationWidgets.swift)、[面板容器](app/mac/StationView.swift)、[首页](app/mac/MainPage.swift)、[MCP 页](app/mac/McpPage.swift)、[远程中继页](app/mac/RemoteRelayPage.swift)、[连接页](app/mac/ConnectionPage.swift)。41 版补入 [常驻通知](lib/android/src/dev/phonestation/adbkeep/StationNotifications.java) 与 [通知布局](lib/android/res/layout/note_expanded.xml)。应用自身品牌图标、会话提醒与其他工具子页不在这次提取范围。\n\n2026-10-02 的依据包括源码、Android 实机画面与 Mac `NSHostingView` 对模拟数据的原生渲染。Android 38 已检查首页与抽屉的浅色/深色及深色 1.3 倍字号，以及中继开关与接入详情；范围见 [38 版界面验证](docs/adb-keep.md#38-版界面验证)。39 版已远程安装并核对 APK，侧栏结构及点击、边缘滑出、拖动收起、回弹与系统返回已通过实机远程输入和界面树检查；尚未采样新版系统栏的明暗截图，见 [39 版侧栏构建](docs/adb-keep.md#39-版侧栏构建)。此前远程表单已检查浅色/深色，以及深色 1.3 倍字号下的下部滚动区域。Mac 已检查配置、错误、双端配置、仅远程与等待手机状态，未用辅助功能点击验证已安装面板。Android 36 与 Mac 0.1.0 (2) 的安装和独立配置验证见 [两端配置界面与独立配置验证](docs/mcp.md#两端配置界面与独立配置验证)。评审图片在忽略的 `.impeccable/review/`，不是共享设计资产。此记录没有新增品牌方向。\n\n42 版补入 [Android 共享剪贴板页](lib/android/src/dev/phonestation/adbkeep/ClipboardActivity.java) 与 [Mac 共享剪贴板页](app/mac/ClipboardPage.swift)，继续沿用各端共用组件。PGT-AN20 已检查浅色、深色和深色 1.3 倍字号；预览文字明确标为界面验证示例。Mac 浅色与深色图片是非活动 `NSHostingView` 原生渲染，灰色系统控件不能单独证明动作禁用；操作验证见 [共享剪贴板验证](docs/clipboard.md#验证)。本次只扩展页面与导航，没有新增 palette、字号角色或布局世界。\n\n47 版通知设置页沿用 `StationChrome` 的标题、开关、链接行和段落，按「手机通知 → Mac」与「电脑提醒 → 手机」分成两组；应用白名单页使用同一开关行与应用真实图标，搜索字段沿用共用字段样式。Mac 首页新增「手机通知」，子页沿用页头、开关行、分组与反馈条。没有新增颜色或字号角色。2026-10-03 已检查 PGT-AN20 的浅色 1.0 倍、深色 1.3 倍字号及滚动下部，应用列表与搜索也已实机检查；Mac 的未授权、就绪、拒绝授权状态以模拟数据做浅色/深色原生渲染。47 版评审未验证真实系统通知展示，见 [通知同步验证](docs/notify.md#构建与验证)。\n\nAndroid 48 与 Mac 0.1.0 (6) 补入 [手机应用图标导出](lib/android/src/dev/phonestation/adbkeep/NotificationAppIcon.java)、[Mac 应用图标横幅](app/mac/NotificationBanner.swift)、[通知设置页](app/mac/NotificationPage.swift) 与 [通知交付](app/mac/NotificationDelivery.swift)。6 版当时使用 macOS popover 材质，横幅沿用既有系统字体与语义文字色；新增字号角色只用于横幅，没有新增 palette 或品牌方向。\n\n6 版阶段在 2026-10-03 逐张核对横幅浅色、深色、长文本、缺图和设置页浅色/深色六张布局图：`.impeccable/review/mac-banner-light.png`、`mac-banner-dark.png`、`mac-banner-long.png`、`mac-banner-fallback.png`、`mac-notifications-6-light.png`、`mac-notifications-6-dark.png`，均在同一评审目录。它们是离屏 `NSHostingView` 原生渲染，真实微信图标来自当前手机；不能证明实际 `NSPanel` 窗口材质、出现/收起、悬停、点击、关闭或队列交互。当时 finish reviewer 的 ship 结论只覆盖这些截图与源码，没有 material fixes；实机窗口与交互尚待用户打开菜单栏「手机通知」页面。该结论保留为历史，不代表后续玻璃材质已验收。\n\n6 版阶段两端版本已安装，Mac 签名与安装后的可执行文件匹配；手机通知使用权与微信选择保留。实际 MCP 图标接口读取微信成功，未选择的包被拒绝。这些历史安装与接口检查不替代横幅的实机交互验证。\n\nMac 0.1.0 (7) 按用户要求改用 Apple 原生 Liquid Glass：macOS 26 及以上使用 `NSGlassEffectView` 的 regular 样式，通过 `contentView` 嵌入透明内容，圆角仍为 12pt，由系统绘制玻璃轮廓，不叠加自绘边框。旧系统沿用 popover 材质，但补入可拉伸圆角 alpha 遮罩，使背景材质与窗口阴影保持同一轮廓；宿主内容单独裁剪。6 版实机截图暴露了仅裁剪内容图层时圆角外的白色矩形，因此此前离屏布局检查不能作为窗口材质通过的证据。\n\n7 版已在本机 macOS 26.6.2 通过 CUA 检查浅色、深色和长消息的真实 AppKit 玻璃窗口，使用生产 `NotificationBannerSurface` 与示例文字：圆角、文字截断和关闭按钮布局正常，未见露白直角或叠加边框。验证窗口是忽略目录中的独立界面 fixture，不接收手机或系统通知；该结果证明材质窗口的绘制，不证明已安装菜单栏 App 的完整通知交互。Mac 7 已安装并核对签名、编译代码与构建包；实际菜单栏横幅的点击与计时仍以实机反馈为准。\n\n用户的后续实机截图表明 7 版仍缺少明显通透感。Mac 0.1.0 (8) 改为原生 clear 玻璃，并在其下增加独立 underWindowBackground/behindWindow 背景采样层（alpha 0.65）；玻璃与 `contentView` 中的文字、图标保持完整不透明度。8 版的真实 AppKit 窗口内部色块背景已检查浅色、深色与长消息：背景颜色透入、背景文字模糊、消息清楚，圆角与截断正常。该证据证明组件对窗口内部背景的材质处理，仍不代表跨应用桌面采样或已安装菜单栏横幅已经验收。8 版已安装、启动并核对签名与构建代码，见 [背景采样验证](docs/notify.md#mac-8-版背景采样)。\n\n用户反馈 8 版实机效果仍与之前相同，未通过桌面验收。Mac 0.1.0 (9) 改由完整强度的 behindWindow 材质直接承载窗口，原生 clear 玻璃降为 0.24 不透明度的装饰；内容独立保持全不透明，增加轻量白色边缘反光。非激活浮窗在窗口内部背景上的玻璃仍能工作，因此不能归因为缺少窗口焦点。9 版已安装、启动并核对签名与编译代码；浅深色布局、队列与透明圆角通过。CUA 单窗口捕获不证明桌面合成，9 版当时的实机效果仍待确认，见 [桌面材质记录](docs/notify.md#mac-9-版桌面材质根)。用户后续实际画面也否定了 9 版；7、8、9 的局部检查与待确认叙述保留为历史，均不算独立桌面效果通过。\n\n当前生产源码继续按用户指定的 Apple 原生液态玻璃方向修正：macOS 26 及以上将 `NSGlassEffectView` 直接作为 `NSPanel.contentView`，`style = .clear`，alpha 保持默认 1，`cornerRadius = 12`；透明 `NSHostingView` 放入 `glass.contentView`。已移除 `NSVisualEffectView` 底层、0.24 alpha 的玻璃装饰与自绘白色渐变高光。macOS 13–25 的 popover/behindWindow/active/maskImage 回退保持不变。本轮热修复已安装并启动为 Mac 0.1.0 (11)，版本与主进程路径已确认，严格签名校验及构建代码核对通过，现有偏好未动；10 版曾由其他工作安装。这些安装检查不代表独立桌面效果已验收，见 [Mac 11 版原生 Clear 根修正](docs/notify.md#mac-11-版原生-clear-根修正)。\n\n根因对照使用真实 AppKit child-panel 的受控窗口合成，在完全相同的蓝紫绿色与文字背景上比较旧 9 版材质和新的 clear 玻璃根：旧层次偏灰白，新实现透出背景颜色并软化背景文字，前景消息可读。它证明受控合成中的差异，不能证明独立浮窗对其他应用和桌面的实际效果。Fresh reviewer `glass_finish_review_10` 的 disposition 为 `recapture`，独立跨应用桌面验收仍未关闭。\n\nCUA 原生窗口捕获排除了其他独立窗口；已尝试通过 Preview 菜单截取整个桌面，但 `.impeccable/review/mac-banner-10-invalid-desktop-privacy-shield.png` 实际显示工具隐私遮罩，因此是无效证据，不能用于材质验收。本机系统 Liquid Glass 已选择 Clear，「降低透明度」与「增加对比度」均为 false，本轮没有改动系统开关。当前状态仍是等待有效的独立跨应用桌面证据与用户实机验收。"
+    "overview": "本记录提取 Android 应用与 Mac 主窗口、设置窗口和菜单栏控制中心已实现的原生界面。Android 用连接绿标识可用状态与主操作。Mac 在暖石色侧栏中选择任务，概览用石墨色背景突出当前设备和连接事实，赭色引出需要处理的问题。两端使用系统字体与明暗外观。尺寸分别使用 Android 的 dp/sp 与 macOS 的 pt。Mac 色值对应源码的 sRGB 分量，Android 颜色来自资源文件。\n\nMac 工作区的依据为 WorkstationView、OverviewPage、WorkstationControls、ActivityList 和 SettingsView。现有 Android 组件和通知横幅的历史记录保留在下文。\n\n2026-10-02 的依据包括源码、Android 实机画面与 Mac `NSHostingView` 对模拟数据的原生渲染。Android 38 已检查首页与抽屉的浅色/深色及深色 1.3 倍字号，以及中继开关与接入详情；范围见 [38 版界面验证](docs/adb-keep.md#38-版界面验证)。39 版已远程安装并核对 APK，侧栏结构及点击、边缘滑出、拖动收起、回弹与系统返回已通过实机远程输入和界面树检查；尚未采样新版系统栏的明暗截图，见 [39 版侧栏构建](docs/adb-keep.md#39-版侧栏构建)。此前远程表单已检查浅色/深色，以及深色 1.3 倍字号下的下部滚动区域。Mac 已检查配置、错误、双端配置、仅远程与等待手机状态，未用辅助功能点击验证已安装面板。Android 36 与 Mac 0.1.0 (2) 的安装和独立配置验证见 [两端配置界面与独立配置验证](docs/mcp.md#两端配置界面与独立配置验证)。评审图片在忽略的 `.impeccable/review/`，不是共享设计资产。此记录没有新增品牌方向。\n\n42 版补入 [Android 共享剪贴板页](lib/android/src/dev/phonestation/adbkeep/ClipboardActivity.java) 与 [Mac 共享剪贴板页](app/mac/ClipboardPage.swift)，继续沿用各端共用组件。PGT-AN20 已检查浅色、深色和深色 1.3 倍字号；预览文字明确标为界面验证示例。Mac 浅色与深色图片是非活动 `NSHostingView` 原生渲染，灰色系统控件不能单独证明动作禁用；操作验证见 [共享剪贴板验证](docs/clipboard.md#验证)。本次只扩展页面与导航，没有新增 palette、字号角色或布局世界。\n\n47 版通知设置页沿用 `StationChrome` 的标题、开关、链接行和段落，按「手机通知 → Mac」与「电脑提醒 → 手机」分成两组；应用白名单页使用同一开关行与应用真实图标，搜索字段沿用共用字段样式。Mac 首页新增「手机通知」，子页沿用页头、开关行、分组与反馈条。没有新增颜色或字号角色。2026-10-03 已检查 PGT-AN20 的浅色 1.0 倍、深色 1.3 倍字号及滚动下部，应用列表与搜索也已实机检查；Mac 的未授权、就绪、拒绝授权状态以模拟数据做浅色/深色原生渲染。47 版评审未验证真实系统通知展示，见 [通知同步验证](docs/notify.md#构建与验证)。\n\nAndroid 48 与 Mac 0.1.0 (6) 补入 [手机应用图标导出](lib/android/src/dev/phonestation/adbkeep/NotificationAppIcon.java)、[Mac 应用图标横幅](app/mac/NotificationBanner.swift)、[通知设置页](app/mac/NotificationPage.swift) 与 [通知交付](app/mac/NotificationDelivery.swift)。6 版当时使用 macOS popover 材质，横幅沿用既有系统字体与语义文字色；新增字号角色只用于横幅，没有新增 palette 或品牌方向。\n\n6 版阶段在 2026-10-03 逐张核对横幅浅色、深色、长文本、缺图和设置页浅色/深色六张布局图：`.impeccable/review/mac-banner-light.png`、`mac-banner-dark.png`、`mac-banner-long.png`、`mac-banner-fallback.png`、`mac-notifications-6-light.png`、`mac-notifications-6-dark.png`，均在同一评审目录。它们是离屏 `NSHostingView` 原生渲染，真实微信图标来自当前手机；不能证明实际 `NSPanel` 窗口材质、出现/收起、悬停、点击、关闭或队列交互。当时 finish reviewer 的 ship 结论只覆盖这些截图与源码，没有 material fixes；实机窗口与交互尚待用户打开菜单栏「手机通知」页面。该结论保留为历史，不代表后续玻璃材质已验收。\n\n6 版阶段两端版本已安装，Mac 签名与安装后的可执行文件匹配；手机通知使用权与微信选择保留。实际 MCP 图标接口读取微信成功，未选择的包被拒绝。这些历史安装与接口检查不替代横幅的实机交互验证。\n\nMac 0.1.0 (7) 按用户要求改用 Apple 原生 Liquid Glass：macOS 26 及以上使用 `NSGlassEffectView` 的 regular 样式，通过 `contentView` 嵌入透明内容，圆角仍为 12pt，由系统绘制玻璃轮廓，不叠加自绘边框。旧系统沿用 popover 材质，但补入可拉伸圆角 alpha 遮罩，使背景材质与窗口阴影保持同一轮廓；宿主内容单独裁剪。6 版实机截图暴露了仅裁剪内容图层时圆角外的白色矩形，因此此前离屏布局检查不能作为窗口材质通过的证据。\n\n7 版已在本机 macOS 26.6.2 通过 CUA 检查浅色、深色和长消息的真实 AppKit 玻璃窗口，使用生产 `NotificationBannerSurface` 与示例文字：圆角、文字截断和关闭按钮布局正常，未见露白直角或叠加边框。验证窗口是忽略目录中的独立界面 fixture，不接收手机或系统通知；该结果证明材质窗口的绘制，不证明已安装菜单栏 App 的完整通知交互。Mac 7 已安装并核对签名、编译代码与构建包；实际菜单栏横幅的点击与计时仍以实机反馈为准。\n\n用户的后续实机截图表明 7 版仍缺少明显通透感。Mac 0.1.0 (8) 改为原生 clear 玻璃，并在其下增加独立 underWindowBackground/behindWindow 背景采样层（alpha 0.65）；玻璃与 `contentView` 中的文字、图标保持完整不透明度。8 版的真实 AppKit 窗口内部色块背景已检查浅色、深色与长消息：背景颜色透入、背景文字模糊、消息清楚，圆角与截断正常。该证据证明组件对窗口内部背景的材质处理，仍不代表跨应用桌面采样或已安装菜单栏横幅已经验收。8 版已安装、启动并核对签名与构建代码，见 [背景采样验证](docs/notify.md#mac-8-版背景采样)。\n\n用户反馈 8 版实机效果仍与之前相同，未通过桌面验收。Mac 0.1.0 (9) 改由完整强度的 behindWindow 材质直接承载窗口，原生 clear 玻璃降为 0.24 不透明度的装饰；内容独立保持全不透明，增加轻量白色边缘反光。非激活浮窗在窗口内部背景上的玻璃仍能工作，因此不能归因为缺少窗口焦点。9 版已安装、启动并核对签名与编译代码；浅深色布局、队列与透明圆角通过。CUA 单窗口捕获不证明桌面合成，9 版当时的实机效果仍待确认，见 [桌面材质记录](docs/notify.md#mac-9-版桌面材质根)。用户后续实际画面也否定了 9 版；7、8、9 的局部检查与待确认叙述保留为历史，均不算独立桌面效果通过。\n\n当前生产源码继续按用户指定的 Apple 原生液态玻璃方向修正：macOS 26 及以上将 `NSGlassEffectView` 直接作为 `NSPanel.contentView`，`style = .clear`，alpha 保持默认 1，`cornerRadius = 12`；透明 `NSHostingView` 放入 `glass.contentView`。已移除 `NSVisualEffectView` 底层、0.24 alpha 的玻璃装饰与自绘白色渐变高光。macOS 13–25 的 popover/behindWindow/active/maskImage 回退保持不变。本轮热修复已安装并启动为 Mac 0.1.0 (11)，版本与主进程路径已确认，严格签名校验及构建代码核对通过，现有偏好未动；10 版曾由其他工作安装。这些安装检查不代表独立桌面效果已验收，见 [Mac 11 版原生 Clear 根修正](docs/notify.md#mac-11-版原生-clear-根修正)。\n\n根因对照使用真实 AppKit child-panel 的受控窗口合成，在完全相同的蓝紫绿色与文字背景上比较旧 9 版材质和新的 clear 玻璃根：旧层次偏灰白，新实现透出背景颜色并软化背景文字，前景消息可读。它证明受控合成中的差异，不能证明独立浮窗对其他应用和桌面的实际效果。Fresh reviewer `glass_finish_review_10` 的 disposition 为 `recapture`，独立跨应用桌面验收仍未关闭。\n\nCUA 原生窗口捕获排除了其他独立窗口；已尝试通过 Preview 菜单截取整个桌面，但 `.impeccable/review/mac-banner-10-invalid-desktop-privacy-shield.png` 实际显示工具隐私遮罩，因此是无效证据，不能用于材质验收。本机系统 Liquid Glass 已选择 Clear，「降低透明度」与「增加对比度」均为 false，本轮没有改动系统开关。当前状态仍是等待有效的独立跨应用桌面证据与用户实机验收。"
   }
 }

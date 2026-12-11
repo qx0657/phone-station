@@ -203,7 +203,7 @@ final class LinkEngineTest {
     }
 
     private static void shareOverLink() throws Exception {
-        if (!"/storage/emulated/0/Download/note.txt".equals(SharePaths.phoneDownload("note.txt"))) {
+        if (!"/storage/emulated/0/Download/手机工位/note.txt".equals(SharePaths.phoneDownload("note.txt"))) {
             throw new AssertionError("dest");
         }
         byte[] body = "hello phone".getBytes(java.nio.charset.StandardCharsets.UTF_8);

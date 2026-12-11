@@ -5,7 +5,6 @@ struct CommandsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StationRows.subpageHeader(StationL10n.text("命令与终端"), backTitle: station.backPageTitle) { station.goBack() }
             VStack(alignment: .leading, spacing: 12) {
                 Text(station.commands.remoteRoute() == nil
                      ? StationL10n.text("点一行执行。铅笔用来修改。")
@@ -40,7 +39,9 @@ struct CommandsPage: View {
                     .elevatedGroup()
                 shellRow
             }
-            .padding(16)
+            .padding(.horizontal, 28)
+            .padding(.top, 4)
+            .padding(.bottom, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear {
@@ -56,6 +57,13 @@ struct CommandsPage: View {
             Button {
                 station.commands.run(command)
             } label: {
+                HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 3)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(command.name)
                         .font(.body)
@@ -70,6 +78,7 @@ struct CommandsPage: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

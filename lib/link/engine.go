@@ -57,6 +57,8 @@ type Endpoint struct {
 	peer          [16]byte
 	writeBlocked  bool
 	writable      int
+	// creditWait wakes a sender that spent its window. One slot is enough: the sender rechecks the credit.
+	creditWait chan struct{}
 }
 
 type stream struct {
@@ -92,9 +94,28 @@ func NewEndpoint(fromMac bool, buffer, outbound, maxMessage int, start time.Time
 		inboxLimit:    8 << 20,
 		frameLimit:    MainPayload,
 		streams:       map[uint32]*stream{},
+		creditWait:    make(chan struct{}, 1),
 	}
 	e.cond = sync.NewCond(&e.mu)
 	return e
+}
+
+// SendCredit is how many more payload bytes this stream may queue. A dead or ended stream reports 0.
+func (e *Endpoint) SendCredit(channel uint32) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.streams[channel]
+	if !ok || st.dead || st.ended {
+		return 0
+	}
+	return st.send
+}
+
+func (e *Endpoint) noteCredit() {
+	select {
+	case e.creditWait <- struct{}{}:
+	default:
+	}
 }
 
 // SetPeer is the remote device id written on every frame except link control.
@@ -558,6 +579,7 @@ func (e *Endpoint) grant(frame Frame) error {
 		return errors.New("window")
 	}
 	st.send += int(amount)
+	e.noteCredit()
 	return nil
 }
 

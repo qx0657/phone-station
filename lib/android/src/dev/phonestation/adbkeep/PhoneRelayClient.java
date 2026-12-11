@@ -307,6 +307,15 @@ final class PhoneRelayClient implements Runnable {
     }
 
     private void deliver(String operationID, String payload, RelaySocket socket) throws Exception {
+        FileOps.deviceOwnCache = context.getCacheDir().toPath();
+        StorageClean.receiptDir = context.getFilesDir().toPath().resolve("clean-receipts");
+        AppCatalog.receiptDir = context.getFilesDir().toPath().resolve("app-receipts");
+        ActivityLog.receiptRoot = context.getFilesDir().toPath().resolve("link-receipts");
+        CameraCatalog.receiptDir = context.getFilesDir().toPath().resolve("camera-receipts");
+        CameraCaptureHost.install(context);
+        CacheCleanHost.install(context);
+        MediaThumbnailHost.install();
+        AppCatalogHost.install(context);
         FileOps files = FileOps.device();
         files.setMediaNotice(new MediaScan(context));
         McpProtocol.Reply reply = McpProtocol.handle(

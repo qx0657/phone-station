@@ -8,7 +8,7 @@ struct ConnectionPage: View {
     var body: some View {
         StationPageScroll(maxHeight: 640) {
             VStack(alignment: .leading, spacing: 0) {
-                StationRows.subpageHeader(StationL10n.text("连接设置"), backTitle: station.backPageTitle) { station.goBack() }
+                StationBackHeader(station: station, title: StationL10n.text("连接"), settings: true)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 8) {
                         StationRows.sectionTitle(StationL10n.text("本地连接"))
@@ -50,21 +50,36 @@ struct ConnectionPage: View {
                         }.elevatedGroup()
                     }
                     VStack(alignment: .leading, spacing: 8) {
+                        StationRows.sectionTitle(StationL10n.text("局域网"))
+                        VStack(alignment: .leading, spacing: 0) {
+                            StationRows.toggleRow("允许局域网连接", symbol: "wifi",
+                                subtitle: "默认关闭。开启后，已配对的手机可以在同一局域网直接连接，并优先于远程中继。",
+                                isOn: Binding(get: { station.mcp.lanEnabled }, set: { station.mcp.setLan($0) }),
+                                enabled: station.feedback.activity == nil && !station.mcp.lanBusy)
+                            Text(StationL10n.text(station.mcp.lanStatusLabel))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 12).padding(.bottom, 12)
+                        }.elevatedGroup()
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
                         StationRows.sectionTitle(StationL10n.text("远程连接"))
                         VStack(spacing: 0) {
                             StationRows.navigationRow(StationL10n.text("远程接入"), symbol: "network",
                                 detail: !station.mcp.remoteOnline && station.isPhonePaused ? StationL10n.text("已暂停") : station.mcp.remoteStatusLabel) {
-                                station.page = .remoteRelay
+                                station.showSettings(.remoteRelay)
                             }
                             StationRows.groupDivider.padding(.horizontal, 10)
-                            StationRows.navigationRow(StationL10n.text("工位配对"), symbol: "person.2", detail: StationL10n.text("本地链路、拍照或手动输入")) {
-                                station.page = .stationPair
+                            StationRows.navigationRow(StationL10n.text("工位配对"), symbol: "person.2", detail: StationL10n.text("检查邀请码格式")) {
+                                station.showSettings(.stationPair)
                             }
                         }.elevatedGroup()
                     }
                     StationOperationFeedback(station: station)
                     DisclosureGroup(StationL10n.text("连接检查"), isExpanded: $showsDiagnostics) {
                         VStack(spacing: 0) {
+                            StationRows.connectionRow(StationL10n.text("当前通道"), symbol: "point.3.connected.trianglepath.dotted",
+                                status: StationL10n.text(station.mcp.routeLabel), online: station.mcp.listening)
+                            StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.connectionRow(StationL10n.text("本地 MCP"), symbol: "cable.connector",
                                 status: station.mcp.localOnline ? StationL10n.text("可用") : StationL10n.text("未连通"), online: station.mcp.localOnline)
                             StationRows.groupDivider.padding(.horizontal, 10)
@@ -72,22 +87,22 @@ struct ConnectionPage: View {
                                 status: !station.mcp.remoteOnline && station.isPhonePaused ? StationL10n.text("已暂停") : station.mcp.remoteStatusLabel,
                                 online: station.mcp.remoteOnline, checking: !station.isPhonePaused && station.mcp.remoteChecking)
                             StationRows.groupDivider.padding(.horizontal, 10)
-                            StationRows.navigationRow(StationL10n.text("MCP 服务"), symbol: "point.3.connected.trianglepath.dotted",
+                            StationRows.navigationRow(StationL10n.text("AI 接入"), symbol: "point.3.connected.trianglepath.dotted",
                                 detail: station.mcpPresentation.summary, needsAttention: station.mcpPresentation.needsAttention) {
-                                station.page = .mcp
+                                station.showWorkspace(.ai)
                             }
                             StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.navigationRow(StationL10n.text("手机权限与状态"), symbol: "checkmark.shield") { station.openFeatures() }
                         }.elevatedGroup().padding(.top, 8)
                     }.font(.subheadline)
-                }.padding(.horizontal, 16).padding(.bottom, 16)
+                }.padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 20)
             }
         }
         .onAppear { refreshPairing() }
         .onDisappear { station.pairing.stop() }
-        .onChange(of: station.panelVisible, perform: { _ in refreshPairing() })
-        .onChange(of: station.settingsOpen, perform: { _ in refreshPairing() })
-        .onChange(of: station.link.needsWirelessPairing, perform: { _ in refreshPairing() })
+        .onChange(of: station.panelVisible) { refreshPairing() }
+        .onChange(of: station.settingsOpen) { refreshPairing() }
+        .onChange(of: station.link.needsWirelessPairing) { refreshPairing() }
     }
 
     private func refreshPairing() {

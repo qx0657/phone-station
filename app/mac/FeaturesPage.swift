@@ -6,11 +6,12 @@ struct FeaturesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StationRows.subpageHeader(station.featureGroup?.title ?? StationL10n.text("手机功能管理"), backTitle: station.backPageTitle) { station.goBack() }
+            StationBackHeader(station: station, title: station.featureGroup.map { StationL10n.text($0.title) } ?? StationL10n.text("手机能力与授权"), settings: true)
             StationPageScroll(maxHeight: 560) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(station.isPhonePaused ? StationL10n.text("手机工位已暂停") : station.phoneFeatures != nil ? StationL10n.text("手机工位已开启") : StationL10n.text("手机功能状态尚未确认"))
-                        .font(.headline)
+                        .font(.subheadline)
+                        .foregroundStyle(station.isPhonePaused ? StationPalette.caution : Color.secondary)
                     Text(station.isPhonePaused
                          ? StationL10n.text("在手机首页点「恢复使用」。功能选择与配对会保留，暂停期间可调整选择。")
                          : StationL10n.text("在手机「设置 → 功能管理」中选择功能。服务可用后，仍需对应功能与权限就绪。"))
@@ -29,12 +30,13 @@ struct FeaturesPage: View {
                         }
                     }
                     if let group = station.featureGroup {
+                        Button(StationL10n.text("显示全部能力")) { station.showAllFeatures() }.buttonStyle(.borderless)
                         if group == .commands {
-                            StationRows.navigationRow(StationL10n.text("命令与终端"), symbol: "terminal", detail: StationL10n.text("运行已保存命令，打开交互终端")) { station.page = .commands }.elevatedGroup()
+                            StationRows.navigationRow(StationL10n.text("命令与终端"), symbol: "terminal", detail: StationL10n.text("运行已保存命令，打开交互终端")) { station.showWorkspace(.commands) }.elevatedGroup()
                             PhoneAppInstallControls(station: station).elevatedGroup()
                         }
                         if group == .screen {
-                            Button(StationL10n.text("返回首页使用屏幕与控制")) { station.page = .main }.buttonStyle(.bordered)
+                            Button(StationL10n.text("打开屏幕")) { station.showWorkspace(.screen) }.buttonStyle(.bordered)
                         }
                         if group != .commands, let blocker = station.remoteBlocker(remoteFeatures(group)) {
                             RemotePermissionHint(station: station, blocker: blocker)
@@ -47,7 +49,7 @@ struct FeaturesPage: View {
                     Button(StationL10n.text("重新检查状态")) { station.refresh() }.buttonStyle(.borderless)
                     Button(StationL10n.text("查看远程访问范围")) { station.openRemotePermissions() }.buttonStyle(.borderless)
                     StationOperationFeedback(station: station)
-                }.padding(.horizontal, 16).padding(.bottom, 16)
+                }.padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 20)
             }
         }.onAppear { station.remoteControls.refresh() }
     }
@@ -56,7 +58,11 @@ struct FeaturesPage: View {
         let selected = state.selected[key] == true
         let reason = state.reasons?[key]
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: featureMark(key))
+                    .frame(width: 18)
+                    .foregroundStyle(selected && state.master ? Color.primary : Color.secondary)
+                    .accessibilityHidden(true)
                 Text(StationL10n.text(PhoneFeatureState.title(key))).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(!selected ? StationL10n.text("未选择") : state.master ? StationL10n.text("已选择") : StationL10n.text("已暂停"))
@@ -69,6 +75,22 @@ struct FeaturesPage: View {
                 }.buttonStyle(.borderless).font(.caption)
             }
         }.padding(12)
+    }
+
+    private func featureMark(_ key: String) -> String {
+        switch key {
+        case "clipboard": return "doc.on.clipboard"
+        case "notifications": return "bell"
+        case "alerts": return "bell.badge"
+        case "files.read", "files.write": return "folder"
+        case "open": return "arrow.up.forward.app"
+        case "shell": return "terminal"
+        case "capture": return "camera"
+        case "screen": return "display"
+        case "awake": return "sun.max"
+        case "torch": return "flashlight.off.fill"
+        default: return "circle"
+        }
     }
 
     private func remoteFeatures(_ group: PhoneFeatureGroup) -> [RemoteFeature] {

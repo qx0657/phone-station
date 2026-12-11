@@ -12,6 +12,11 @@ final class Station: ObservableObject {
     let torch: TorchSession
     let microphone = MicrophoneSession()
     let files: RecentFilesSession
+    let transfers = TransferQueue()
+    let phoneFiles = PhoneFilesModel()
+    let photos = PhotoLibraryModel()
+    let apps = AppListModel()
+    let activity = ActivityListModel()
     let commands: CommandSession
     let login: LoginSession
     let mcp: McpSession
@@ -23,48 +28,145 @@ final class Station: ObservableObject {
     let health: DeviceHealthSession
     let remoteControls: RemoteControlsSession
     let pairing = WirelessPairingSession()
-    private var navigation = StationNavigation()
+    private var workspaceNavigation = StationNavigation(home: .overview)
+    private var settingsNavigation = StationNavigation(home: .settingsGeneral)
+    private var suppressWorkspaceNavigation = false
+    private var suppressSettingsNavigation = false
     @Published var panelVisible = false {
         didSet { surfaceVisibilityChanged(opened: panelVisible) }
     }
-    /// 设备、客户端、中继和权限在设置窗口里，不占用菜单栏快捷面板。
+    /// The menu-bar panel is only the control center. The main window and Settings are separate.
+    @Published var workspaceOpen = false {
+        didSet { surfaceVisibilityChanged(opened: workspaceOpen) }
+    }
     @Published var settingsOpen = false {
         didSet { surfaceVisibilityChanged(opened: settingsOpen) }
     }
-    var surfaceVisible: Bool { panelVisible || settingsOpen }
+    @Published var alwaysShowInDock = UserDefaults.standard.object(forKey: "alwaysShowInDock") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(alwaysShowInDock, forKey: "alwaysShowInDock") }
+    }
+    var surfaceVisible: Bool { panelVisible || settingsOpen || workspaceOpen }
     @Published var dialog: StationDialogKind?
-    @Published var page: StationPage = .main {
+    @Published var relayTab: RelayTab = .clipboard
+    @Published var page: StationPage = .overview {
         didSet {
             bindPage()
-            navigation.changed(from: oldValue, to: page)
+            if !suppressWorkspaceNavigation { workspaceNavigation.changed(from: oldValue, to: page) }
             if oldValue != page { dialog = nil }
             if oldValue != page && feedback.activity == nil { feedback.notice = nil }
         }
     }
-    var backDestination: StationPage {
-        navigation.destination(fallback: page == .remotePermissions ? permissionReturnPage : page.backFallback)
+    @Published var settingsPage: StationPage = .settingsGeneral {
+        didSet {
+            bindPage()
+            if !suppressSettingsNavigation { settingsNavigation.changed(from: oldValue, to: settingsPage) }
+            if oldValue != settingsPage { dialog = nil }
+            if oldValue != settingsPage && feedback.activity == nil { feedback.notice = nil }
+        }
     }
-    var backPageTitle: String { backDestination == .main ? StationL10n.text("首页") : title(for: backDestination) }
+    var backDestination: StationPage { workspaceBackDestination }
+    var workspaceBackDestination: StationPage {
+        workspaceNavigation.destination(fallback: page.workspaceBackFallback)
+    }
+    var settingsBackDestination: StationPage {
+        settingsNavigation.destination(fallback: settingsPage.settingsBackFallback)
+    }
+    var workspaceCanGoBack: Bool { page.isWorkspaceNested && workspaceBackDestination != page }
+    var settingsCanGoBack: Bool { settingsPage.isSettingsNested && settingsBackDestination != settingsPage }
+    var backPageTitle: String { workspaceBackTitle }
+    var workspaceBackTitle: String { title(for: workspaceBackDestination) }
+    var settingsBackTitle: String { title(for: settingsBackDestination) }
     var pageTitle: String { title(for: page) }
     private func title(for target: StationPage) -> String {
         if target == .features, let featureGroup { return StationL10n.text(featureGroup.title) }
         if target == .editCommand { return StationL10n.text(commands.commandDraft.id == nil ? "新建命令" : "编辑命令") }
         return StationL10n.text(target.title)
     }
-    var windowTitle: String { pageTitle + " · " + StationL10n.text("手机工位") }
-    func goBack() { page = backDestination }
+    var windowTitle: String { settingsWindowTitle }
+    var workspaceWindowTitle: String { StationL10n.text("手机工位") }
+    var settingsWindowTitle: String { title(for: settingsPage) + " · " + StationL10n.text("手机工位") }
+    func goBack() { goBackWorkspace() }
+    func goBackWorkspace() {
+        let dest = workspaceBackDestination
+        guard dest != page else { return }
+        page = dest
+    }
+    func goBackSettings() {
+        let dest = settingsBackDestination
+        guard dest != settingsPage else { return }
+        settingsPage = dest
+    }
+    /// Escape cancels a dialog first. Otherwise it steps back only on a nested page.
+    /// Sidebar and settings roots stay put; their history is not a back stack.
+    @discardableResult
+    func performEscape(settings: Bool) -> Bool {
+        if dialog != nil {
+            dialog = nil
+            return true
+        }
+        if settings {
+            guard settingsCanGoBack else { return false }
+            goBackSettings()
+            return true
+        }
+        guard workspaceCanGoBack else { return false }
+        goBackWorkspace()
+        return true
+    }
+    /// Menu-bar camera opens the devices page at the existing camera section. It does not capture.
+    @Published var peripheralCamera = false
+    func showWorkspace(_ next: StationPage) {
+        peripheralCamera = false
+        workspaceOpen = true
+        if page != next { page = next }
+    }
+    func showPeripheralsCamera() {
+        showWorkspace(.peripherals)
+        peripheralCamera = true
+    }
+    func showSettings(_ next: StationPage) {
+        if !settingsOpen {
+            settingsNavigation.reset()
+            suppressSettingsNavigation = true
+            settingsPage = next.settingsRoot
+            suppressSettingsNavigation = false
+            settingsOpen = true
+            if settingsPage != next { settingsPage = next }
+            return
+        }
+        if settingsPage != next { settingsPage = next }
+    }
     @Published private(set) var featureGroup: PhoneFeatureGroup?
     func openFeatures(_ group: PhoneFeatureGroup? = nil) {
         featureGroup = group
-        page = .features
+        showSettings(.features)
+    }
+    func showAllFeatures() {
+        featureGroup = nil
+        showSettings(.features)
     }
     @Published private(set) var permissionScopes: [String] = []
-    private(set) var permissionReturnPage: StationPage = .more
+    private(set) var permissionReturnPage: StationPage = .features
     func openRemotePermissions(_ scopes: [String] = []) {
-        if page != .remotePermissions { permissionReturnPage = page }
+        if settingsPage != .remotePermissions { permissionReturnPage = settingsPage }
         permissionScopes = scopes.filter { RemoteAccessState.scopes.contains($0) }
-        page = .remotePermissions
+        showSettings(.remotePermissions)
         remoteControls.refresh()
+    }
+    func openIssue(_ issue: DeviceIssue) {
+        switch issue.destination {
+        case "permissions": setup.openPermissions(serial: link.serial)
+        case "clipboard":
+            relayTab = .clipboard
+            showWorkspace(.relay)
+        case "notifications":
+            relayTab = .notifications
+            showWorkspace(.relay)
+        case "remoteRelay": showSettings(.remoteRelay)
+        case "remotePermissions": openRemotePermissions(["personal"])
+        case "mcp": showSettings(.connection)
+        default: showWorkspace(.ai)
+        }
     }
     func remoteBlocker(_ features: [RemoteFeature]) -> RemotePermissionBlocker? {
         guard mcp.channel == "remote" else { return nil }
@@ -107,7 +209,7 @@ final class Station: ObservableObject {
         if opened { refreshAdbFeaturesIfNeeded() }
     }
 
-    /// 面板关闭时不转发子会话；打开时只转发当前页会读到的会话。
+    /// 没有打开的表面时不转发子会话。菜单栏、主窗口和设置窗口各自只转发自己读到的会话。
     private func bindPage() {
         pageWatch.removeAll()
         guard surfaceVisible else { return }
@@ -118,32 +220,47 @@ final class Station: ObservableObject {
         if panelVisible {
             observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
         }
-        guard settingsOpen else { return }
-        switch page {
-        case .main:
-            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
-        case .connection:
-            observe(pairing); observe(setup)
-        case .commands, .editCommand:
-            observe(commands); observe(remoteControls)
-        case .more:
-            observe(login); observe(health); observe(remoteControls); observe(setup)
-        case .files:
-            observe(files); observe(remoteControls); observe(setup)
-        case .about:
-            observe(login)
-        case .mcp, .remoteRelay:
-            observe(remoteControls)
-        case .stationPair:
-            break
-        case .remotePermissions:
-            observe(remoteControls); observe(setup)
-        case .features:
-            observe(remoteControls); observe(setup)
-        case .clipboard:
-            observe(clipboard); observe(remoteControls); observe(setup)
-        case .notifications:
-            observe(notifications); observe(remoteControls)
+        if workspaceOpen {
+            switch page {
+            case .overview:
+                observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
+            case .screen:
+                observe(screen); observe(files); observe(remoteControls); observe(torch); observe(microphone)
+            case .files:
+                observe(files)
+            case .apps:
+                observe(transfers)
+            case .photos, .cleanup:
+                break
+            case .relay:
+                observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
+            case .peripherals:
+                observe(torch); observe(microphone); observe(remoteControls); observe(screen); observe(setup)
+            case .ai:
+                observe(remoteControls); observe(setup)
+            case .commands, .editCommand:
+                observe(commands); observe(remoteControls)
+            case .connection, .stationPair, .remoteRelay, .features, .remotePermissions, .settingsGeneral, .about:
+                break
+            }
+        }
+        if settingsOpen {
+            switch settingsPage {
+            case .connection:
+                observe(pairing); observe(setup)
+            case .stationPair:
+                break
+            case .remoteRelay:
+                observe(remoteControls)
+            case .features, .remotePermissions:
+                observe(remoteControls); observe(setup)
+            case .settingsGeneral:
+                observe(login); observe(remoteControls); observe(setup)
+            case .about:
+                observe(login)
+            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .editCommand:
+                break
+            }
         }
     }
 
@@ -166,23 +283,54 @@ final class Station: ObservableObject {
         guard let reading = remoteControls.reading, reading.localMcp != nil || reading.remoteEnabled != nil else { return nil }
         return PhoneConnectionPreferences(localMcp: reading.localMcp, remote: reading.remoteEnabled)
     }
+    var connectionPreferences: PhoneConnectionPreferences? {
+        (mcp.requestAvailable ? controlPreferences : nil) ?? link.connectionPreferences
+    }
     var mcpPresentation: McpServicePresentation {
-        let preferences = (mcp.requestAvailable ? controlPreferences : nil) ?? link.connectionPreferences
+        let preferences = connectionPreferences
         let local = mcp.localOnline && preferences?.localMcp != false
         let remote = mcp.remoteOnline && preferences?.remote != false
         return McpServicePresentation(paused: isPhonePaused, gatewayReady: mcp.gatewayReady,
-            listening: mcp.listening && (local || remote), localOnline: local, localExpected: preferences?.localMcp == true,
+            listening: mcp.listening && (local || remote || mcp.directOnline), localOnline: local, localExpected: preferences?.localMcp == true,
             remoteOnline: remote, remoteConfigured: preferences?.remote == false ? false : mcp.remoteConfigured,
             remoteChecking: preferences?.remote != false && mcp.remoteChecking,
-            closed: preferences?.localMcp == false && preferences?.remote == false)
+            closed: preferences?.localMcp == false && preferences?.remote == false && !mcp.directOnline,
+            directOnline: mcp.directOnline)
     }
     var canOperate: Bool { link.serial != nil && feedback.activity == nil && !isPhonePaused }
-    var canStartScreen: Bool { featureAllows("screen") && (canOperate || remoteControls.canScreen) && (!screen.isMirroring || screen.usingRemote) && !screen.isRecording }
-    var canScreenshot: Bool { featureAllows("capture") && (canOperate || remoteControls.canCapture) }
+    var canStartScreen: Bool { !isPhonePaused && featureAllows("screen") && (canOperate || remoteControls.canScreen) && (!screen.isMirroring || screen.usingRemote) && !screen.isRecording }
+    var canScreenshot: Bool { !isPhonePaused && featureAllows("capture") && (canOperate || remoteControls.canCapture) }
     var canStayAwake: Bool { featureAllows("awake") && (canOperate || remoteControls.canStayAwake) }
     var canTorch: Bool { featureAllows("torch") && (canOperate || remoteControls.canTorch) }
 
     func screenshot() { link.serial != nil ? screen.screenshot() : remoteControls.screenshot() }
+
+    var stayAwakeOn: Bool { link.serial != nil ? link.stayAwake : remoteControls.stayAwake }
+    var torchOn: Bool { link.serial != nil || torch.isBeating ? torch.torchOn : remoteControls.torchOn }
+
+    @discardableResult
+    func acceptDroppedFile(_ url: URL) -> UUID? {
+        let name = url.lastPathComponent
+        guard let dest = FileShare.phoneDownload(name) else { return nil }
+        guard mcp.requestAvailable else {
+            feedback.notice = StationL10n.format("将保存到 {0}。文件还没有送上链路。", dest)
+            return nil
+        }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values?.isRegularFile == true, let size = values?.fileSize, Int64(size) <= FileShare.maxShareBytes else {
+            feedback.notice = StationL10n.text("这份文件太大或不是普通文件，还没有送上链路。")
+            return nil
+        }
+        guard FileShare.shareText(name) else {
+            feedback.notice = StationL10n.text("当前传送通道仅支持可打印的 ASCII 文件名，且不能含双引号或反斜线。")
+            return nil
+        }
+        let endpoint = mcp.endpoint
+        let token = mcp.token
+        let id = transfers.enqueue(name: name, file: url, total: Int64(size), endpoint: endpoint, token: token)
+        feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", dest)
+        return id
+    }
     func setStayAwake(_ on: Bool) { link.serial != nil ? link.setStayAwake(on) : remoteControls.setStayAwake(on) }
     func setTorch(_ on: Bool) { link.serial != nil || torch.isBeating ? torch.setTorch(on) : remoteControls.setTorch(on) }
 
@@ -308,13 +456,13 @@ final class Station: ObservableObject {
         pairing.onPaired = { [weak self] in self?.link.noteWirelessPaired() }
         link.onPairingNeeded = { [weak self] in
             guard let self else { return }
-            if !self.surfaceVisible || self.page == .main {
-                self.page = .connection
+            if !self.surfaceVisible || self.page == .overview {
+                self.showSettings(.connection)
             }
-            if self.surfaceVisible && self.page == .connection {
+            if self.settingsOpen && self.settingsPage == .connection {
                 self.pairing.startIfIdle()
             } else if self.surfaceVisible {
-                self.feedback.notice = "这台电脑尚未配对。打开连接设置，用手机扫描二维码。"
+                self.feedback.notice = "这台电脑尚未配对。打开设置里的连接，用手机扫描二维码。"
             }
         }
         link.onSerial = { [weak self] serial in

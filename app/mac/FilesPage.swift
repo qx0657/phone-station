@@ -5,7 +5,11 @@ struct FilesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StationRows.subpageHeader(StationL10n.text("最近文件"), backTitle: station.backPageTitle) { station.goBack() }
+            Text(StationL10n.text("图库"))
+                .stationFont(size: 12, weight: .medium)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             if station.files.recentFiles.isEmpty {
                 Text(StationL10n.text("截图和录屏完成后，会显示在这里。"))
                     .font(.subheadline)

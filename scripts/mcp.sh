@@ -95,6 +95,7 @@ if [[ ${1:-} == -h || ${1:-} == --help ]]; then
   print -r -- "clients create <名称> <逗号分隔权限> | list | revoke <编号>：管理独立客户端；create 仅一次输出令牌。"
   print -r -- "权限: status,files.read,files.write,shell；不连接手机，不启动网关。"
   print -r -- "status --safe 只读已有网关状态，不输出令牌，也不刷新 adb 转发。"
+  print -r -- "lan on|off 打开或关闭本机局域网监听。默认关闭；不连接 adb，不打印令牌。"
   exit 0
 fi
 
@@ -122,6 +123,14 @@ fi
 if [[ ${1:-} == snapshot && $# == 1 ]]; then
   "$GATEWAY_BIN" status-json
   exit 0
+fi
+
+if [[ ${1:-} == lan && $# == 2 ]]; then
+  if [[ $2 != on && $2 != off ]]; then
+    print -u2 -- "用法: mcp.sh lan on|off"
+    exit 2
+  fi
+  exec "$GATEWAY_BIN" lan "$2"
 fi
 
 if [[ ${1:-} == watch && $# == 1 ]]; then

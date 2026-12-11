@@ -6,7 +6,7 @@ struct ClipboardPage: View {
     var body: some View {
         StationPageScroll(maxHeight: 640) {
             VStack(alignment: .leading, spacing: 0) {
-                StationRows.subpageHeader(StationL10n.text("共享剪贴板"), backTitle: station.backPageTitle) { station.goBack() }
+                StationBackHeader(station: station, title: StationL10n.text("剪贴板"), settings: false)
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(spacing: 0) {
                     StationRows.toggleRow(StationL10n.text("共享剪贴板"), symbol: "doc.on.clipboard",
@@ -60,7 +60,7 @@ struct ClipboardPage: View {
                             Text(StationL10n.text("文字和链接双向同步；图片开关开启后，Mac 图片存入手机相册的「手机工位」，每张最多 4 MB / 3200 万像素。图片关闭时安静跳过，文件与敏感内容仍跳过。手机需启动并授权 Shizuku，锁屏时暂停。文字仅保留在内存中。"))
                         }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                     }.font(.subheadline)
-                }.padding(16)
+                }.padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 16)
             }
             .onAppear { clipboard.show() }
             .onDisappear { clipboard.hide() }

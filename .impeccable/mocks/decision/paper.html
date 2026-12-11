@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1440px; height: 900px; overflow: hidden; background: #E6E2D8; color: #161615; font: 400 22px/1.4 "Noto Sans SC", sans-serif; }
+  .lights { position: absolute; top: 22px; left: 28px; display: flex; gap: 8px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; background: #161615; opacity: .28; display: block; }
+  nav { position: absolute; top: 88px; left: 48px; width: 160px; }
+  nav p { margin: 0 0 36px; letter-spacing: .18em; }
+  nav div { padding: 10px 0; color: #161615; opacity: .55; }
+  nav .on { opacity: 1; border-bottom: 1px solid #161615; display: inline-block; }
+  main { position: absolute; left: 340px; top: 160px; right: 120px; }
+  h1 { font: 500 64px/1 "Noto Sans SC", sans-serif; margin: 0; letter-spacing: .02em; }
+  .meta { margin: 28px 0 0; letter-spacing: .08em; }
+  .figs { display: flex; gap: 72px; margin-top: 48px; font-size: 28px; }
+  .acts { display: flex; gap: 28px; margin-top: 64px; }
+  .acts span { border-bottom: 1px solid transparent; padding-bottom: 4px; }
+  .err { margin-top: 80px; color: #8F2D22; }
+</style>
+</head>
+<body>
+  <div class="lights"><i></i><i></i><i></i></div>
+  <nav>
+    <p>手机工位</p>
+    <div class="on">概览</div><div>屏幕</div><div>文件</div><div>照片</div><div>应用</div><div>清理</div><div>接力</div><div>外设</div>
+  </nav>
+  <main>
+    <h1>PGT-AN20</h1>
+    <p class="meta">已连接 · 无线</p>
+    <div class="figs"><span>82%</span><span>186 / 256 GB</span></div>
+    <div class="acts"><span>投屏</span><span>截图</span><span>录屏</span><span>传文件</span></div>
+    <p class="err">Shizuku 未启动 · 处理</p>
+  </main>
+</body>
+</html>

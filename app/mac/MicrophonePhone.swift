@@ -598,3 +598,11 @@ struct MicrophonePCM {
         return blocks
     }
 }
+
+enum AppMicrophoneChannel {
+    static func endpoint() -> URL? {
+        guard let url = URL(string: "ws://127.0.0.1:18765/__mic"),
+              url.host == "127.0.0.1", url.scheme == "ws", url.path == "/__mic" else { return nil }
+        return url
+    }
+}

@@ -25,14 +25,13 @@ public final class SettingsActivity extends StationActivity {
         themeValue = ui.linkRow(appearance, R.drawable.ic_theme, "主题",
                 view -> chooseAppearance(StationAppearance.THEME));
         LinearLayout features = ui.card();
-        ui.linkRow(features, R.drawable.ic_status_permission, "功能管理",
-                view -> startActivity(new Intent(this, FeaturesActivity.class)));
-        ui.hairline(features, 62);
-        permissionValue = ui.linkRow(features, R.drawable.ic_status_permission, "权限与检查",
-                view -> startActivity(new Intent(this, PermissionActivity.class)));
-        ui.hairline(features, 62);
-        ui.linkRow(features, R.drawable.ic_status_permission, "远程访问范围",
-                view -> startActivity(RemotePermissionsActivity.intent(this, "")));
+        permissionValue = ui.linkRow(features, R.drawable.ic_status_permission, "能力",
+                view -> {
+                    Intent home = new Intent(this, MainActivity.class);
+                    home.putExtra(MainActivity.EXTRA_PAGE, "capabilities");
+                    home.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(home);
+                });
         LinearLayout connection = ui.card();
         ui.linkRow(connection, R.drawable.ic_status_wireless, "连接设置",
                 view -> startActivity(new Intent(this, ConnectionActivity.class)));

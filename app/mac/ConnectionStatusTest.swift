@@ -23,56 +23,71 @@ private final class ProbeSequence: @unchecked Sendable {
 struct ConnectionStatusTest {
     @MainActor
     static func main() async {
+        workstationPresentationTest()
+        activityReceiptsTest()
         detailWindowShortcutTest()
-        var navigation = StationNavigation()
-        navigation.changed(from: .main, to: .more)
-        navigation.changed(from: .more, to: .connection)
-        precondition(navigation.destination(fallback: .main) == .more, "connection returns to its settings entry")
-        navigation.changed(from: .connection, to: .mcp)
-        precondition(navigation.destination(fallback: .more) == .connection, "nested setup preserves its entry")
-        navigation.changed(from: .mcp, to: .connection)
-        precondition(navigation.destination(fallback: .main) == .more, "back unwinds without creating a cycle")
-        navigation.changed(from: .connection, to: .main)
-        navigation.changed(from: .main, to: .connection)
-        precondition(navigation.destination(fallback: .more) == .main, "home entry stays independent")
-        navigation.changed(from: .connection, to: .main)
-        navigation.changed(from: .main, to: .mcp)
-        navigation.changed(from: .mcp, to: .features)
-        navigation.changed(from: .features, to: .remotePermissions)
-        precondition(navigation.destination(fallback: .more) == .features)
-        navigation.changed(from: .remotePermissions, to: .features)
-        precondition(navigation.destination(fallback: .more) == .mcp, "capability permission flow returns through its service entry")
-        navigation.changed(from: .features, to: .mcp)
-        navigation.changed(from: .mcp, to: .connection)
-        navigation.changed(from: .connection, to: .remoteRelay)
-        precondition(navigation.destination(fallback: .mcp) == .connection, "remote setup returns to its actual connection entry")
-        navigation.changed(from: .remoteRelay, to: .connection)
-        navigation.changed(from: .connection, to: .mcp)
-        precondition(navigation.destination(fallback: .more) == .main, "return does not create connection/service cycles")
+        var workspaceNavigation = StationNavigation(home: .overview)
+        workspaceNavigation.changed(from: .overview, to: .screen)
+        workspaceNavigation.changed(from: .screen, to: .commands)
+        precondition(workspaceNavigation.destination(fallback: .overview) == .screen, "workspace back follows the entry path")
+        workspaceNavigation.changed(from: .commands, to: .editCommand)
+        precondition(workspaceNavigation.destination(fallback: .overview) == .commands, "edit command returns to commands")
+        workspaceNavigation.changed(from: .editCommand, to: .commands)
+        precondition(workspaceNavigation.destination(fallback: .overview) == .screen, "back unwinds without creating a cycle")
+        workspaceNavigation.changed(from: .commands, to: .overview)
+        precondition(workspaceNavigation.destination(fallback: .screen) == .screen, "overview clears workspace history")
+        var settingsNavigation = StationNavigation(home: .settingsGeneral)
+        settingsNavigation.changed(from: .settingsGeneral, to: .connection)
+        settingsNavigation.changed(from: .connection, to: .remoteRelay)
+        precondition(settingsNavigation.destination(fallback: .connection) == .connection, "remote setup returns to connection")
+        settingsNavigation.changed(from: .remoteRelay, to: .connection)
+        settingsNavigation.changed(from: .connection, to: .features)
+        settingsNavigation.changed(from: .features, to: .remotePermissions)
+        precondition(settingsNavigation.destination(fallback: .settingsGeneral) == .features, "permission flow returns to the capability page")
+        settingsNavigation.changed(from: .remotePermissions, to: .features)
+        precondition(settingsNavigation.destination(fallback: .settingsGeneral) == .connection, "return does not create settings cycles")
         let routed = Station()
-        routed.page = .more
-        routed.page = .connection
-        routed.page = .remoteRelay
-        precondition(routed.backDestination == .connection)
-        precondition(routed.backPageTitle == StationL10n.text("连接设置"))
-        routed.goBack()
-        precondition(routed.page == .connection && routed.backDestination == .more)
-        routed.goBack()
-        precondition(routed.page == .more && routed.backDestination == .main)
-        routed.goBack()
-        precondition(routed.page == .main)
+        routed.page = .screen
         routed.page = .commands
         routed.commands.openPage(.editCommand)
-        precondition(routed.backDestination == .commands)
+        precondition(routed.page == .editCommand && routed.workspaceCanGoBack)
+        precondition(routed.workspaceBackDestination == .commands)
         precondition(routed.pageTitle == StationL10n.text("新建命令"))
-        routed.goBack()
-        precondition(routed.page == .commands)
+        routed.goBackWorkspace()
+        precondition(routed.page == .commands && !routed.workspaceCanGoBack)
+        routed.goBackWorkspace()
+        precondition(routed.page == .screen)
+        routed.showWorkspace(.overview)
+        precondition(routed.page == .overview && routed.workspaceBackDestination == .overview)
+        routed.showSettings(.connection)
+        routed.showSettings(.remoteRelay)
+        precondition(routed.settingsPage == .remoteRelay && routed.settingsCanGoBack)
+        precondition(routed.settingsBackDestination == .connection)
+        precondition(routed.settingsBackTitle == StationL10n.text("连接"))
+        routed.goBackSettings()
+        precondition(routed.settingsPage == .connection && routed.page == .overview)
+        routed.openIssue(DeviceIssue(id: "mcp", title: "MCP 服务未运行", detail: "", destination: "mcp"))
+        precondition(routed.settingsOpen && routed.settingsPage == .connection && routed.page != .ai,
+                     "missing MCP opens connection settings")
+        routed.showWorkspace(.ai)
+        precondition(routed.page == .ai && routed.settingsPage == .connection, "workspace navigation leaves the settings stack")
         routed.openFeatures(.screen)
         precondition(routed.windowTitle == StationL10n.text("屏幕与手机控制") + " · " + StationL10n.text("手机工位"))
         routed.openRemotePermissions()
-        precondition(routed.backPageTitle == StationL10n.text("屏幕与手机控制"), "return labels use the actual capability group")
-        routed.goBack()
-        precondition(routed.page == .features && routed.backDestination == .commands)
+        precondition(routed.settingsBackTitle == StationL10n.text("屏幕与手机控制"), "return labels use the actual capability group")
+        routed.goBackSettings()
+        precondition(routed.settingsPage == .features && routed.page == .ai)
+        routed.page = .screen
+        precondition(!routed.performEscape(settings: false) && routed.page == .screen, "escape on a sidebar root stays")
+        routed.page = .commands
+        routed.commands.openPage(.editCommand)
+        precondition(routed.performEscape(settings: false) && routed.page == .commands, "escape leaves the command editor")
+        routed.showSettings(.connection)
+        routed.showSettings(.remoteRelay)
+        precondition(routed.performEscape(settings: true) && routed.settingsPage == .connection, "escape leaves remote setup for the page that opened it")
+        precondition(!routed.performEscape(settings: true) && routed.settingsPage == .connection, "escape on a settings root stays")
+        routed.dialog = .language
+        precondition(routed.performEscape(settings: true) && routed.dialog == nil && routed.settingsPage == .connection, "escape cancels a dialog before navigating")
         precondition(Set(PhoneFeatureGroup.allCases.flatMap(\.keys)) == Set(PhoneFeatureState.keys), "capability grouping keeps every feature")
         precondition(PhoneFeatureGroup.allCases.flatMap(\.keys).count == PhoneFeatureState.keys.count)
         let switches = PhoneFeatureState.adb((["0"] + Array(repeating: "1", count: PhoneFeatureState.keys.count)).joined(separator: "\n"))
@@ -89,6 +104,9 @@ struct ConnectionStatusTest {
                 localOnline: local, localExpected: wanted, remoteOnline: remote, remoteConfigured: configured, remoteChecking: checking)
         }
         precondition(presentation(local: false, wanted: false, remote: true, configured: true).summary == "运行中 · 远程", "remote-only service is fully available")
+        let directService = McpServicePresentation(paused: false, gatewayReady: true, listening: true,
+            localOnline: false, localExpected: false, remoteOnline: true, remoteConfigured: true, remoteChecking: false, directOnline: true)
+        precondition(directService.summary == "运行中 · 局域网" && directService.available, "an established LAN link is the path while adb is down")
         precondition(!presentation(local: true, wanted: true, remote: false, configured: false).needsAttention, "unused remote route is not a failure")
         precondition(presentation(local: true, wanted: true, remote: true, configured: true).summary == "运行中 · 本地与远程")
         precondition(presentation(local: true, wanted: true, remote: false, configured: true).needsAttention, "local success cannot mask a configured remote failure")
@@ -118,6 +136,8 @@ struct ConnectionStatusTest {
         let started = McpStatus("\(endpoint)\nAuthorization: Bearer test")
         precondition(started.listening && !started.remoteConnected && started.channel.isEmpty)
         let snapshot = McpStatus("{\"ready\":true,\"mode\":\"remote\",\"localOnline\":false,\"remoteOnline\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
+        let direct = McpStatus("{\"ready\":true,\"mode\":\"direct\",\"localOnline\":false,\"remoteOnline\":true,\"directOnline\":true,\"directListening\":true,\"lanEnabled\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
+        precondition(direct.channel == "direct" && direct.requestAvailable && direct.lanEnabled && direct.directOnline && !direct.localOnline!)
         precondition(snapshot.remoteConnected && snapshot.channel == "remote" && snapshot.localOnline == false)
         precondition(snapshot.endpoint == endpoint && snapshot.token == "test")
         let offline = McpStatus("{\"ready\":true,\"mode\":\"offline\",\"localOnline\":false,\"remoteOnline\":false}")
@@ -187,7 +207,88 @@ struct ConnectionStatusTest {
         await findPhoneStopPollingTest()
         await findPhoneTest()
         await remoteControlsTest()
+        sidebarContentSelectionTest()
         print("ConnectionStatusTest ok")
+    }
+
+    static func workstationPresentationTest() {
+        func connection(local: String? = nil, direct: Bool = false, remote: Bool = false,
+                        checking: Bool = false, paused: Bool = false, expected: Bool = false) -> WorkstationConnection {
+            WorkstationConnection(paused: paused, local: local, direct: direct, remote: remote,
+                                  checking: false, remoteChecking: checking, remoteExpected: expected)
+        }
+        let lan = connection(direct: true)
+        precondition(lan.phase == .online && lan.routes == ["局域网"])
+        precondition(connection(local: "USB", direct: true, remote: true).routes == ["USB", "局域网", "远程"])
+        precondition(connection(remote: true).phase == .online)
+        precondition(connection(checking: true).phase == .checking)
+        precondition(connection(local: "无线连接", checking: true).routes == ["无线连接", "远程确认中"])
+        precondition(connection(direct: true, expected: true).routes == ["局域网", "远程未连接"])
+        precondition(connection().phase == .offline && connection().routes.isEmpty)
+        let paused = connection(local: "USB", direct: true, remote: true, paused: true)
+        precondition(paused.phase == .paused && paused.routes.isEmpty)
+
+        let root = FileShare.phoneHome
+        let directory: [String: Any] = ["path": root, "entries": [
+            ["name": "Pictures", "type": "directory"], ["name": "照片.png", "type": "file", "size": 28],
+            ["name": "Android", "type": "directory"], ["name": "../escape", "type": "file"]
+        ]]
+        let items = try! PhoneEntry.listing(directory, at: root)
+        precondition(items.map(\.name) == ["Pictures", "照片.png"] && items[0].directory && items[1].size == 28)
+        precondition((try? PhoneEntry.listing(["path": root], at: root)) == nil)
+        precondition((try? PhoneEntry.listing(directory, at: root + "/Pictures")) == nil)
+    }
+
+    static func activityReceiptsTest() {
+        let items: [[String: Any]] = [
+            ["id": "event", "action": "event.states", "result": "complete"],
+            ["id": "exchange", "action": "clipboard.exchange", "result": "complete"],
+            ["id": "notification", "action": "notification.poll", "result": "complete"],
+            ["id": "lookup", "action": "activity.list", "result": "complete"],
+            ["id": "open", "action": "screen.open", "result": "complete"],
+            ["id": "file", "action": "file.list", "result": "complete", "sourceKind": "ai", "source": "Codex"],
+            ["id": "edit", "action": "file.move", "result": "failed"],
+            ["id": "clipboard", "action": "clipboard.set", "result": "complete · 正文不入库"],
+            ["id": "future", "action": "feature.newaction", "result": "unknown"],
+            ["id": "missing-action"]
+        ]
+        let rows = items.compactMap(ActivityRow.receipt)
+        precondition(rows.map(\.id) == ["open", "file", "edit", "clipboard", "future"])
+        precondition(rows[1].sourceKind == "ai" && rows[1].source == "Codex")
+        precondition(rows[2].result == "failed" && rows[4].result == "unknown")
+    }
+
+    /// Sidebar selection changes the content, and a second Escape stays on its root.
+    @MainActor static func sidebarContentSelectionTest() {
+        let station = Station()
+        let sidebar: [StationPage] = [.overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands]
+        var seen: [StationPage] = []
+        for item in sidebar {
+            station.showWorkspace(item)
+            precondition(station.page == item && station.page.sidebarSection == item, "sidebar selection changes the workspace page")
+            seen.append(station.page)
+        }
+        precondition(seen == sidebar, "each sidebar item selects a different page")
+        station.commands.openPage(.editCommand)
+        precondition(station.page == .editCommand && station.page.sidebarSection == .commands)
+        precondition(station.performEscape(settings: false) && station.page == .commands, "escape leaves the editor for commands")
+        precondition(!station.performEscape(settings: false) && station.page == .commands, "a second escape stays on the commands page")
+        let settings: [StationPage] = [.connection, .features, .settingsGeneral, .about]
+        var seenSettings: [StationPage] = []
+        for item in settings {
+            station.showSettings(item)
+            precondition(station.settingsPage == item && station.settingsPage.settingsSection == item, "settings selection changes the settings page")
+            seenSettings.append(station.settingsPage)
+        }
+        precondition(seenSettings == settings, "each settings item selects a different page")
+        station.showSettings(.connection)
+        station.showSettings(.stationPair)
+        precondition(station.performEscape(settings: true) && station.settingsPage == .connection, "escape leaves pairing for connection")
+        precondition(!station.performEscape(settings: true) && station.settingsPage == .connection, "a second escape stays on connection")
+        station.showSettings(.features)
+        station.showSettings(.remotePermissions)
+        precondition(station.performEscape(settings: true) && station.settingsPage == .features, "escape leaves remote permissions for capabilities")
+        precondition(!station.performEscape(settings: true) && station.settingsPage == .features, "a second escape stays on capabilities")
     }
 
     @MainActor static func detailWindowShortcutTest() {
@@ -427,21 +528,27 @@ struct ConnectionStatusTest {
         expectForwarding(station.remoteControls.objectWillChange, 0, "closed surfaces do not redraw")
         station.panelVisible = true
         expectForwarding(station.remoteControls.objectWillChange, 1, "opening the panel subscribes immediately using new visibility")
-        expectForwarding(station.torch.objectWillChange, 1, "other main controls redraw too")
+        expectForwarding(station.torch.objectWillChange, 1, "other control-center sessions redraw too")
         station.panelVisible = false
-        expectForwarding(station.remoteControls.objectWillChange, 0, "closing the panel releases main subscriptions")
+        expectForwarding(station.remoteControls.objectWillChange, 0, "closing the panel releases its subscriptions")
+        station.workspaceOpen = true
+        expectForwarding(station.remoteControls.objectWillChange, 1, "overview forwards remote controls")
+        station.page = .photos
+        expectForwarding(station.remoteControls.objectWillChange, 0, "a page without that session drops it")
+        expectForwarding(station.link.objectWillChange, 1, "link stays subscribed on every open workspace page")
         station.settingsOpen = true
-        expectForwarding(station.remoteControls.objectWillChange, 1, "opening settings on Home subscribes")
-        station.page = .about
-        expectForwarding(station.remoteControls.objectWillChange, 0, "page changes remove the previous page subscriptions")
-        expectForwarding(station.login.objectWillChange, 1, "page changes subscribe to the destination page")
-        station.page = .main
-        expectForwarding(station.remoteControls.objectWillChange, 1, "returning to Home resumes live button labels")
+        expectForwarding(station.remoteControls.objectWillChange, 1, "settings general forwards remote controls")
+        expectForwarding(station.login.objectWillChange, 1, "settings general forwards login")
+        station.settingsPage = .about
+        expectForwarding(station.remoteControls.objectWillChange, 0, "about drops remote controls")
+        expectForwarding(station.login.objectWillChange, 1, "about keeps login")
         station.panelVisible = true
         station.panelVisible = false
-        expectForwarding(station.remoteControls.objectWillChange, 1, "closing the panel keeps the settings window live")
+        expectForwarding(station.login.objectWillChange, 1, "closing the panel keeps the other windows")
+        station.workspaceOpen = false
+        expectForwarding(station.login.objectWillChange, 1, "closing the workspace keeps settings")
         station.settingsOpen = false
-        expectForwarding(station.remoteControls.objectWillChange, 0, "closing the last surface releases subscriptions")
+        expectForwarding(station.login.objectWillChange, 0, "closing the last surface releases subscriptions")
         observation.cancel()
     }
 

@@ -53,7 +53,9 @@ public final class FeaturesActivity extends StationActivity {
             LinearLayout local = ui.card();
             ui.groupTitle(local, "本地无线调试");
             add(local, StationFeatures.MICROPHONE);
-            ui.paragraph(local, "Mac 应用使用这支麦克风时开始收音，释放后停止。");
+            ui.paragraph(local, "Mac 应用使用这支麦克风时开始收音，释放后停止。这是增强模式。");
+            ui.linkRow(local, R.drawable.ic_status_mic, "在这台手机上开始收音", view -> startActivity(new Intent(this, AppMicrophoneActivity.class)));
+            ui.paragraph(local, "标准模式在手机上点开始，经局域网把声音送给已配对的电脑。没有记住的电脑时不会假装已经送出。");
         }
         LinearLayout access = ui.card();
         ui.linkRow(access, R.drawable.ic_status_permission, "远程访问范围", v -> startActivity(RemotePermissionsActivity.intent(this, "")));

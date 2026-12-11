@@ -397,8 +397,62 @@ final class McpProtocol {
             }
             return files.deleteDirectory(required(args, "path"), recursive.boolValue());
         }
+        if ("station_trash_list".equals(name)) {
+            return files.trashList();
+        }
+        if ("station_trash_put".equals(name)) {
+            return files.trashPut(required(args, "path"));
+        }
+        if ("station_trash_restore".equals(name)) {
+            return files.trashRestore(required(args, "id"));
+        }
+        if ("station_trash_purge".equals(name)) {
+            return files.trashPurge(required(args, "id"), requiredBool(args, "confirm"));
+        }
         if ("station_storage_summary".equals(name)) {
             return files.summary();
+        }
+        if ("station_storage_scan".equals(name)) {
+            return files.storageScan();
+        }
+        if ("station_storage_clean".equals(name)) {
+            return files.storageClean(optional(args, "action"), optional(args, "mode"),
+                    boolOrFalse(args, "confirm"), stringList(args, "packages"), optional(args, "id"));
+        }
+        if ("station_media_albums".equals(name)) {
+            return files.mediaAlbums();
+        }
+        if ("station_media_items".equals(name)) {
+            return files.mediaItems(optional(args, "album"));
+        }
+        if ("station_media_thumbnail".equals(name)) {
+            return files.mediaThumbnail(required(args, "path"));
+        }
+        if ("station_media_delete".equals(name)) {
+            return files.mediaDelete(required(args, "path"));
+        }
+        if ("station_apps_list".equals(name)) {
+            return files.appsList();
+        }
+        if ("station_apps_uninstall".equals(name)) {
+            if ("status".equals(optional(args, "action"))) {
+                return files.appsStatus(required(args, "id"));
+            }
+            return files.appsUninstall(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
+        }
+        if ("station_apps_set_enabled".equals(name)) {
+            return files.appsSetEnabled(required(args, "package"), requiredBool(args, "enabled"),
+                    optional(args, "mode"), boolOrFalse(args, "confirm"));
+        }
+        if ("station_activity_list".equals(name)) {
+            return ActivityLog.list(ActivityLog.receiptRoot, optional(args, "id"));
+        }
+        if ("station_camera_sources".equals(name)) {
+            return CameraCatalog.sources();
+        }
+        if ("station_camera_snapshot".equals(name)) {
+            return CameraCatalog.snapshot(required(args, "source"), boolOrFalse(args, "confirm"),
+                    optional(args, "sourceKind"), optional(args, "sourceName"));
         }
         if ("station_device_status".equals(name)) {
             return host(host).status();
@@ -627,12 +681,86 @@ final class McpProtocol {
                         .put("recursive", Json.obj()
                                 .put("type", "boolean")
                                 .put("description", "true 时删除其中的文件和子目录。")))));
+        tools.add(tool("station_trash_list",
+                "只读列出共享存储回收站。不需要 Shizuku，标准模式和增强模式都能用。目录是内部存储根下的 .phonestation-trash，计入存储。超过 30 天的项标 expired，这次列出不删除。",
+                true, false, schema(new String[0], Json.obj())));
+        tools.add(tool("station_trash_put",
+                "把一个普通文件或目录移进回收站，返回回收项编号 id。不需要 Shizuku，标准模式和增强模式都能用。不浏览 Android/data、Android/obb 或其他应用私有目录。",
+                false, true, schema(new String[] {"path"}, Json.obj().put("path", text("文件或目录。")))));
+        tools.add(tool("station_trash_restore",
+                "按回收项编号恢复。目标路径已存在时拒绝，不覆盖。返回同一编号。不需要 Shizuku，标准模式和增强模式都能用。",
+                false, false, schema(new String[] {"id"}, Json.obj().put("id", text("trash_put 或 trash_list 返回的编号。")))));
+        tools.add(tool("station_trash_purge",
+                "按回收项编号彻底删除。confirm 必须为 true，否则不删除。返回同一编号。不需要 Shizuku，标准模式和增强模式都能用。",
+                false, true, schema(new String[] {"id", "confirm"}, Json.obj()
+                        .put("id", text("回收项编号。"))
+                        .put("confirm", bool("必须为 true。")))));
         tools.add(tool(
                 "station_storage_summary",
                 "内部存储的剩余空间，以及截图、相机、下载、文档、电影、录音这几个目录各占多少。单个目录最多看 20000 项，超出时 truncated 为 true。",
                 true,
                 false,
                 schema(new String[0], Json.obj())));
+        tools.add(tool(
+                "station_storage_scan",
+                "只读扫描共享存储。返回应用、照片、视频、音频、文档、缓存、其他的大小，以及缓存、大文件、旧安装包、重复文件和较大视频的建议。Android/data 和 Android/obb 只报大小，不返回里面的路径。不需要 Shizuku，标准模式和增强模式都能用。不删除任何文件。",
+                true,
+                false,
+                schema(new String[0], Json.obj())));
+        tools.add(tool(
+                "station_storage_clean",
+                "只清缓存，不读缓存内容。action 为 preview 时列出将要清理的应用，不删除。execute 必须 confirm 为 true，并且 packages 是这次预览里的应用，返回回执 id。status 按 id 查询回执。标准模式只清本应用缓存，不需要 Shizuku。增强模式才经 Shizuku 清其他应用缓存。缓存清理不能撤销。没有一键全清。",
+                false,
+                true,
+                schema(new String[0], Json.obj()
+                        .put("action", text("preview、execute 或 status。"))
+                        .put("mode", text("standard 或 enhanced。"))
+                        .put("confirm", bool("execute 时必须为 true。"))
+                        .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
+                        .put("id", text("status 要查的回执编号。")))));
+        tools.add(tool("station_media_albums",
+                "只读列出共享存储里的照片和视频相册。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
+                true, false, schema(new String[0], Json.obj())));
+        tools.add(tool("station_media_items",
+                "只读按时间列出一个相册里的照片和视频。album 省略时是全部。不需要 Shizuku，标准模式和增强模式都能用。",
+                true, false, schema(new String[0], Json.obj().put("album", text("相册 id，all 或相对目录。")))));
+        tools.add(tool("station_media_thumbnail",
+                "由手机生成一张 PNG 缩略图。解不了原图时返回抽样图，decoded 为 false。不读取 Android/data。不需要 Shizuku。",
+                true, false, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
+        tools.add(tool("station_media_delete",
+                "把一张照片或一个视频移入回收站，不永久删除。返回回收项编号 id。不需要 Shizuku，标准模式和增强模式都能用。",
+                false, true, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
+        tools.add(tool("station_apps_list",
+                "只读列出应用的名称、包名、是否系统应用、安装包大小和图标。用量统计拿不到时 lastUsed 为空。不需要 Shizuku。",
+                true, false, schema(new String[0], Json.obj())));
+        tools.add(tool("station_apps_uninstall",
+                "卸载一个非系统应用。confirm 必须为 true。标准模式只打开系统卸载确认，不需要 Shizuku。增强模式才静默卸载。返回回执 id。action 为 status 时按 id 查询，不卸载。",
+                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
+                        .put("package", text("应用包名。"))
+                        .put("mode", text("standard 或 enhanced。"))
+                        .put("confirm", bool("必须为 true。"))
+                        .put("action", text("status 时只查询回执。"))
+                        .put("id", text("回执编号。")))));
+        tools.add(tool("station_apps_set_enabled",
+                "增强模式经 Shizuku 停用或启用一个非系统应用。标准模式拒绝。系统应用只读。confirm 必须为 true。返回回执 id。不读取应用私有数据。",
+                false, true, schema(new String[] {"package", "enabled", "confirm"}, Json.obj()
+                        .put("package", text("应用包名。"))
+                        .put("enabled", bool("true 启用，false 停用。"))
+                        .put("mode", text("必须是 enhanced。"))
+                        .put("confirm", bool("必须为 true。")))));
+        tools.add(tool("station_activity_list",
+                "只读列出已有回执。来源是人、Mac 名或 AI 客户端名。剪贴板正文和通知正文不入库。带 id 时只查这一张，不重新执行。不需要 Shizuku。",
+                true, false, schema(new String[0], Json.obj().put("id", text("回执编号。省略则列出最近的记录。")))));
+        tools.add(tool("station_camera_sources",
+                "只读列出应用内摄像头。标准模式使用 CameraManager，要在手机上确认。增强模式的 scrcpy 摄像头源未验证。不提供系统虚拟摄像头。实时画面复用屏幕桥，不绕过 FLAG_SECURE。",
+                true, false, schema(new String[0], Json.obj())));
+        tools.add(tool("station_camera_snapshot",
+                "在手机确认后请求拍一张。confirm 为 false 时拒绝。拍摄结果的目标目录是 Pictures/手机工位。这一步在没有真机拍照时 saved 为 false，并返回回执编号。不需要 Shizuku。",
+                false, false, schema(new String[] {"source", "confirm"}, Json.obj()
+                        .put("source", text("back 或 front。"))
+                        .put("confirm", bool("手机确认后才为 true。"))
+                        .put("sourceKind", text("person、mac 或 ai。"))
+                        .put("sourceName", text("来源名称。")))));
         tools.add(tool(
                 "station_device_status",
                 "只读：连接类型、电量、是否在充电、响铃模式、Wi-Fi 是否连着、USB 调试和无线调试开关、息屏时间和充电时常亮，以及剩余空间。不读 Wi-Fi 名字。",
@@ -842,6 +970,29 @@ final class McpProtocol {
             return null;
         }
         return value;
+    }
+
+    private static boolean boolOrFalse(Json args, String key) {
+        Json value = args.get(key);
+        if (value == null || value.isNull()) {
+            return false;
+        }
+        return value.boolValue();
+    }
+
+    private static java.util.List<String> stringList(Json args, String key) {
+        Json value = args.get(key);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (value == null || value.isNull()) {
+            return names;
+        }
+        if (!value.isArray()) {
+            throw new IllegalArgumentException(key + " 要是数组");
+        }
+        for (Json item : value.array()) {
+            names.add(item.string());
+        }
+        return names;
     }
 
     private static boolean requiredBool(Json args, String key) {

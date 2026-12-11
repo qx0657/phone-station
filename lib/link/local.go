@@ -98,6 +98,22 @@ func (s *LocalSession) Mux() *Link {
 	return s.mux
 }
 
+// ReadRaw is one websocket binary payload. Microphone audio uses this after the handshake.
+func (s *LocalSession) ReadRaw() ([]byte, error) {
+	if s == nil || s.io == nil {
+		return nil, errors.New("ended")
+	}
+	return s.io.readData()
+}
+
+// WriteRaw sends one websocket binary payload without turning it into a link call.
+func (s *LocalSession) WriteRaw(payload []byte) error {
+	if s == nil || s.io == nil || s.Ended() {
+		return errors.New("ended")
+	}
+	return s.io.writeData(payload)
+}
+
 // Send queues one channel-0 message and writes the frames the mux pulls.
 func (s *LocalSession) Send(payload []byte) error {
 	if s.Ended() {

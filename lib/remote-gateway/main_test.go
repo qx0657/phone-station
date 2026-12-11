@@ -227,6 +227,29 @@ func TestBusyRelayCannotDelayLocalFailureOrOverwriteHealth(t *testing.T) {
 	}
 }
 
+func TestDirectRouteBeatsRelayWhenLocalIsDown(t *testing.T) {
+	s := health{remoteOnline: true, directOnline: true}
+	s.selectMode(false)
+	if s.mode != "direct" {
+		t.Fatalf("mode %s", s.mode)
+	}
+	s.localOnline = true
+	s.selectMode(false)
+	if s.mode != "local" {
+		t.Fatalf("adb local %s", s.mode)
+	}
+	s = health{localOnline: true, remoteOnline: true, directOnline: true, mode: "direct"}
+	s.selectMode(false)
+	if s.mode != "local" {
+		t.Fatalf("adb restored %s", s.mode)
+	}
+	s = health{remoteOnline: true}
+	s.selectMode(false)
+	if s.mode != "remote" {
+		t.Fatalf("relay %s", s.mode)
+	}
+}
+
 func TestRecoveryRequiresConsecutiveSamples(t *testing.T) {
 	s := health{mode: "remote", remoteForFailure: true, localOnline: true, remoteOnline: true,
 		localRTT: 20 * time.Millisecond, remoteRTT: 100 * time.Millisecond, lastModeChange: time.Now().Add(-4 * time.Second)}

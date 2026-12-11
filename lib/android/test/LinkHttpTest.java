@@ -100,12 +100,19 @@ final class LinkHttpTest {
                 }
                 byte[] note = "hello phone".getBytes(StandardCharsets.UTF_8);
                 session.share("note.txt", note);
-                byte[] saved = Files.readAllBytes(home.resolve("files").resolve("Download").resolve("note.txt"));
+                byte[] saved = Files.readAllBytes(home.resolve("files").resolve("Download").resolve("手机工位").resolve("note.txt"));
                 if (!java.util.Arrays.equals(saved, note)) {
                     throw new AssertionError("share bytes");
                 }
+                byte[] wide = new byte[160 * 1024];
+                java.util.Arrays.fill(wide, (byte) 'w');
+                session.share("wide.bin", wide);
+                byte[] wideSaved = Files.readAllBytes(home.resolve("files").resolve("Download").resolve("手机工位").resolve("wide.bin"));
+                if (!java.util.Arrays.equals(wideSaved, wide)) {
+                    throw new AssertionError("wide share");
+                }
                 LocalLink.Result stat = session.call("dddddddddddddddddddddddddddddddd", "file.stat",
-                        "{\"path\":\"Download/note.txt\"}".getBytes(StandardCharsets.UTF_8));
+                        "{\"path\":\"Download/手机工位/note.txt\"}".getBytes(StandardCharsets.UTF_8));
                 String statText = stat.body == null ? "" : new String(stat.body, StandardCharsets.UTF_8);
                 if (!"complete".equals(stat.state) || statText.contains("unknown_tool") || !statText.contains("note.txt")) {
                     throw new AssertionError("file.stat " + stat.state + " " + statText);
@@ -164,7 +171,7 @@ final class LinkHttpTest {
                     }
                     tools++;
                 }
-                if (tools < 18) {
+                if (tools < 34) {
                     throw new AssertionError("tools " + tools);
                 }
                 int marked = presence.get();
@@ -176,7 +183,7 @@ final class LinkHttpTest {
                 marked = presence.get();
                 port.remoteCall("meta.ping", ping);
                 byte[] remoteStat = port.remoteCall("file.stat",
-                        "{\"path\":\"Download/note.txt\"}".getBytes(StandardCharsets.UTF_8));
+                        "{\"path\":\"Download/手机工位/note.txt\"}".getBytes(StandardCharsets.UTF_8));
                 McpProtocol.Reply relay = McpProtocol.handle(
                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", "Bearer token", "token",
                         new FileOps(home.resolve("files")), host, "test");

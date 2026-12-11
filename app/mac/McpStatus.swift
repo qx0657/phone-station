@@ -8,7 +8,8 @@ struct McpServicePresentation {
     let available: Bool
 
     init(paused: Bool, gatewayReady: Bool, listening: Bool, localOnline: Bool,
-         localExpected: Bool, remoteOnline: Bool, remoteConfigured: Bool?, remoteChecking: Bool, closed: Bool = false) {
+         localExpected: Bool, remoteOnline: Bool, remoteConfigured: Bool?, remoteChecking: Bool, closed: Bool = false,
+         directOnline: Bool = false) {
         available = !paused && !closed && gatewayReady && listening
         if paused {
             summary = "已暂停"
@@ -32,7 +33,9 @@ struct McpServicePresentation {
                 summary = "部分可用 · " + missing.joined(separator: "、")
                 detail = "可继续使用已连通的通道；在连接设置中查看未连通的接入。"
             } else {
-                summary = "运行中 · " + (localOnline && remoteOnline ? "本地与远程" : remoteOnline ? "远程" : "本地")
+                let route = localOnline && remoteOnline ? "本地与远程"
+                    : (directOnline && !localOnline ? "局域网" : (remoteOnline ? "远程" : "本地"))
+                summary = "运行中 · " + route
                 detail = "服务已可用，具体能力仍需手机选择与权限就绪。"
             }
         } else {
@@ -54,6 +57,10 @@ struct McpStatus {
     let remoteConfigured: Bool?
     let remoteChecking: Bool
     let phonePaused: Bool
+    let lanEnabled: Bool
+    let directOnline: Bool
+    let directListening: Bool
+    let directNote: String
 
     let listening: Bool
     let requestAvailable: Bool
@@ -63,8 +70,9 @@ struct McpStatus {
            let value = try? JSONDecoder().decode(Snapshot.self, from: data) {
             let paused = value.ready && (value.phonePaused ?? false)
             let remoteVerified = !paused && value.remoteOnline && (value.remoteVerified ?? true)
+            let directReady = value.mode == "direct" && (value.directOnline ?? false)
             let available = !paused && value.ready && ((value.mode == "local" && value.localOnline)
-                || (value.mode == "remote" && remoteVerified))
+                || (value.mode == "remote" && remoteVerified) || directReady)
             // A busy relay can lose freshness without losing its actual route.
             let dispatchable = !paused && (available || (value.ready && value.mode == "remote" && value.remoteOnline && value.remoteChecking == true))
             gatewayReady = value.ready
@@ -78,18 +86,26 @@ struct McpStatus {
             remoteChecking = !paused && value.ready && (value.remoteChecking ?? false)
             phonePaused = paused
             localOnline = value.ready ? (!paused && value.localOnline) : nil
+            lanEnabled = value.lanEnabled ?? false
+            directOnline = !paused && value.ready && (value.directOnline ?? false)
+            directListening = !paused && value.ready && (value.directListening ?? false)
+            directNote = value.directNote ?? ""
             return
         }
         localOnline = nil
         remoteConfigured = nil
         remoteChecking = false
         phonePaused = false
+        lanEnabled = false
+        directOnline = false
+        directListening = false
+        directNote = ""
         gatewayReady = output.contains("http://")
         let lines = output.split(separator: "\n").map(String.init)
         let fields = lines.first { $0.hasPrefix("channel=") }?.split(separator: " ") ?? []
         let channel = fields.first.map { String($0.dropFirst("channel=".count)) } ?? ""
         guard let endpoint = lines.first(where: { $0.hasPrefix("http://") }),
-              channel.isEmpty || channel == "local" || channel == "remote" else {
+              channel.isEmpty || channel == "local" || channel == "remote" || channel == "direct" else {
             self.endpoint = ""
             token = ""
             self.channel = ""
@@ -118,5 +134,9 @@ struct McpStatus {
         var remoteVerified: Bool?
         var remoteChecking: Bool?
         var phonePaused: Bool?
+        var lanEnabled: Bool?
+        var directOnline: Bool?
+        var directListening: Bool?
+        var directNote: String?
     }
 }

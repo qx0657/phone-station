@@ -77,9 +77,9 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
                 guard !Task.isCancelled else { return }
                 self.showWindow()
                 let timeout = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    try? await Task.sleep(nanoseconds: 60_000_000_000)
                     guard !Task.isCancelled, let self, !self.receivedVideo else { return }
-                    self.stop(reason: "未收到画面；请检查手机 Shizuku 和中继版本。")
+                    self.stop(reason: "未收到画面。请在手机上允许这次投屏；增强模式还需 Shizuku，中继版本也要相符。")
                 }
                 defer { timeout.cancel() }
                 while !Task.isCancelled {

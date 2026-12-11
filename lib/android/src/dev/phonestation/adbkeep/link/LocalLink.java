@@ -1,5 +1,7 @@
 package dev.phonestation.adbkeep.link;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -56,6 +58,17 @@ public final class LocalLink {
     /** 把拖放的文件写到 Download。名字是一个文件名。 */
     public interface ShareWriter {
         void write(String name, byte[] body) throws Exception;
+
+        /** 为真时按窗口交字节，会话不再攒整份。 */
+        default boolean streaming() { return false; }
+
+        default void begin(String name, int size) throws Exception {}
+
+        default void chunk(byte[] data) throws Exception {}
+
+        default void finish() throws Exception {}
+
+        default void abort() {}
     }
 
     /** 一台设备的 deviceId 和 SPKI。签名方带 Signer，授权列表里的对端不带。 */
@@ -164,6 +177,60 @@ public final class LocalLink {
         }
     }
 
+    /** 手机主动连 Mac 的局域网监听。allow 是已配对的 Mac。 */
+        /** 麦克风流。握手之后只写二进制，不进入调用循环，也不登记成电脑上的那条调用会话。 */
+        public static Session openMic(Device self, List<Device> allow, String host, int port) throws Exception {
+            if (self == null || self.signer == null || host == null || port < 1 || port > 65535) {
+                throw new IllegalArgumentException("direct");
+            }
+            LocalWire wire = LocalWire.connect(host, port, "/v1/mic");
+            try {
+                Session session = handshake(wire, self, allow == null ? List.of() : allow, null, null);
+                wire.relax();
+                return session;
+            } catch (Exception error) {
+                wire.close();
+                throw error;
+            }
+        }
+
+        public static Session dialDirect(Device self, List<Device> allow, String host, int port,
+            LinkReceipts receipts, Call call) throws Exception {
+        if (self == null || self.signer == null || host == null || port < 1 || port > 65535) {
+            throw new IllegalArgumentException("direct");
+        }
+        if (receipts != null) {
+            receipts.ensureEvents(null);
+        }
+        LocalWire wire = LocalWire.connect(host, port);
+        try {
+            Session session = handshake(wire, self, allow == null ? List.of() : allow, receipts, null, call);
+            wire.relax();
+            session.start();
+            return session;
+        } catch (Exception error) {
+            wire.close();
+            throw error;
+        }
+    }
+
+    /** Mac 侧握手，供本机测试把手机拨号对上。正式监听在网关。 */
+    public static Session acceptDirect(Socket socket, Device self, List<Device> allow) throws Exception {
+        if (self == null || self.signer == null || socket == null) {
+            throw new IllegalArgumentException("direct");
+        }
+        LocalWire wire = LocalWire.accept(socket);
+        try {
+            Session session = macHandshakeAny(wire, self, allow == null ? List.of() : allow);
+            wire.relax();
+            session.start();
+            return session;
+        } catch (Exception error) {
+            wire.close();
+            throw error;
+        }
+    }
+
     public static Session dial(Device self, Device phone, String host, int port) throws Exception {
         if (self == null || self.signer == null || phone == null) {
             throw new IllegalArgumentException("mac");
@@ -254,8 +321,10 @@ public final class LocalLink {
         private volatile java.util.function.Consumer<String> relayInvite;
         private String shareName;
         private int shareSize = -1;
+        private int shareGot;
         private int shareExpect;
         private int shareChannel;
+        private ByteArrayOutputStream shareBuffer;
         private final ArrayBlockingQueue<byte[]> offerReply = new ArrayBlockingQueue<>(1);
         private volatile boolean ready;
         private volatile boolean ended;
@@ -286,6 +355,10 @@ public final class LocalLink {
             this.sessionKey = Long.toHexString(SESSIONS.incrementAndGet());
             this.checkPeer = checkPeer;
             this.ready = true;
+        }
+
+        public boolean live() {
+            return !ended;
         }
 
         public boolean ready() {
@@ -345,7 +418,7 @@ public final class LocalLink {
             return new Result(msg.state, body);
         }
 
-        /** 把一份文件经数据帧送到手机的 Download。超过初始窗口的文件拒绝。 */
+        /** 把一份文件经数据帧送到手机的 Download。超过一个窗口的文件会等对方确认后再送下一段。 */
         public void share(String name, byte[] body) throws Exception {
             if (!fromMac) {
                 throw new IllegalStateException("mac");
@@ -362,41 +435,103 @@ public final class LocalLink {
             sendFile(name, body, offerReply);
         }
 
+        /** 按已知长度从输入流送出，不把整份文件放进内存。 */
+        public void offer(String name, InputStream input, int size) throws Exception {
+            if (fromMac) {
+                throw new IllegalStateException("phone");
+            }
+            offerReply.clear();
+            sendStream(name, input, size, offerReply);
+        }
+
         public void setShareWriter(ShareWriter writer) {
             shareWriter = writer;
         }
 
         private void sendFile(String name, byte[] body, ArrayBlockingQueue<byte[]> replies) throws Exception {
+            byte[] data = body == null ? new byte[0] : body;
+            sendStream(name, new ByteArrayInputStream(data), data.length, replies);
+        }
+
+        private void sendStream(String name, InputStream input, int size, ArrayBlockingQueue<byte[]> replies) throws Exception {
             if (ended) {
                 throw new IllegalStateException("ended");
             }
-            byte[] data = body == null ? new byte[0] : body.clone();
-            if (data.length > 128 * 1024 || !shareName(name)) {
+            if (input == null || size < 0 || !shareName(name)) {
                 throw new IllegalArgumentException("share");
             }
             SharePaths.phoneDownload(name);
             int channel = shareChannel;
             shareChannel += 2;
             ensureSeal();
-            writeMessage(Msg.share(name, data.length, channel));
+            writeMessage(Msg.share(name, size, channel));
             synchronized (ioLock) {
                 engine.open(channel);
-                int offset = 0;
-                do {
-                    int next = Math.min(data.length, offset + LinkFrame.MAIN_PAYLOAD);
-                    boolean last = next == data.length;
-                    engine.send(LinkFlow.PRIORITY_FILE, new LinkEngine.Frame(
-                            LinkFrame.KIND_DATA, last ? 0x02 : 0x04, peer, channel, 0,
-                            Arrays.copyOfRange(data, offset, next)));
-                    flushLocked();
-                    offset = next;
-                } while (offset < data.length);
+                flushLocked();
             }
-            byte[] raw = await(replies, "shared", 5);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            int offset = 0;
+            while (offset < size || size == 0) {
+                boolean sent = false;
+                synchronized (ioLock) {
+                    if (ended) {
+                        throw new IllegalStateException("ended");
+                    }
+                    int credit = size == 0 ? 1 : engine.sendCredit(channel);
+                    if (credit > 0) {
+                        int n = size == 0 ? 0 : Math.min(size - offset, credit);
+                        byte[] window = new byte[n];
+                        int filled = 0;
+                        while (filled < n) {
+                            int count = input.read(window, filled, n - filled);
+                            if (count < 0) {
+                                throw new IllegalStateException("share");
+                            }
+                            filled += count;
+                        }
+                        boolean last = size == 0 || offset + n == size;
+                        writeShareWindow(channel, window, last);
+                        flushLocked();
+                        offset += n;
+                        sent = true;
+                    }
+                }
+                if (size == 0 || offset >= size) {
+                    break;
+                }
+                if (sent) {
+                    continue;
+                }
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("share");
+                }
+                synchronized (ioLock) {
+                    ioLock.wait(200);
+                }
+            }
+            byte[] raw = await(replies, "shared", 20);
             Msg msg = Msg.parse(raw);
-            if (!"shared".equals(msg.type) || !name.equals(msg.name) || msg.size == null || msg.size != data.length) {
+            if (!"shared".equals(msg.type) || !name.equals(msg.name) || msg.size == null || msg.size != size) {
                 throw new IllegalStateException("share " + new String(raw, StandardCharsets.UTF_8));
             }
+        }
+
+        /** 一个窗口。最后一片才带结束标志；前面的窗口用 0，流保持打开。必须已持有 ioLock。 */
+        private void writeShareWindow(int channel, byte[] window, boolean endStream) {
+            int length = window.length;
+            int cursor = 0;
+            do {
+                int next = Math.min(length, cursor + LinkFrame.MAIN_PAYLOAD);
+                boolean lastPiece = next == length;
+                int flags = lastPiece ? (endStream ? 0x02 : 0) : 0x04;
+                byte[] piece = length == 0 ? new byte[0] : Arrays.copyOfRange(window, cursor, next);
+                engine.send(LinkFlow.PRIORITY_FILE, new LinkEngine.Frame(
+                        LinkFrame.KIND_DATA, flags, peer, channel, 0, piece));
+                if (length == 0 || next == length) {
+                    break;
+                }
+                cursor = next;
+            } while (true);
         }
 
         /** 订阅随这次会话。立即回复里的补发和 reset 留在 nextEvent。 */
@@ -441,6 +576,13 @@ public final class LocalLink {
                 return new Event(msg.type, msg.topic, msg.op, msg.state, msg.cursor, body);
             }
             return null;
+        }
+
+        public void writeRaw(byte[] payload) throws IOException {
+            if (ended || payload == null) {
+                throw new IOException("ended");
+            }
+            wire.writeData(payload);
         }
 
         @Override
@@ -503,6 +645,7 @@ public final class LocalLink {
                             }
                         }
                         flushLocked();
+                        ioLock.notifyAll();
                     }
                     for (byte[] copy : inbound) {
                         dispatch(copy);
@@ -606,9 +749,10 @@ public final class LocalLink {
         }
 
         private void beginShare(Msg msg) {
+            boolean mine = false;
             try {
                 if (shareWriter == null || msg.name == null || msg.size == null || msg.channel == null
-                        || msg.size < 0 || msg.size > 128 * 1024 || msg.channel < 7 || msg.channel > 63
+                        || msg.size < 0 || msg.channel < 7 || msg.channel > 63
                         || !shareName(msg.name) || shareName != null) {
                     throw new IllegalArgumentException("share");
                 }
@@ -616,8 +760,20 @@ public final class LocalLink {
                 shareName = msg.name;
                 shareSize = msg.size;
                 shareExpect = msg.channel;
-            } catch (RuntimeException error) {
-                shareName = null;
+                shareGot = 0;
+                shareBuffer = shareWriter.streaming() ? null : new ByteArrayOutputStream();
+                mine = true;
+                if (shareWriter.streaming()) {
+                    shareWriter.begin(msg.name, msg.size);
+                }
+            } catch (Exception error) {
+                if (mine) {
+                    ShareWriter writer = shareWriter;
+                    clearShare();
+                    if (writer != null) {
+                        writer.abort();
+                    }
+                }
                 replyShare(Msg.shareError());
             }
         }
@@ -626,19 +782,50 @@ public final class LocalLink {
             if (shareName == null || channel != shareExpect) {
                 return;
             }
-            String name = shareName;
-            int size = shareSize;
-            shareName = null;
             byte[] data = body == null ? new byte[0] : body;
             try {
-                if (data.length != size) {
+                if ((long) shareGot + data.length > shareSize) {
                     throw new IllegalArgumentException("share");
                 }
-                shareWriter.write(name, data);
+                if (data.length > 0) {
+                    if (shareWriter.streaming()) {
+                        shareWriter.chunk(data);
+                    } else {
+                        shareBuffer.write(data);
+                    }
+                }
+                shareGot += data.length;
+                if (data.length > 0) {
+                    engine.consume(channel, data.length);
+                }
+                if (shareGot != shareSize) {
+                    return;
+                }
+                String name = shareName;
+                int size = shareSize;
+                if (shareWriter.streaming()) {
+                    shareWriter.finish();
+                } else {
+                    shareWriter.write(name, shareBuffer.toByteArray());
+                }
+                clearShare();
                 replyShare(Msg.shared(name, size));
             } catch (Exception error) {
+                ShareWriter writer = shareWriter;
+                clearShare();
+                if (writer != null) {
+                    writer.abort();
+                }
                 replyShare(Msg.shareError());
             }
+        }
+
+        private void clearShare() {
+            shareName = null;
+            shareSize = -1;
+            shareGot = 0;
+            shareExpect = 0;
+            shareBuffer = null;
         }
 
         private void replyShare(byte[] message) {
@@ -843,6 +1030,10 @@ public final class LocalLink {
     }
 
     private static Session macHandshake(LocalWire wire, Device self, Device phone) throws Exception {
+        return macHandshakeAny(wire, self, List.of(phone));
+    }
+
+    private static Session macHandshakeAny(LocalWire wire, Device self, List<Device> allow) throws Exception {
         byte[] nonce = new byte[32];
         new SecureRandom().nextBytes(nonce);
         writeControl(wire, Msg.macHello(self.id, nonce));
@@ -853,8 +1044,18 @@ public final class LocalLink {
         if (!hello.isPhoneHello()) {
             throw new IllegalArgumentException("rejected");
         }
-        if (!Arrays.equals(hello.deviceId, phone.id)
-                || !LinkAuth.verify(phone.spki, LinkAuth.localMessage(self.id, nonce, hello.deviceId), hello.sig)) {
+        Device phone = null;
+        for (Device item : allow) {
+            if (item != null && Arrays.equals(hello.deviceId, item.id)) {
+                phone = item;
+                break;
+            }
+        }
+        if (phone == null) {
+            writeControl(wire, Msg.error("unknown_device"));
+            throw new IllegalArgumentException("unknown_device");
+        }
+        if (!LinkAuth.verify(phone.spki, LinkAuth.localMessage(self.id, nonce, hello.deviceId), hello.sig)) {
             throw new IllegalArgumentException("bad_signature");
         }
         byte[] sig = self.signer.sign(LinkAuth.localMessage(hello.deviceId, hello.nonce, self.id));

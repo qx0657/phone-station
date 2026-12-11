@@ -25,7 +25,7 @@ final class MicrophoneAudio: MicrophoneAudioBridge {
     }
 
     static let requiredDriverVersion: Int32 = 2
-    private static let uid = "com.qx0657.phonestation.microphone"
+    private nonisolated static let uid = "com.qx0657.phonestation.microphone"
     private nonisolated static let pcmProperty: AudioObjectPropertySelector = 0x70736d31 // 'psm1'
     private static let readersProperty: AudioObjectPropertySelector = 0x70736d72 // 'psmr'
     private static let versionProperty: AudioObjectPropertySelector = 0x70736d76 // 'psmv'
@@ -124,6 +124,17 @@ final class MicrophoneAudio: MicrophoneAudioBridge {
         guard next != state else { return }
         state = next
         onChange(next)
+    }
+
+    nonisolated static func virtualDevice() -> AudioObjectID {
+        var name = Self.uid as CFString
+        var translate = address(kAudioHardwarePropertyTranslateUIDToDevice)
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let result = withUnsafePointer(to: &name) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &translate, UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+        }
+        return result == noErr ? id : AudioObjectID(kAudioObjectUnknown)
     }
 
     nonisolated static func write(_ bytes: Data, to id: AudioObjectID) -> Bool {

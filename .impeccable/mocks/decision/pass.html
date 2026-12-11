@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&family=Azeret+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1440px; height: 900px; overflow: hidden; background: #EFEFEC; color: #111; font: 400 22px/1.2 "Noto Sans SC", sans-serif; }
+  .bar { height: 64px; display: flex; align-items: center; padding: 0 28px; gap: 10px; }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; background: #111; opacity: .25; display: block; }
+  .wrap { display: grid; grid-template-columns: 200px 1fr; height: 836px; }
+  nav { padding: 24px 28px; }
+  nav div { padding: 10px 0; opacity: .5; }
+  nav .on { opacity: 1; }
+  main { display: grid; grid-template-columns: 1.2fr .8fr .8fr; gap: 16px; padding: 24px 28px; align-content: start; }
+  section { background: #F7F7F4; padding: 24px; min-height: 140px; }
+  .k { opacity: .5; font-size: 22px; }
+  .v { font: 500 40px/1.2 "Azeret Mono", monospace; margin-top: 16px; }
+  .bad .v { color: #8F2D22; font-family: "Noto Sans SC", sans-serif; font-size: 28px; }
+</style>
+</head>
+<body>
+  <div class="bar"><i></i><i></i><i></i><span>手机工位</span></div>
+  <div class="wrap">
+    <nav><div class="on">概览</div><div>屏幕</div><div>文件</div><div>照片</div><div>应用</div><div>清理</div><div>外设</div></nav>
+    <main>
+      <section><div class="k">设备</div><div class="v">PGT-AN20</div></section>
+      <section><div class="k">电量</div><div class="v">82%</div></section>
+      <section><div class="k">存储</div><div class="v">186 GB</div></section>
+      <section class="bad"><div class="k">需要处理</div><div class="v">Shizuku 未启动</div></section>
+      <section><div class="k">动作</div><div class="v">投屏</div></section>
+      <section><div class="k">连接</div><div class="v">无线</div></section>
+    </main>
+  </div>
+</body>
+</html>

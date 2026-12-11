@@ -50,13 +50,21 @@ type config struct {
 	RemoteURL      string `json:"remoteUrl"`
 	RemotePin      string `json:"remotePin"`
 	RemoteRevision string `json:"remoteRevision,omitempty"`
+	// LanEnabled is the user's choice. It stays false until they turn the switch on.
+	LanEnabled bool `json:"lanEnabled,omitempty"`
 }
 
 type health struct {
-	mu               sync.RWMutex
-	mode             string
-	localOnline      bool
-	remoteOnline     bool
+	mu           sync.RWMutex
+	mode         string
+	localOnline  bool
+	remoteOnline bool
+	// directOnline is a paired phone connected to the Mac LAN listener.
+	// It is preferred over the relay only while adb local is down. The listener stays off until the user enables it.
+	directOnline     bool
+	directListening  bool
+	directAddrs      string
+	directNote       string
 	localRTT         time.Duration
 	remoteRTT        time.Duration
 	localSlowSamples int
@@ -100,6 +108,21 @@ type gateway struct {
 	relayMu                    sync.Mutex
 	relaySession               *link.LocalSession
 	relayKey                   string
+	directMu                   sync.Mutex
+	directRunning              bool
+	directSession              *link.LocalSession
+	directCall                 func(context.Context, string, string, []byte) (string, []byte, error)
+	micMu                      sync.Mutex
+	micSubs                    []chan []byte
+	lanAddresses               func() []net.IP
+	lanIdentity                func() (link.Identity, error)
+	lanPeers                   func() ([]link.PeerKey, error)
+	lanStart                   func([]net.IP, link.Identity, []link.PeerKey) (int, error)
+	lanStop                    func()
+	lanAdvertise               func(int, string) (func(), error)
+	lanUnadvertise             func()
+	lanWake                    chan struct{}
+	writeConfig                func(config) error
 }
 
 // One bounded queue shared by App, CLI, and health probes. FIFO within each priority.
@@ -252,6 +275,12 @@ func main() {
 		err = linkProbeCall()
 	case "link-exchange":
 		err = linkExchange()
+	case "lan":
+		if len(os.Args) != 3 || (os.Args[2] != "on" && os.Args[2] != "off") {
+			err = errors.New("lan on|off")
+		} else {
+			err = setLanCommand(os.Args[2] == "on")
+		}
 	case "link-query":
 		if len(os.Args) != 3 {
 			err = errors.New("query")
@@ -316,7 +345,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "phone-relay-gateway clients <create|list|revoke> | configure|profile|validate-endpoint <https-address>|local-token|clear-local|unpair|invite-phone|link-call|link-query <op>|start|serve|status|status-json|status-safe|credentials|call|remote-call")
+	fmt.Fprintln(os.Stderr, "phone-relay-gateway clients <create|list|revoke> | configure|profile|validate-endpoint <https-address>|local-token|clear-local|unpair|invite-phone|link-call|link-query <op>|lan on|off|start|serve|status|status-json|status-safe|credentials|call|remote-call")
 }
 
 // Uses the daemon's remote-only route, without opening adb or printing credentials.
@@ -788,6 +817,7 @@ func serve() error {
 		return err
 	}
 	g := &gateway{linkLocal: true, relayLink: true}
+	go g.watchLan()
 	server := &http.Server{
 		Addr:              listenAddress,
 		Handler:           g,
@@ -846,6 +876,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/__screen/") {
 		g.screen(w, r, value)
+		return
+	}
+	if r.URL.Path == "/__lan" {
+		g.setLan(w, r, value)
+		return
+	}
+	if r.URL.Path == "/__mic" {
+		g.mic(w, r, value)
 		return
 	}
 	if (r.URL.Path == "/__status" || r.URL.Path == "/__events" || r.URL.Path == "/__usage") && r.Method == http.MethodGet {
@@ -939,6 +977,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch mode {
 	case "local":
 		g.proxyLocal(r.Context(), w, body, value)
+	case "direct":
+		g.proxyDirect(r.Context(), w, body)
 	case "remote":
 		g.proxyRemote(r.Context(), w, body, value)
 	default:
@@ -1118,11 +1158,13 @@ func (state *health) selectMode(localSample bool) {
 	previous := state.mode
 	if state.localOnline && !state.remoteOnline {
 		state.mode = "local"
+	} else if !state.localOnline && state.directOnline {
+		state.mode = "direct"
 	} else if state.remoteOnline && !state.localOnline {
 		state.mode = "remote"
 		state.remoteForFailure = true
 	} else if state.localOnline && state.remoteOnline {
-		if state.mode == "" || state.mode == "offline" {
+		if state.mode == "" || state.mode == "offline" || state.mode == "direct" {
 			state.mode = "local"
 		}
 		if state.mode == "local" && localSample {
@@ -1387,7 +1429,11 @@ func safeToReplay(body []byte) bool {
 			"station_file_access_policy", "station_storage_summary", "station_device_status", "station_shell_status", "station_notification_status", "station_notification_icon",
 			"station_file_list", "station_file_stat", "station_file_read_text", "station_file_read_bytes",
 			"station_file_search", "station_file_search_text",
-			"device_list", "device_status", "files_list", "files_stat", "files_read", "files_grep", "clipboard_read", "task_status":
+			"device_list", "device_status", "files_list", "files_stat", "files_read", "files_grep", "clipboard_read", "task_status",
+			"station_storage_scan", "storage_scan", "station_trash_list", "trash_list",
+			"station_media_albums", "media_albums", "station_media_items", "media_items",
+			"station_media_thumbnail", "media_thumbnail", "station_apps_list", "apps_list",
+			"station_activity_list", "activity_list", "station_camera_sources", "camera_sources":
 			return true
 		}
 	}
@@ -1621,6 +1667,11 @@ type statusReply struct {
 	RemoteVerified   bool   `json:"remoteVerified"`
 	RemoteChecking   bool   `json:"remoteChecking"`
 	PhonePaused      bool   `json:"phonePaused,omitempty"`
+	LanEnabled       bool   `json:"lanEnabled"`
+	DirectOnline     bool   `json:"directOnline"`
+	DirectListening  bool   `json:"directListening"`
+	DirectAddrs      string `json:"directAddrs,omitempty"`
+	DirectNote       string `json:"directNote,omitempty"`
 	LocalRTTMs       int64  `json:"localRttMs"`
 	RemoteRTTMs      int64  `json:"remoteRttMs"`
 	Endpoint         string `json:"endpoint,omitempty"`
@@ -1641,13 +1692,16 @@ func (g *gateway) snapshot(value config) statusReply {
 	if s.phonePaused {
 		return statusReply{
 			Ready: value.GatewayToken != "", Mode: "offline",
-			RemoteConfigured: configured, PhonePaused: true,
+			RemoteConfigured: configured, PhonePaused: true, LanEnabled: value.LanEnabled,
+			DirectListening: s.directListening, DirectAddrs: s.directAddrs, DirectNote: s.directNote,
 		}
 	}
 	verified := s.remoteOnline && (s.remoteCheckedAt.IsZero() || time.Since(s.remoteCheckedAt) <= remoteFresh)
 	return statusReply{
 		Ready: value.GatewayToken != "", Mode: s.mode,
 		LocalOnline: s.localOnline, RemoteOnline: s.remoteOnline,
+		LanEnabled: value.LanEnabled, DirectOnline: s.directOnline,
+		DirectListening: s.directListening, DirectAddrs: s.directAddrs, DirectNote: s.directNote,
 		RemoteConfigured: configured, RemoteVerified: configured && verified,
 		RemoteChecking: configured && (s.remoteCheckedAt.IsZero() || (s.remoteBusy && !verified)),
 		LocalRTTMs:     durationMs(s.localRTT), RemoteRTTMs: durationMs(s.remoteRTT),

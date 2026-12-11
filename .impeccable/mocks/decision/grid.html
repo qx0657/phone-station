@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1440px; height: 900px; overflow: hidden; background: #F7F7F5; color: #111; font: 400 22px/1 "Noto Sans SC", sans-serif; }
+  .sheet { position: absolute; inset: 0; background-image: linear-gradient(#E3E5EA 1px, transparent 1px), linear-gradient(90deg, #E3E5EA 1px, transparent 1px); background-size: 80px 80px; }
+  nav { position: absolute; top: 80px; left: 80px; }
+  nav div { height: 80px; display: flex; align-items: center; opacity: .45; }
+  nav .on { opacity: 1; }
+  main { position: absolute; left: 400px; top: 80px; }
+  h1 { font: 500 72px/80px "Noto Sans SC", sans-serif; margin: 0; height: 160px; }
+  .line { height: 80px; display: flex; align-items: center; gap: 80px; }
+</style>
+</head>
+<body>
+  <div class="sheet"></div>
+  <nav><div class="on">概览</div><div>屏幕</div><div>文件</div><div>照片</div><div>应用</div><div>清理</div><div>外设</div></nav>
+  <main>
+    <h1>PGT-AN20</h1>
+    <div class="line"><span>已连接</span><span>82%</span><span>186 / 256 GB</span></div>
+    <div class="line"><span>投屏</span><span>截图</span><span>录屏</span><span>传文件</span></div>
+    <div class="line">Shizuku 未启动 · 处理</div>
+  </main>
+</body>
+</html>

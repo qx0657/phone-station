@@ -6,15 +6,8 @@ struct McpPage: View {
     var body: some View {
         StationPageScroll(maxHeight: 640) {
             VStack(alignment: .leading, spacing: 0) {
-                StationRows.subpageHeader(StationL10n.text("MCP 服务"), backTitle: station.backPageTitle) { station.goBack() }
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label(StationL10n.text(station.mcpPresentation.summary), systemImage: station.mcpPresentation.available ? "checkmark.circle" : "pause.circle")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(station.mcpPresentation.needsAttention ? StationPalette.caution : station.mcpPresentation.available ? StationPalette.connected : .secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(StationL10n.text(station.mcpPresentation.detail)).font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                         if !station.mcp.listening && !station.isPhonePaused {
                             Button(StationL10n.text("连接 MCP 服务")) { station.mcp.start() }
                                 .buttonStyle(.borderedProminent).disabled(station.feedback.activity != nil || station.mcp.remoteChecking)
@@ -33,8 +26,9 @@ struct McpPage: View {
                             StationRows.navigationRow(StationL10n.text("屏幕与手机控制"), symbol: "display", detail: StationL10n.text("投屏、截屏、录屏、亮屏与灯光")) { station.openFeatures(.screen) }
                         }.elevatedGroup()
                     }
+                    ActivityList(station: station, model: station.activity)
                     StationRows.navigationRow(StationL10n.text("连接设置"), symbol: "network", detail: StationL10n.text("管理本地与远程接入，查看连接检查")) {
-                        station.page = .connection
+                        station.showSettings(.connection)
                     }.elevatedGroup()
                     DisclosureGroup(StationL10n.text("MCP 接入信息与服务操作")) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -57,7 +51,7 @@ struct McpPage: View {
                             }
                         }.padding(.top, 8)
                     }.font(.subheadline)
-                }.padding(.horizontal, 16).padding(.bottom, 16)
+                }.padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 20)
             }
         }
     }

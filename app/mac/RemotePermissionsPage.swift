@@ -23,7 +23,7 @@ struct RemotePermissionsPage: View {
     private var legacyPage: Bool { station.remoteControls.reading != nil && !modernPage }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StationRows.subpageHeader(StationL10n.text("远程访问范围"), backTitle: station.backPageTitle) { station.goBack() }
+            StationBackHeader(station: station, title: StationL10n.text("远程访问范围"), settings: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(StationL10n.text(summary)).font(.subheadline)
@@ -53,7 +53,7 @@ struct RemotePermissionsPage: View {
                     }
                     Button(StationL10n.text("重新检查授权")) { station.remoteControls.refresh() }.buttonStyle(.borderless)
                     if !station.mcp.requestAvailable {
-                        Button(StationL10n.text("查看 MCP 服务")) { station.page = .mcp }.buttonStyle(.bordered)
+                        Button(StationL10n.text("打开 AI 接入")) { station.showWorkspace(.ai) }.buttonStyle(.bordered)
                     }
                     Text(StationL10n.text("授权后会重新检查状态。安装、命令、截屏等操作需重新点击，不会自动补执行。"))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
