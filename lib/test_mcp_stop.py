@@ -42,7 +42,8 @@ if os.environ['CASE'] == 'cleanup-failed': sys.exit(1)
 ''')
             for file in (adb, gateway): file.chmod(0o700)
             events = root / 'events'
-            env = dict(os.environ, TEST_ADB=str(adb), CASE=case, EVENTS=str(events))
+            env = dict(os.environ, TEST_ADB=str(adb), CASE=case, EVENTS=str(events),
+                       PHONE_STATION_STOP_POLLS='2', PHONE_STATION_STOP_STEP='0.02')
             result = subprocess.run(['/bin/zsh', str(root / 'scripts/mcp.sh'), 'stop'], env=env, text=True, capture_output=True, timeout=8)
             recorded = events.read_text() if events.exists() else ''
             return result, recorded

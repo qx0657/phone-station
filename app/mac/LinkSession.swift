@@ -101,6 +101,7 @@ final class LinkSession: ObservableObject {
     private var idleTask: Task<Void, Never>?
     private var recheckTask: Task<Void, Never>?
     var idleLivenessNanoseconds: UInt64 = 15_000_000_000
+    var reconnectDelayScale: Double = 1 { didSet { decision.delayScale = reconnectDelayScale } }
     private let shellAlive: @Sendable (String) -> Bool
     private let connectCommand: @Sendable () -> CommandResult
     private let featureShell: @Sendable (String) -> String

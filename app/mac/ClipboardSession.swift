@@ -40,6 +40,8 @@ final class ClipboardSession: ObservableObject {
     private var showing = false
     private var requestStarted: TimeInterval?
     private var slowAfter: TimeInterval = 6
+    private let textRpcTimeout: TimeInterval
+    private let textSlowAfter: TimeInterval
     private var nextPoll: TimeInterval = 0
     private let readLocal: () -> ClipboardLocalState
     private let writeLocal: (String) -> Void
@@ -53,12 +55,16 @@ final class ClipboardSession: ObservableObject {
     init(startTimer: Bool = true, readLocal: (() -> ClipboardLocalState)? = nil,
          writeLocal: ((String) -> Void)? = nil, readImage: ((Int) -> Data?)? = nil,
          rpc: ((String, String, String, [String: Any]) async throws -> Data)? = nil,
-         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         rpcTimeout: TimeInterval = 8, slowAfterThreshold: TimeInterval = 6) {
         self.readLocal = readLocal ?? Self.readPasteboard
         self.writeLocal = writeLocal ?? Self.writePasteboard
         self.readImage = readImage ?? Self.readPasteboardImage
         self.rpc = rpc
         self.clock = clock
+        self.textRpcTimeout = rpcTimeout
+        self.textSlowAfter = slowAfterThreshold
+        self.slowAfter = slowAfterThreshold
         if startTimer {
             let timer = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
@@ -259,13 +265,13 @@ final class ClipboardSession: ObservableObject {
     private func call(_ endpoint: String, _ token: String, _ name: String, _ arguments: [String: Any]) async throws -> Data {
         requestStarted = nil
         checking = false
-        slowAfter = arguments["macImage"] == nil ? 6 : 25
+        slowAfter = arguments["macImage"] == nil ? textSlowAfter : 25
         if let rpc {
             requestStarted = clock()
             return try await rpc(endpoint, token, name, arguments)
         }
         return try await ClipboardRPC.call(endpoint: endpoint, token: token, name: name, arguments: arguments,
-            timeout: arguments["macImage"] == nil ? 8 : 30, onStart: {
+            timeout: arguments["macImage"] == nil ? textRpcTimeout : 30, onStart: {
                 let valid = await MainActor.run {
                     guard let current = self.route(), current.0 == endpoint, current.1 == token else { return false }
                     guard !self.permissionBlocked() else { return false }

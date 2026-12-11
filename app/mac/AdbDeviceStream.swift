@@ -51,13 +51,19 @@ final class AdbDeviceStream {
     var onFrame: (String) -> Void = { _ in }
     var onDisconnect: () -> Void = {}
     private let endpoint: Endpoint
+    private let handshakeTimeoutNs: UInt64
+    private let retryDelayNs: UInt64
     private var connection: NWConnection?
     private var retry: Task<Void, Never>?
     private var handshake: Task<Void, Never>?
     private var decoder = Frames()
     private var running = false
 
-    init(endpoint: Endpoint) { self.endpoint = endpoint }
+    init(endpoint: Endpoint, handshakeTimeoutNs: UInt64 = 3_000_000_000, retryDelayNs: UInt64 = 1_000_000_000) {
+        self.endpoint = endpoint
+        self.handshakeTimeoutNs = handshakeTimeoutNs
+        self.retryDelayNs = retryDelayNs
+    }
 
     func start() {
         guard !running else { return }
@@ -97,8 +103,8 @@ final class AdbDeviceStream {
                 }
             }
         }
-        handshake = Task { [weak self, weak socket] in
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+        handshake = Task { [weak self, weak socket, handshakeTimeoutNs] in
+            do { try await Task.sleep(nanoseconds: handshakeTimeoutNs) } catch { return }
             if let socket { self?.disconnected(socket) }
         }
         socket.start(queue: .main)
@@ -127,8 +133,8 @@ final class AdbDeviceStream {
         socket.cancel()
         onDisconnect()
         guard running else { return }
-        retry = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+        retry = Task { [weak self, retryDelayNs] in
+            do { try await Task.sleep(nanoseconds: retryDelayNs) } catch { return }
             self?.connect()
         }
     }

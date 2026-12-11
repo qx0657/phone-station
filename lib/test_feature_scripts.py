@@ -37,16 +37,17 @@ class FeatureScriptsTest(unittest.TestCase):
             recorder.write_text('import os, signal, time\nfrom pathlib import Path\n'
                                 'if signal.getsignal(signal.SIGINT) == signal.SIG_IGN: raise SystemExit(12)\n'
                                 'def finish(signum, frame):\n'
-                                '    time.sleep(0.1)\n'
+                                '    time.sleep(0.05)\n'
                                 '    Path(os.environ["TEST_FINALIZED"]).write_text("finalized")\n'
                                 '    raise SystemExit(0)\n'
                                 'signal.signal(signal.SIGINT, finish)\n'
                                 'Path(os.environ["TEST_FLAGS_FILE"]).write_text("0\\n1\\n")\n'
-                                'while True: time.sleep(0.1)\n')
+                                'while True: time.sleep(0.02)\n')
             command = 'source "$1"; ADB="$2"; SERIAL=phone; run_station_screen "$3" "$4"'
             result = subprocess.run(["zsh", "-e", "-c", command, "test", str(ROOT / "lib/common.sh"),
                                      str(adb), sys.executable, str(recorder)],
-                                    env=dict(os.environ, TEST_FLAGS_FILE=str(flags), TEST_FINALIZED=str(base / "finalized")),
+                                    env=dict(os.environ, TEST_FLAGS_FILE=str(flags), TEST_FINALIZED=str(base / "finalized"),
+                                             PHONE_STATION_SCREEN_POLL_SEC="0.05", PHONE_STATION_SCREEN_GRACE_STEP="0.02"),
                                     text=True, capture_output=True, timeout=8)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((base / "finalized").read_text(), "finalized")
@@ -65,11 +66,13 @@ class FeatureScriptsTest(unittest.TestCase):
                                 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
                                 'Path(os.environ["TEST_PID"]).write_text(str(os.getpid()))\n'
                                 'Path(os.environ["TEST_FLAGS_FILE"]).write_text("0\\n1\\n")\n'
-                                'while True: time.sleep(0.1)\n')
+                                'while True: time.sleep(0.02)\n')
             command = 'source "$1"; ADB="$2"; SERIAL=phone; run_station_screen "$3" "$4"'
             result = subprocess.run(["zsh", "-e", "-c", command, "test", str(ROOT / "lib/common.sh"),
                                      str(adb), sys.executable, str(recorder)],
-                                    env=dict(os.environ, TEST_FLAGS_FILE=str(flags), TEST_PID=str(base / "pid")),
+                                    env=dict(os.environ, TEST_FLAGS_FILE=str(flags), TEST_PID=str(base / "pid"),
+                                             PHONE_STATION_SCREEN_POLL_SEC="0.05", PHONE_STATION_SCREEN_GRACE_STEP="0.02",
+                                             PHONE_STATION_SCREEN_INT_STEPS="5", PHONE_STATION_SCREEN_TERM_STEPS="3"),
                                     text=True, capture_output=True, timeout=15)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("请检查录像文件是否完整", result.stderr)
@@ -116,7 +119,7 @@ class FeatureScriptsTest(unittest.TestCase):
             self.assertNotIn("scrcpy", native.stdout)
             fallback = subprocess.run(["zsh", "-e", "-c", 'source "$1"; ADB="$2"; SERIAL=phone; launch_screen "$3"',
                                        "test", str(ROOT / "lib/common.sh"), str(adb), str(scrcpy)],
-                                      env=dict(os.environ, TEST_FLAGS_FILE=str(flags)),
+                                      env=dict(os.environ, TEST_FLAGS_FILE=str(flags), PHONE_STATION_SCREEN_POLL_SEC="0.05"),
                                       text=True, capture_output=True, timeout=8)
             self.assertEqual(fallback.returncode, 0, fallback.stderr)
             self.assertIn("scrcpy", fallback.stdout)

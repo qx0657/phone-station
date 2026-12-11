@@ -302,7 +302,9 @@ if [[ ${1:-} == stop ]]; then
     exit 1
   fi
   stopped=0
-  for _ in {1..10}; do
+  stop_polls=${PHONE_STATION_STOP_POLLS:-10}
+  stop_step=${PHONE_STATION_STOP_STEP:-0.2}
+  for ((stop_attempt = 1; stop_attempt <= stop_polls; stop_attempt++)); do
     if ! flags=$(bounded_adb -s "$SERIAL" shell 'settings get global phonestation_mcp; settings get global phonestation_remote' 2>/dev/null); then
       break
     fi
@@ -315,7 +317,7 @@ if [[ ${1:-} == stop ]]; then
       stopped=1
       break
     fi
-    sleep 0.2
+    sleep "$stop_step"
   done
   if (( ! stopped )); then
     print -u2 -- "停止请求已接受，但服务退出结果未确认；保留本机通道状态，请核实手机后再查询。"

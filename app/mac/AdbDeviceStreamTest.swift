@@ -82,7 +82,8 @@ struct AdbDeviceStreamTest {
         let server = try TrackingServer()
         defer { server.stop() }
         await wait { server.port != nil }
-        let stream = AdbDeviceStream(endpoint: Endpoint(host: "127.0.0.1", port: server.port!))
+        let stream = AdbDeviceStream(endpoint: Endpoint(host: "127.0.0.1", port: server.port!),
+                                     handshakeTimeoutNs: 200_000_000, retryDelayNs: 60_000_000)
         var received: [String] = []
         var disconnected = 0
         stream.onFrame = { received.append($0) }
@@ -100,7 +101,7 @@ struct AdbDeviceStreamTest {
         await wait { received.last == "x" }
         stream.stop()
         await wait { server.closed >= 1 }
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await Task.sleep(nanoseconds: 180_000_000)
         precondition(server.requests.count == 2, "stop started another watcher")
         stream.start()
         await wait { server.requests.count == 3 }

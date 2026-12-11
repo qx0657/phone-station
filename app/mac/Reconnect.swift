@@ -12,6 +12,7 @@ struct ReconnectDecision {
 
     private(set) var holdOffline = false
     private(set) var isInFlight = false
+    var delayScale: Double = 1
     private var failures = 0
     private var nextAttempt = Date.distantPast
 
@@ -70,7 +71,7 @@ struct ReconnectDecision {
             nextAttempt = .distantPast
         } else {
             failures += 1
-            nextAttempt = now.addingTimeInterval(Self.retryDelay(failures: failures))
+            nextAttempt = now.addingTimeInterval(Self.retryDelay(failures: failures) * delayScale)
         }
     }
 }

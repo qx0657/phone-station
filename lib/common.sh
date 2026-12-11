@@ -104,6 +104,10 @@ launch_screen() {
 # Keep recording finalization intact when a phone-owned switch is revoked.
 run_station_screen() {
   local station_pid station_code=0 station_stop=0
+  local station_poll=${PHONE_STATION_SCREEN_POLL_SEC:-2}
+  local station_grace_step=${PHONE_STATION_SCREEN_GRACE_STEP:-0.2}
+  local station_int_steps=${PHONE_STATION_SCREEN_INT_STEPS:-25}
+  local station_term_steps=${PHONE_STATION_SCREEN_TERM_STEPS:-10}
   # Noninteractive shells ignore INT in background jobs. Reset it before exec
   # so scrcpy can install its normal graceful-stop handler.
   python3 -c 'import os, signal, sys
@@ -116,21 +120,21 @@ os.execvp(sys.argv[1], sys.argv[1:])' "$@" &
       kill -INT "$station_pid" 2>/dev/null || true
       break
     fi
-    sleep 2
+    sleep "$station_poll"
   done
   # A hung encoder must not keep a revoked screen session alive indefinitely.
   if kill -0 "$station_pid" 2>/dev/null; then
     local station_attempt
-    for station_attempt in {1..25}; do
+    for ((station_attempt = 1; station_attempt <= station_int_steps; station_attempt++)); do
       kill -0 "$station_pid" 2>/dev/null || break
-      sleep 0.2
+      sleep "$station_grace_step"
     done
     if kill -0 "$station_pid" 2>/dev/null; then
       print -u2 -- "录屏进程未响应正常停止，正在结束；请检查录像文件是否完整。"
       kill -TERM "$station_pid" 2>/dev/null || true
-      for station_attempt in {1..10}; do
+      for ((station_attempt = 1; station_attempt <= station_term_steps; station_attempt++)); do
         kill -0 "$station_pid" 2>/dev/null || break
-        sleep 0.2
+        sleep "$station_grace_step"
       done
       if kill -0 "$station_pid" 2>/dev/null; then kill -KILL "$station_pid" 2>/dev/null || true; fi
     fi

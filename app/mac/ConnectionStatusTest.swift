@@ -327,6 +327,7 @@ struct ConnectionStatusTest {
         let link = LinkSession(feedback: StationFeedback(), reader: { _ in
             LinkReading(name: "offline", detail: "", link: .offline, reconnectable: true)
         }, connectCommand: { attempts.connect() }, rememberedWirelessPeer: { true })
+        link.reconnectDelayScale = 0.02
         await link.probe(readingControls: false)
         for _ in 0..<300 where attempts.count < 2 {
             try? await Task.sleep(nanoseconds: 25_000_000)

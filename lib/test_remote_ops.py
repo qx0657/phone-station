@@ -270,6 +270,9 @@ case "$1" in
 esac
 ''')
                 pm.chmod(0o755)
+                sleep_stub = root / "sleep"
+                sleep_stub.write_text("#!/bin/sh\nexit 0\n")
+                sleep_stub.chmod(0o755)
                 script = ops.installer_script([{"size": 3, "package": "dev.test.app"}], str(job), str(inbox))
                 result = subprocess.run(["/bin/sh"], input=script, text=True, capture_output=True,
                                         env={"PATH": f"{root}:/usr/bin:/bin"}, timeout=8)
@@ -307,7 +310,7 @@ esac
                     file.chmod(0o755)
                 script = ops.installer_script([{"size": 3, "package": ops.PACKAGE}], str(job), str(inbox), open_app, "100")
                 run = subprocess.run(["/bin/sh"], input=script, text=True, capture_output=True,
-                                     env={"PATH": f"{root}:/usr/bin:/bin"}, timeout=8)
+                                     env={"PATH": f"{root}:/usr/bin:/bin", "PHONE_STATION_RECOVERY_POLLS": "3"}, timeout=8)
                 self.assertEqual(run.returncode, 0, run.stderr)  # Installation succeeded even if launching failed.
                 self.assertEqual((job / "exit_code").read_text().strip(), "0")
                 recovery = json.loads((job / "recovery.json").read_text())

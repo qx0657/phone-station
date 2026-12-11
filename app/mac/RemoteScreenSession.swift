@@ -38,6 +38,7 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
     private var awaitingRecording = false
     private var audioKnown = false
     private var requestedRecordingAt: Date?
+    var audioGraceInterval: TimeInterval = 2
     private var receivedVideo = false
     private var width = 1
     private var height = 1
@@ -259,7 +260,7 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
                 onReady()
             }
         } else if audio.isReadyForMoreMediaData { audio.enqueue(live) }
-        if awaitingRecording && isVideo && packet.keyFrame && (audioKnown || Date().timeIntervalSince(requestedRecordingAt ?? Date()) > 2) { try beginRecording(format: format, pts: packet.microseconds) }
+        if awaitingRecording && isVideo && packet.keyFrame && (audioKnown || Date().timeIntervalSince(requestedRecordingAt ?? Date()) > audioGraceInterval) { try beginRecording(format: format, pts: packet.microseconds) }
         if let writer, let base = recordOrigin {
             let input = isVideo ? videoInput : audioInput
             if let input, packet.microseconds >= base {

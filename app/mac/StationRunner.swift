@@ -43,6 +43,7 @@ enum StationRunner {
     }
 
     static func capture(_ executable: URL, _ arguments: [String], timeout: Int = 15,
+                        timeoutMs: Int? = nil, terminateGraceMs: Int = 2000,
                         input: Data? = nil) -> CommandResult {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
@@ -91,7 +92,7 @@ enum StationRunner {
         // before sending a group signal; never signal the app's own group.
         let pid = process.processIdentifier
         let isolatedGroup = getpgid(pid) == pid && pid != getpgrp()
-        let deadline = DispatchTime.now() + .seconds(timeout)
+        let deadline = DispatchTime.now() + .milliseconds(timeoutMs ?? timeout * 1000)
         if let input, let inputPipe {
             try? inputPipe.fileHandleForReading.close()
             let fd = inputPipe.fileHandleForWriting.fileDescriptor
@@ -109,7 +110,7 @@ enum StationRunner {
         }
         let timedOut = finished.wait(timeout: deadline) == .timedOut
         if timedOut {
-            terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+            terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished, graceMs: terminateGraceMs)
         }
         try? writer.close()
         let output = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
@@ -126,6 +127,9 @@ enum StationRunner {
         _ executable: URL,
         _ arguments: [String],
         timeout: Int = 15,
+        timeoutMs: Int? = nil,
+        cleanupGraceMs: Int? = nil,
+        terminateGraceMs: Int = 2000,
         maxBytes: Int = 65_536,
         stopWhen: (String) -> Bool
     ) -> CommandResult {
@@ -159,7 +163,8 @@ enum StationRunner {
         try? writeHandle.close()
         let pid = process.processIdentifier
         let isolatedGroup = getpgid(pid) == pid && pid != getpgrp()
-        let deadline = DispatchTime.now() + .seconds(timeout)
+        let effectiveTimeoutMs = timeoutMs ?? timeout * 1000
+        let deadline = DispatchTime.now() + .milliseconds(effectiveTimeoutMs)
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         var matched = false
@@ -197,8 +202,8 @@ enum StationRunner {
         }
         let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if matched {
-            let graceSeconds = max(1, min(timeout, 2))
-            let cleanupDeadline = max(deadline, DispatchTime.now() + .seconds(graceSeconds))
+            let graceMs = cleanupGraceMs ?? max(1000, min(effectiveTimeoutMs, 2000))
+            let cleanupDeadline = max(deadline, DispatchTime.now() + .milliseconds(graceMs))
             DispatchQueue.global(qos: .utility).async {
                 var discard = [UInt8](repeating: 0, count: 4096)
                 var closed = false
@@ -224,7 +229,7 @@ enum StationRunner {
                     }
                 }
                 if finished.wait(timeout: cleanupDeadline) == .timedOut {
-                    Self.terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+                    Self.terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished, graceMs: terminateGraceMs)
                 }
                 try? readHandle.close()
             }
@@ -234,19 +239,19 @@ enum StationRunner {
             try? readHandle.close()
             let timedOut = finished.wait(timeout: deadline) == .timedOut
             if timedOut {
-                terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+                terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished, graceMs: terminateGraceMs)
             }
             return CommandResult(code: timedOut ? -1 : process.terminationStatus, output: output, timedOut: timedOut)
         }
-        terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished)
+        terminate(process, pid: pid, isolatedGroup: isolatedGroup, finished: finished, graceMs: terminateGraceMs)
         try? readHandle.close()
         return CommandResult(code: -1, output: output, timedOut: true)
     }
 
-    private static func terminate(_ process: Process, pid: Int32, isolatedGroup: Bool, finished: DispatchSemaphore) {
+    private static func terminate(_ process: Process, pid: Int32, isolatedGroup: Bool, finished: DispatchSemaphore, graceMs: Int = 2000) {
         if isolatedGroup {
             kill(-pid, SIGTERM)
-            let grace = DispatchTime.now() + .seconds(2)
+            let grace = DispatchTime.now() + .milliseconds(graceMs)
             _ = finished.wait(timeout: grace)
             // The shell may exit before a TERM-resistant child. Continue
             // checking the group even after the leader has been reaped.
@@ -254,7 +259,7 @@ enum StationRunner {
             if kill(-pid, 0) == 0 { kill(-pid, SIGKILL) }
         } else {
             process.terminate()
-            if finished.wait(timeout: .now() + .seconds(2)) == .timedOut { kill(pid, SIGKILL) }
+            if finished.wait(timeout: .now() + .milliseconds(graceMs)) == .timedOut { kill(pid, SIGKILL) }
         }
         if process.isRunning {
             _ = finished.wait(timeout: .now() + .seconds(2))

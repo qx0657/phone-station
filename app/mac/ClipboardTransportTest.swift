@@ -26,7 +26,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == 'station_test_redirect_count' or self.path == '/redirected':
             value = {'redirected': Handler.redirected}
         elif name == 'station_device_status':
-            time.sleep(9)
+            time.sleep(0.75)
             value = {'health': {'issues': []}}
         else:
             if name == 'clipboard.exchange': Handler.exchanges += 1
@@ -69,26 +69,26 @@ server.serve_forever()
         var writes: [String] = []
         let clipboard = ClipboardSession(startTimer: false, readLocal: { local }, writeLocal: {
             writes.append($0); local.count += 1; local.clip = ClipboardClip(kind: "text", text: $0)
-        })
+        }, rpcTimeout: 0.4, slowAfterThreshold: 0.3)
         clipboard.route = { (endpoint, "fixture") }
         clipboard.refresh()
         await waitFor { clipboard.connected }
         var dispatched = false
         let diagnostic = Task {
             try await ClipboardRPC.call(endpoint: endpoint, token: "fixture", name: "station_device_status",
-                arguments: [:], timeout: 12, onStart: { await MainActor.run { dispatched = true } })
+                arguments: [:], timeout: 3, onStart: { await MainActor.run { dispatched = true } })
         }
         await waitFor { dispatched }
         clipboard.refresh()
-        try await Task.sleep(nanoseconds: 8_200_000_000)
+        try await Task.sleep(nanoseconds: 550_000_000)
         clipboard.refresh()
         precondition(clipboard.connected && !clipboard.checking && clipboard.summary == "自动双向同步",
-                     "eight seconds in the App queue must not consume HTTP timeout or disconnect clipboard")
+                     "queue wait past HTTP timeout must not consume HTTP timeout or disconnect clipboard")
         _ = try await diagnostic.value
         await waitFor { writes == ["fixture-new"] }
         precondition(clipboard.connected && clipboard.lastSyncDirection == "手机 → Mac",
                      "queued clipboard exchange must start after diagnostics and still deliver the new copy")
-        print("ClipboardTransportTest passed: 9-second queue wait, no false disconnect or HTTP timeout")
+        print("ClipboardTransportTest passed: queued past HTTP timeout, no false disconnect or HTTP timeout")
     }
     @MainActor static func waitFor(_ condition: () -> Bool) async {
         for _ in 0..<5000 {

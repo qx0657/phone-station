@@ -427,7 +427,7 @@ PGT-AN20 上也验证过：手机开着 VPN、页面显示 `172.19.0.1` 时，�
 
 ## 本机检查
 
-开发时运行 `./scripts/check.sh`，统一检查文档镜像、项目 Skill 入口、脚本语法、Python/Java/Go race/Swift 测试、真实中继 TLS 联合合约和 Mac 全量源码编译。依赖 Python 3.10+、zsh、Go 1.23+、JDK 17+ 和 macOS Command Line Tools；无 Android SDK 也可运行。其他平台用 `./scripts/check.sh --core`，明确排除 Swift。
+开发时运行 `./scripts/check.sh`，默认按 CPU 核数并发检查文档镜像、项目 Skill 入口、脚本语法、Python/Java/Go race/Swift 测试、真实中继 TLS 联合合约和 Mac 全量源码编译。依赖 Python 3.10+、zsh、Go 1.23+、JDK 17+ 和 macOS Command Line Tools；无 Android SDK 也可运行。其他平台用 `./scripts/check.sh --core`，明确排除 Swift。开发迭代中也可按需用 `--scope docs,go,python,java,mac`、`--changed` 或 `-j N` 缩小范围或调节并发，提交前与 CI 仍以默认全量检查为准。
 
 检查只使用临时产物与测试数据，不连接手机、不启动真实网关、不读发布签名。Android 资源和 APK 打包仍用 `lib/android/build.sh`；可安装 Mac 包用 `scripts/build-mac-app.sh`。CI 使用同一检查入口，范围及尚未覆盖的设计边界见 [验证说明](docs/validation.md)。
 

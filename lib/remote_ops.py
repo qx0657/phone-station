@@ -350,7 +350,7 @@ def recovery_script(open_app: bool, previous_pid: str, job_id: str) -> list[str]
                   "then activity_started=true; fi"]
     lines += ["stable=0", "last_pid=", "mcp_foreground=0", "process_changed=false", "recovery_state=failed",
               "proof_pid=0", "service_seen=false", "activity_seen=false",
-              "for n in $(seq 1 30); do",
+              "for n in $(seq 1 \"${PHONE_STATION_RECOVERY_POLLS:-30}\"); do",
               f"  pid=$(pidof {PACKAGE} | awk '{{print $1}}')",
               f"  mcp_foreground=$({service_probe_command()})",
               f"  if [ -n \"$pid\" ] && [ \"$pid\" != {shlex.quote(previous_pid)} ]; then process_changed=true; else process_changed=false; fi",

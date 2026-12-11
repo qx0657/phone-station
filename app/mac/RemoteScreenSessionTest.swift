@@ -77,12 +77,13 @@ import Foundation
         // A slow remote connection must not consume the audio metadata grace
         // period before the first video frame arrives.
         let delayedFile = dir.appendingPathComponent("delayed-audio.mp4"), delayed = RemoteScreenSession()
+        delayed.audioGraceInterval = 0.2
         var delayedDone = false, delayedSaved: URL?
         delayed.onRecordingEnded = { _, url in delayedDone = true; delayedSaved = url }
         try delayed.receive(packet(channel: 1, flags: 1 << 62, bytes: hex(json["videoConfig"] as! String)))
         try delayed.receive(ScreenPacket(Data([2]) + ScreenPacket.bigEndian(0x00616163, bytes: 4)))
         delayed.startRecording(delayedFile)
-        try await Task.sleep(nanoseconds: 2_100_000_000)
+        try await Task.sleep(nanoseconds: 260_000_000)
         let events = json["events"] as! [[String: Any]]
         let firstKey = events.first { ($0["channel"] as! Int) == 1 && ($0["key"] as! Bool) }!
         try delayed.receive(packet(channel: 1, flags: UInt64(firstKey["pts"] as! Int) | 1 << 61, bytes: hex(firstKey["hex"] as! String)))
