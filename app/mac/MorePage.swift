@@ -84,8 +84,6 @@ struct AboutPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button(StationL10n.text("打开项目说明")) { station.login.openGuide() }
                     .buttonStyle(.bordered)
-                Text(StationL10n.text("停止、撤销、权限、活动记录和安全相关操作不收费。买断和订阅的开关只改配置，现在没有拦截。"))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 28)
             .padding(.top, 4)

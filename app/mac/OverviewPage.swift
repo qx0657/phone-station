@@ -358,8 +358,6 @@ struct CleanupPage: View {
         StationPageScroll {
             VStack(alignment: .leading, spacing: 12) {
                 CleanupBrowser(station: station, model: station.phoneFiles)
-                Text(StationL10n.text(LicenseCatalog.note(.buyout)))
-                    .font(.caption).foregroundStyle(.secondary)
                 StationOperationFeedback(station: station)
             }
             .padding(.horizontal, 28)
@@ -717,8 +715,6 @@ struct PeripheralsPage: View {
                 Text(StationL10n.text(microphone.mode.detail)).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(StationL10n.text(LicenseCatalog.note(.buyout))).font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
     }
