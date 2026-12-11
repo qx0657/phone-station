@@ -124,12 +124,25 @@ struct OngoingTaskList: View {
         queue.items.filter { $0.state == .queued || $0.state == .sending }
     }
 
+    private var embeddedAway: Bool {
+        station.screen.isMirroring && station.screen.presentation == .embedded && station.page != .screen
+    }
+
     var body: some View {
-        if station.screen.isRecording || station.microphone.status == .receiving || !activeTransfers.isEmpty || (includesRinging && station.remoteControls.findingPhone) {
+        if station.screen.isRecording || station.microphone.status == .receiving || !activeTransfers.isEmpty || (includesRinging && station.remoteControls.findingPhone) || embeddedAway {
             VStack(alignment: .leading, spacing: 6) {
                 Text(StationL10n.text("正在进行")).font(.headline).accessibilityAddTraits(.isHeader)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     VStack(alignment: .leading, spacing: 8) {
+                        if embeddedAway {
+                            HStack(spacing: 8) {
+                                Image(systemName: "display").foregroundStyle(StationPalette.connected).frame(width: 18).accessibilityHidden(true)
+                                Text(StationL10n.text("页内投屏正在运行")).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button(StationL10n.text("查看画面")) { station.showWorkspace(.screen) }.buttonStyle(.bordered)
+                                Button(StationL10n.text("关闭投屏")) { station.screen.stopMirror() }.buttonStyle(.bordered)
+                            }
+                        }
                         if station.screen.isRecording {
                             labeledRow(station.screen.isStoppingRecording ? "保存中…" : "录屏",
                                        symbol: "record.circle", detail: recordingDuration) {

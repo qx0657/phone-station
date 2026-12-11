@@ -31,7 +31,7 @@ final class RecentFilesSession: ObservableObject {
             return (url, modified)
         }
         .sorted { $0.1 > $1.1 }
-        .prefix(8)
+        .prefix(20)
         .map { $0 }
         recentFiles = dated.map(\.0)
         recentModified = Dictionary(uniqueKeysWithValues: dated.map { ($0.0.path, $0.1) })
@@ -83,6 +83,25 @@ final class RecentFilesSession: ObservableObject {
 
     func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func open(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    func openCapturesFolder() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let pictures = home.appendingPathComponent("Pictures/scrcpy")
+        let movies = home.appendingPathComponent("Movies/scrcpy")
+        let folder: URL
+        if let newest = recentFiles.first {
+            folder = newest.deletingLastPathComponent()
+        } else if FileManager.default.fileExists(atPath: pictures.path) {
+            folder = pictures
+        } else {
+            folder = movies
+        }
+        NSWorkspace.shared.open(folder)
     }
 
     private func writeCopy(url: URL, png: Data?, path: String?, fileURL: String) {

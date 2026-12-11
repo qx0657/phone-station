@@ -75,11 +75,19 @@ struct ScreenFrameBuffer {
         buffer.append(data)
         var packets: [Data] = []
         while buffer.count >= 4 {
-            let count = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            let start = buffer.startIndex
+            let count = buffer[start..<(start + 4)].reduce(0) { ($0 << 8) | Int($1) }
             guard count > 0, count <= 4 * 1024 * 1024 else { throw ScreenProtocolError.invalid }
             guard buffer.count >= 4 + count else { break }
-            packets.append(buffer.subdata(in: 4..<(4 + count)))
+            let bodyStart = start + 4
+            let bodyEnd = bodyStart + count
+            packets.append(Data(buffer[bodyStart..<bodyEnd]))
             buffer.removeFirst(4 + count)
+            if buffer.isEmpty {
+                buffer = Data()
+            } else if buffer.startIndex > 65_536 {
+                buffer = Data(buffer)
+            }
         }
         return packets
     }

@@ -17,8 +17,15 @@ import Foundation
         do { _ = try ScreenPacket.nals(Data([0,0,1])); preconditionFailure("empty NAL accepted") } catch {}
         var framed = ScreenFrameBuffer()
         let one = Data([0, 0, 0, 5, 0]) + Data("h264".utf8)
-        let packets = try framed.append(one.prefix(3)) + framed.append(one.dropFirst(3))
-        precondition(packets.count == 1 && packets[0] == Data([0]) + Data("h264".utf8))
+        let two = Data([0, 0, 0, 5, 2, 0, 0, 0, 0])
+        let three = Data([0, 0, 0, 13]) + session
+        let packets = try framed.append(one.prefix(3))
+            + framed.append(one.dropFirst(3) + two + three.prefix(5))
+            + framed.append(three.dropFirst(5))
+        precondition(packets.count == 3
+            && packets[0] == Data([0]) + Data("h264".utf8)
+            && packets[1] == Data([2, 0, 0, 0, 0])
+            && packets[2] == session, "multi-packet slicing must respect non-zero Data startIndex")
         var bad = ScreenFrameBuffer()
         do { _ = try bad.append(Data([0, 0, 0, 0])); preconditionFailure("empty frame") } catch {}
         let touch = ScreenPacket.touch(action: 0, x: 20, y: 30, width: 720, height: 1600)

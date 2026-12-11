@@ -43,6 +43,7 @@ MAC_TESTS = {
     "PhoneRoster": ["PhoneRoster"],
     "FileShare": ["FileShare"],
     "ScreenRoute": ["ScreenRoute"],
+    "ScreenPresentation": ["StationState", "StationRunner", "UsageCounters", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
     "PhotoSignals": ["PhotoSignals"],
 }
 

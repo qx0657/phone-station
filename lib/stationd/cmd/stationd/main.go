@@ -140,6 +140,32 @@ func plist() {
 }
 
 func screen() {
+	fs := flag.NewFlagSet("screen", flag.ExitOnError)
+	serial := fs.String("serial", "", "adb device serial")
+	server := fs.String("server", "", "scrcpy-server 4.1 jar path")
+	adb := fs.String("adb", stationd.DefaultAdb(), "local adb server")
+	_ = fs.Parse(os.Args[2:])
+	if *serial != "" || *server != "" {
+		if *serial == "" || *server == "" {
+			fmt.Fprintln(os.Stderr, "用法: station screen -serial SERIAL -server PATH")
+			os.Exit(2)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		bridge, err := stationd.StartLocalScreen(ctx, stationd.LocalScreenOptions{
+			AdbAddr:    *adb,
+			Serial:     *serial,
+			ServerPath: *server,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "本地画面桥启动失败：%v\n", err)
+			os.Exit(2)
+		}
+		defer bridge.Close()
+		fmt.Println(bridge.Addr)
+		_ = bridge.Wait()
+		return
+	}
 	info, err := os.Stdin.Stat()
 	hasFrame := err == nil && info.Mode()&os.ModeCharDevice == 0
 	if stationd.RouteScreen(hasFrame) != "native" {

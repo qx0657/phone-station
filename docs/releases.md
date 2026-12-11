@@ -2,6 +2,12 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-11 Mac 68 屏幕页
+
+从 `main` 工作区（基线 `427145e`，含未提交修改）构建并安装 Mac 0.1.0 (68)。当时 `/Applications` 里的 Mac 67 已是另一份构建，所以先把 `CFBundleVersion` 从 67 改为 68，再执行 `scripts/build-mac-app.sh`。安装包大小 36,924,297 字节，整包摘要 `e7cd18b9ccfceffe622f5e5f5d57c06c467baf275201f77af4348a78a54c74fa` 与构建清单一致，严格深层签名验证通过。旧 Mac 67 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261211-124611-03d8cdef.zip`，归档前整包摘要与 Mac 67 的发布记录一致。
+
+屏幕页改动完成后 `scripts/check.sh` 已通过。构建号变更后又完整打包一次，退出码为 0。新 App 与随包网关都从 `/Applications/手机工位.app` 运行。网关为 ready，本地在线，远程已验证。替换后无线 adb 仍列出原来的设备，没有执行 `adb kill-server`。音频组件没有重装。Android 77 与中继 6 未安装、未改。屏幕页的页内画面、弹出、收回和真机操作没有在这次安装中点击验收。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-68/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-11-mac-68-屏幕页)
+
 ## 2026-12-11 Mac 67 活动记录
 
 从 `main` 工作区（基线 `bf5658a`）构建并安装 Mac 0.1.0 (67)。安装包大小 36,502,646 字节，整包摘要 `cf2622f0c09aa91bd749a623589e2c350801570b2346ef01e280430fffb29be2` 与构建清单一致，严格深层签名验证通过。旧 Mac 66 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261211-113803-927dc712.zip`。

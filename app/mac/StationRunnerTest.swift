@@ -86,6 +86,12 @@ import Darwin
         ) { $0.contains("READY\n") }
         precondition(timedOut.timedOut && Date().timeIntervalSince(timeoutStart) < 5, "captureUntil must enforce timeout")
 
+        // StationText.reason ignores normal INFO diagnostic lines such as scrcpy texture output.
+        precondition(StationText.reason("INFO: scrcpy 5.0.1\nINFO: Texture: 1312x2848", fallback: "投屏已结束。") == "投屏已结束。",
+                     "INFO diagnostic lines must not replace the fallback notice")
+        precondition(StationText.reason("INFO: Texture: 1312x2848\nERROR: Device disconnected", fallback: "投屏已结束。") == "ERROR: Device disconnected",
+                     "explicit error line should still be surfaced")
+
         print("StationRunnerTest ok")
     }
 }

@@ -194,29 +194,6 @@ struct DeskBattery: View {
     }
 }
 
-struct ScreenWorkspace: View {
-    @ObservedObject var station: Station
-
-    var body: some View {
-        StationPageScroll {
-            VStack(alignment: .leading, spacing: 16) {
-                ScreenActionRow(station: station)
-                if station.screen.isRecording {
-                    OngoingTaskList(station: station, queue: station.transfers)
-                }
-                Text(StationL10n.text("安全界面可能黑屏。界面会说明原因，不绕过保护。"))
-                    .font(.caption).foregroundStyle(.secondary)
-                FilesPage(station: station)
-                StationOperationFeedback(station: station)
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
-        }
-        .onAppear { station.files.refresh() }
-    }
-}
-
 struct TransferList: View {
     @ObservedObject var queue: TransferQueue
 

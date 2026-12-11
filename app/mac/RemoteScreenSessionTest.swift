@@ -18,15 +18,41 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("record.mp4"), session = RemoteScreenSession()
         var done = false, saved: URL?
+        var ended = false
         session.onRecordingEnded = { _, url in done = true; saved = url }
+        session.onEnded = { _, _ in ended = true }
+        session.ensureRendererView()
         try session.receive(packet(channel: 1, flags: 1 << 62, bytes: hex(json["videoConfig"] as! String)))
         try session.receive(packet(channel: 3, flags: 1 << 62, bytes: hex(json["audioConfig"] as! String)))
         session.startRecording(file)
-        for value in json["events"] as! [[String: Any]] {
+        var migrated = false
+        for (index, value) in (json["events"] as! [[String: Any]]).enumerated() {
             let flags = UInt64(value["pts"] as! Int) | ((value["key"] as! Bool) ? 1 << 61 : 0)
             try session.receive(packet(channel: UInt8(value["channel"] as! Int), flags: flags, bytes: hex(value["hex"] as! String)))
+            if index == 2 {
+                migrated = true
+                _ = NSApplication.shared
+                let hostA = NSView(frame: NSRect(x: 0, y: 0, width: 180, height: 400))
+                session.attachEmbeddedHost(hostA)
+                precondition(session.hostedRenderer?.superview === hostA, "embedded host owns the renderer")
+                let hostB = NSView(frame: hostA.frame)
+                session.detachEmbeddedHost(hostA)
+                precondition(session.hostedRenderer?.superview == nil, "leaving the page only detaches the host")
+                precondition(!session.hasEnded && !ended, "detaching a host does not end the session")
+                session.attachEmbeddedHost(hostB)
+                precondition(session.hostedRenderer?.superview === hostB, "returning to the page restores the renderer")
+                session.detachToWindow()
+                precondition(session.hostedRenderer?.window != nil, "detached renderer is in a window")
+                precondition(!session.hasEnded && !ended, "popping out does not end the session")
+                session.attachEmbeddedHost(hostA)
+                precondition(session.hostedRenderer?.window == nil, "attaching back releases the shell window")
+                precondition(session.hostedRenderer?.superview === hostA, "renderer returns to the page")
+                precondition(!session.hasEnded && !ended, "attaching back does not end the session")
+                session.detachEmbeddedHost(hostA)
+            }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+        precondition(migrated && !ended, "host migration during recording must not end the stream")
         session.stopRecording()
         let deadline = Date().addingTimeInterval(8)
         while !done && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }

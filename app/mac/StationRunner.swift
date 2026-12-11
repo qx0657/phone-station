@@ -299,13 +299,23 @@ enum StationRunner {
 
 enum StationText {
     static func reason(_ output: String, fallback: String) -> String {
-        let lines = output.split(separator: "\n").map(String.init)
+        let lines = output
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         let relevant = lines.last { line in
             let normalized = line.lowercased()
             return normalized.contains("error") || normalized.contains("失败") || normalized.contains("找不到") ||
                 normalized.contains("没有") || normalized.contains("无法") || normalized.contains("refused") ||
                 normalized.contains("permission") || normalized.contains("no route")
         }
-        return String((relevant ?? lines.last ?? fallback).prefix(220))
+        if let relevant {
+            return String(relevant.prefix(220))
+        }
+        let meaningful = lines.last { line in
+            let upper = line.uppercased()
+            return !upper.hasPrefix("INFO:") && !upper.hasPrefix("DEBUG:") && !upper.hasPrefix("VERBOSE:")
+        }
+        return String((meaningful ?? fallback).prefix(220))
     }
 }

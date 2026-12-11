@@ -181,7 +181,6 @@ final class Station: ObservableObject {
         self.feedback = feedback
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
-        screen.localScreen = NativeScreen.port
         torch = TorchSession(feedback: feedback)
         files = RecentFilesSession()
         commands = CommandSession(feedback: feedback)
@@ -437,6 +436,13 @@ final class Station: ObservableObject {
         screen.remoteRoute = { [weak self] in
             guard let self, self.link.serial == nil, self.mcp.requestAvailable else { return nil }
             return (self.mcp.endpoint, self.mcp.token)
+        }
+        screen.localNativeAvailable = { [weak self] in
+            NativeScreen.canRunLocal(serial: self?.link.serial)
+        }
+        screen.startLocalNative = { [weak self] in
+            guard let serial = self?.link.serial, !serial.isEmpty else { return nil }
+            return { try await NativeScreen.start(serial: serial) }
         }
         screen.allowStart = { [weak self] in self?.canStartScreen ?? false }
         torch.allow = { [weak self] in self?.canTorch ?? false }

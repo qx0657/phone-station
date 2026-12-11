@@ -9,11 +9,16 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
     var onEnded: (String, URL?) -> Void = { _, _ in }
     var onReady: () -> Void = {}
     var onRecordingEnded: (String, URL?) -> Void = { _, _ in }
+    var onVideoSizeChanged: (CGFloat) -> Void = { _ in }
+    var onWindowShown: () -> Void = {}
     private var socket: URLSessionWebSocketTask?
     private var transport: URLSession?
     private var task: Task<Void, Never>?
     private var window: NSWindow?
+    private weak var embeddedHost: NSView?
     private var view: RemoteScreenView?
+    private var isRemoteSession = false
+    private var wantsDetachedWindow = false
     private var route: (String, String)?
     private var id: String?
     private var ended = false
@@ -40,9 +45,12 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
     private var sendingInput = false
     private var pendingKey = "remoteScreen.pending.v1"
     private var localConnection: NWConnection?
+    private var localBridgeStop: (@Sendable () -> Void)?
 
-    func start(endpoint: String, token: String, recording: URL?) {
+    func start(endpoint: String, token: String, recording: URL?, detached: Bool = true) {
         guard task == nil else { return }
+        isRemoteSession = true
+        wantsDetachedWindow = detached
         route = (endpoint, token); id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(); ended = false
         inputQueue.removeAll(); sendingInput = false
         recordURL = recording; awaitingRecording = recording != nil
@@ -51,6 +59,7 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
         display = AVSampleBufferDisplayLayer(); audio = AVSampleBufferAudioRenderer()
         synchronizer = AVSampleBufferRenderSynchronizer()
         synchronizer.addRenderer(display); synchronizer.addRenderer(audio)
+        ensureRendererView()
         guard let id else { return }
         let previous = UserDefaults.standard.string(forKey: pendingKey)
         UserDefaults.standard.set(id, forKey: pendingKey)
@@ -75,7 +84,7 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
                     guard ["queued", "running", "completed"].contains(state) else { throw error }
                 }
                 guard !Task.isCancelled else { return }
-                self.showWindow()
+                self.presentConnectedSurface()
                 let timeout = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
                     guard !Task.isCancelled, let self, !self.receivedVideo else { return }
@@ -99,20 +108,110 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ScreenProtocolError.invalid }
         return value
     }
-    private func showWindow() {
-        let view = RemoteScreenView(frame: NSRect(x: 0, y: 0, width: 420, height: 760))
-        view.wantsLayer = true; view.layer?.backgroundColor = NSColor.black.cgColor; view.layer?.addSublayer(display)
-        view.display = display
-        view.input = { [weak self] action, point in self?.touch(action: action, point: point) }
-        view.key = { [weak self] code in self?.sendKey(code) }
-        view.text = { [weak self] text in self?.sendText(text) }
-        view.scroll = { [weak self] point, x, y in self?.scroll(point: point, x: x, y: y) }
-        self.view = view
-        let w = NSWindow(contentRect: view.bounds, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = StationL10n.text("手机工位 · 远程投屏"); w.contentView = view; w.delegate = self; w.isReleasedWhenClosed = false
-        w.center(); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); window = w
+    /// The decoder view outlives whichever host is showing it. Tests call this without opening a socket.
+    func ensureRendererView() {
+        let renderer = view ?? RemoteScreenView(frame: NSRect(x: 0, y: 0, width: 420, height: 760))
+        renderer.wantsLayer = true
+        renderer.layer?.backgroundColor = NSColor.black.cgColor
+        renderer.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        renderer.layer?.addSublayer(display)
+        renderer.display = display
+        renderer.input = { [weak self] action, point in self?.touch(action: action, point: point) }
+        renderer.key = { [weak self] code in self?.sendKey(code) }
+        renderer.text = { [weak self] text in self?.sendText(text) }
+        renderer.scroll = { [weak self] point, x, y in self?.scroll(point: point, x: x, y: y) }
+        if width > 1, height > 1 { renderer.videoSize = CGSize(width: width, height: height) }
+        if view == nil { view = renderer }
     }
-    func windowWillClose(_ notification: Notification) { stop(reason: "远程投屏已关闭。") }
+
+    var hasEnded: Bool { ended }
+    var hostedRenderer: NSView? { view }
+    var isNativeInputSupported: Bool { (socket != nil || localConnection != nil) && !ended }
+
+    func sendNavigationKey(_ code: UInt32) { sendKey(code) }
+
+    func refreshWindowTitle() {
+        window?.title = StationL10n.text(isRemoteSession ? "手机工位 · 远程投屏" : "手机工位 · 本机投屏")
+    }
+
+    /// Clear the delegate before hiding the shell window so `windowWillClose` cannot call `stop()`.
+    func attachEmbeddedHost(_ host: NSView) {
+        guard let view else { return }
+        if let window {
+            window.delegate = nil
+            view.removeFromSuperview()
+            window.orderOut(nil)
+            self.window = nil
+        }
+        if view.superview !== host {
+            view.removeFromSuperview()
+            view.frame = host.bounds
+            view.autoresizingMask = [.width, .height]
+            host.addSubview(view)
+        }
+        embeddedHost = host
+    }
+
+    func detachEmbeddedHost(_ host: NSView) {
+        guard embeddedHost === host else { return }
+        if view?.superview === host { view?.removeFromSuperview() }
+        embeddedHost = nil
+    }
+
+    func detachToWindow() {
+        guard let view else { return }
+        if window != nil {
+            focusWindow()
+            return
+        }
+        view.removeFromSuperview()
+        embeddedHost = nil
+        let aspect = width > 1 && height > 1 ? CGFloat(width) / CGFloat(height) : 9.0 / 19.5
+        let windowHeight: CGFloat = 760
+        let windowWidth = min(520, max(280, (windowHeight * aspect).rounded()))
+        let rect = NSRect(x: 0, y: 0, width: windowWidth, height: windowHeight)
+        let shell = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        shell.title = StationL10n.text(isRemoteSession ? "手机工位 · 远程投屏" : "手机工位 · 本机投屏")
+        view.frame = NSRect(origin: .zero, size: rect.size)
+        shell.contentView = view
+        if width > 1, height > 1 { shell.contentAspectRatio = NSSize(width: width, height: height) }
+        shell.delegate = self
+        shell.isReleasedWhenClosed = false
+        window = shell
+        onWindowShown()
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        shell.center()
+        shell.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func focusWindow() {
+        guard let window else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Drop the shell window and leave the renderer without a parent. Does not stop decoding or recording.
+    func releaseWindowKeepingStream() {
+        guard let window else { return }
+        window.delegate = nil
+        view?.removeFromSuperview()
+        window.orderOut(nil)
+        self.window = nil
+        embeddedHost = nil
+    }
+
+    private func presentConnectedSurface() {
+        ensureRendererView()
+        guard wantsDetachedWindow else { return }
+        detachToWindow()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        stop(reason: isRemoteSession ? "远程投屏已关闭。" : "本机投屏已关闭。")
+    }
 
     func receive(_ packet: ScreenPacket) throws {
         if packet.channel == 0 {
@@ -130,7 +229,9 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
                 finishRecording(message: "画面尺寸改变，录屏已保存；可再次开始录屏。")
             }
             width = w; height = h; view?.videoSize = CGSize(width: w, height: h)
-            window?.contentAspectRatio = NSSize(width: w, height: h); return
+            window?.contentAspectRatio = NSSize(width: w, height: h)
+            onVideoSizeChanged(CGFloat(w) / CGFloat(h))
+            return
         }
         if packet.configuration {
             if packet.channel == 1 { try configureVideo(packet.payload) }
@@ -246,33 +347,65 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
             self?.onRecordingEnded(saved != nil ? message : "录屏保存失败。", saved); completion?()
         }
     }
-    func startLocal(port: UInt16) {
+    func startLocal(port: UInt16, recording: URL? = nil, detached: Bool = true) {
         guard task == nil, port > 0 else { return }
+        startLocalAsync({ (port, {}) }, recording: recording, detached: detached)
+    }
+
+    func startLocalAsync(_ open: @escaping @Sendable () async throws -> (UInt16, @Sendable () -> Void),
+                         recording: URL? = nil,
+                         detached: Bool = true) {
+        guard task == nil else { return }
+        isRemoteSession = false
+        wantsDetachedWindow = detached
         route = nil; id = nil; ended = false
         inputQueue.removeAll(); sendingInput = false
-        recordURL = nil; awaitingRecording = false; audioKnown = false; requestedRecordingAt = nil
+        recordURL = recording; awaitingRecording = recording != nil
+        audioKnown = false; requestedRecordingAt = recording == nil ? nil : Date()
         videoFormat = nil; audioFormat = nil; sps = nil; pps = nil; origin = nil; receivedVideo = false
         display = AVSampleBufferDisplayLayer(); audio = AVSampleBufferAudioRenderer()
         synchronizer = AVSampleBufferRenderSynchronizer()
         synchronizer.addRenderer(display); synchronizer.addRenderer(audio)
-        let connection = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-        localConnection = connection
+        ensureRendererView()
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                let (port, stopBridge) = try await open()
+                if Task.isCancelled || self.ended {
+                    stopBridge()
+                    return
+                }
+                self.localBridgeStop = stopBridge
+                guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw ScreenProtocolError.invalid }
+                let connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
+                self.localConnection = connection
                 try await Self.waitReady(connection)
                 guard !Task.isCancelled else { connection.cancel(); return }
-                self.showWindow()
+                self.presentConnectedSurface()
+                let timeout = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled, let self, !self.receivedVideo else { return }
+                    self.stop(reason: "未收到本机画面，请检查手机屏幕是否已解锁且连接稳定。")
+                }
+                defer { timeout.cancel() }
                 var buffer = ScreenFrameBuffer()
                 while !Task.isCancelled {
                     let chunk = try await Self.readChunk(connection)
                     if chunk.isEmpty { break }
                     for packet in try buffer.append(chunk) { try self.receive(ScreenPacket(packet)) }
                 }
-                if !self.ended { self.stop(reason: "本地投屏已结束。") }
+                if !self.ended { self.stop(reason: "本机投屏已结束。") }
             } catch {
-                if !self.ended { self.stop(reason: "本地投屏已结束：\(error.localizedDescription)") }
+                if !self.ended { self.stop(reason: "本机投屏已结束：\(error.localizedDescription)") }
             }
+        }
+    }
+
+    private static func writeChunk(_ connection: NWConnection, data: Data) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            })
         }
     }
 
@@ -304,11 +437,20 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
 
     func stop(reason: String = "远程投屏已关闭。") {
         guard !ended else { return }; ended = true
+        let stopBridge = localBridgeStop
+        localBridgeStop = nil
+        stopBridge?()
         localConnection?.cancel(); localConnection = nil
         task?.cancel(); task = nil; socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         transport?.invalidateAndCancel(); transport = nil
         synchronizer.rate = 0; display.flushAndRemoveImage(); audio.flush()
-        window?.delegate = nil; window?.close(); window = nil; view = nil
+        window?.delegate = nil
+        view?.removeFromSuperview()
+        embeddedHost = nil
+        let closing = window
+        window = nil
+        view = nil
+        closing?.close()
         if let id, let (endpoint, token) = route {
             Task { _ = try? await Self.call(endpoint: endpoint, token: token, name: "screen.close", arguments: ["sessionId": id]) }
         }
@@ -316,17 +458,30 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
         if writer != nil || awaitingRecording { finishRecording(message: "录屏已保存。", completion: report) } else { report() }
     }
     private func send(_ data: Data) {
-        guard socket != nil, !ended else { return }
-        guard inputQueue.count < 64 else { stop(reason: "远程输入连接拥堵，投屏已结束。"); return }
+        guard (socket != nil || localConnection != nil), !ended else { return }
+        guard inputQueue.count < 64 else {
+            stop(reason: isRemoteSession ? "远程输入连接拥堵，投屏已结束。" : "本机输入连接拥堵，投屏已结束。")
+            return
+        }
         inputQueue.append(data)
         guard !sendingInput else { return }; sendingInput = true
         Task {
             defer { self.sendingInput = false }
             do {
-                while !self.inputQueue.isEmpty, !self.ended, let socket = self.socket {
-                    let input = self.inputQueue.removeFirst(); try await socket.send(.data(input))
+                while !self.inputQueue.isEmpty, !self.ended {
+                    let input = self.inputQueue.removeFirst()
+                    if let socket = self.socket {
+                        try await socket.send(.data(input))
+                    } else if let connection = self.localConnection {
+                        let framed = ScreenPacket.bigEndian(UInt64(input.count), bytes: 4) + input
+                        try await Self.writeChunk(connection, data: framed)
+                    } else {
+                        break
+                    }
                 }
-            } catch { self.stop(reason: "远程控制连接已断开。") }
+            } catch {
+                self.stop(reason: self.isRemoteSession ? "远程控制连接已断开。" : "本机控制连接已断开。")
+            }
         }
     }
     private func touch(action: UInt8, point: CGPoint) {
@@ -363,7 +518,7 @@ private final class ResumeOnce: @unchecked Sendable {
 }
 
 @MainActor
-private final class RemoteScreenView: NSView {
+final class RemoteScreenView: NSView {
     var display: AVSampleBufferDisplayLayer?
     var videoSize = CGSize(width: 1, height: 1) { didSet { needsLayout = true } }
     var input: (UInt8, CGPoint) -> Void = { _, _ in }

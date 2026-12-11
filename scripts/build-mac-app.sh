@@ -190,6 +190,9 @@ cp "$ROOT/build/.phone-station/phone-relay-gateway" "$RESOURCES/lib/phone-relay-
 cp "$ROOT/build/.phone-station/phone-relay-keychain" "$RESOURCES/lib/phone-relay-keychain"
 cp "$ROOT/build/.phone-station/phone-device-key" "$RESOURCES/lib/phone-device-key"
 cp "$ROOT/build/.phone-station/station" "$RESOURCES/lib/station"
+if [[ -f "$ROOT/build/third_party/scrcpy/scrcpy-server-4.1" ]]; then
+  cp "$ROOT/build/third_party/scrcpy/scrcpy-server-4.1" "$RESOURCES/lib/scrcpy-server-4.1"
+fi
 chmod +x "$RESOURCES/lib/phone-relay-gateway" "$RESOURCES/lib/phone-relay-keychain" "$RESOURCES/lib/phone-device-key" "$RESOURCES/lib/station"
 mkdir -p "$RESOURCES/lib/torch-audio"
 cp "$ROOT/lib/torch-audio/main.swift" "$RESOURCES/lib/torch-audio/"

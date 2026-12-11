@@ -46,6 +46,24 @@ enum StationPalette {
     static let tile = Color(nsColor: dynamic(
         dark: NSColor(srgbRed: 40 / 255, green: 38 / 255, blue: 34 / 255, alpha: 1),
         light: NSColor(srgbRed: 251 / 255, green: 249 / 255, blue: 246 / 255, alpha: 1)))
+    static let stageWell = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 22 / 255, green: 21 / 255, blue: 19 / 255, alpha: 1),
+        light: NSColor(srgbRed: 236 / 255, green: 232 / 255, blue: 224 / 255, alpha: 1)))
+    static let primaryActionBackground = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 243 / 255, green: 241 / 255, blue: 237 / 255, alpha: 1),
+        light: NSColor(srgbRed: 38 / 255, green: 37 / 255, blue: 34 / 255, alpha: 1)))
+    static let primaryActionForeground = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 24 / 255, green: 22 / 255, blue: 20 / 255, alpha: 1),
+        light: NSColor(srgbRed: 250 / 255, green: 248 / 255, blue: 244 / 255, alpha: 1)))
+    static let phoneBezel = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 13 / 255, green: 13 / 255, blue: 12 / 255, alpha: 1),
+        light: NSColor(srgbRed: 28 / 255, green: 27 / 255, blue: 25 / 255, alpha: 1)))
+    static let phoneIdleTop = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 38 / 255, green: 37 / 255, blue: 34 / 255, alpha: 1),
+        light: NSColor(srgbRed: 250 / 255, green: 248 / 255, blue: 245 / 255, alpha: 1)))
+    static let phoneIdleBottom = Color(nsColor: dynamic(
+        dark: NSColor(srgbRed: 26 / 255, green: 25 / 255, blue: 23 / 255, alpha: 1),
+        light: NSColor(srgbRed: 241 / 255, green: 237 / 255, blue: 230 / 255, alpha: 1)))
     static let deviceSurface = Color(nsColor: dynamic(
         dark: NSColor(srgbRed: 0.19, green: 0.20, blue: 0.19, alpha: 1),
         light: NSColor(srgbRed: 0.19, green: 0.21, blue: 0.20, alpha: 1)))

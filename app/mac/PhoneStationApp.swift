@@ -88,9 +88,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
                 self.settingsWindow?.title = self.station.settingsWindowTitle
                 self.workspaceWindow?.title = self.station.workspaceWindowTitle
                 NotificationBannerCenter.shared.refreshAppearance()
-                for window in NSApp.windows where ["手机工位 · 远程投屏", "Phone Station · Remote mirroring"].contains(window.title) {
-                    window.title = StationL10n.text("手机工位 · 远程投屏")
-                }
+                self.station.screen.refreshMirrorChrome()
             }
         }
         schedulePlacementLog()
@@ -579,7 +577,10 @@ extension PhoneStationApp: NSPopoverDelegate {
 extension PhoneStationApp: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        if window === workspaceWindow { station.workspaceOpen = false }
+        if window === workspaceWindow {
+            station.screen.handleWorkspaceWindowClosed()
+            station.workspaceOpen = false
+        }
         if window === settingsWindow {
             station.settingsOpen = false
             station.pairing.stop()
