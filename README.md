@@ -37,16 +37,18 @@ cd phone-station
 本机构建需要带 macOS 26 或更新 SDK 的 Xcode / Command Line Tools、Go 1.23 或更新版、Python 3、OpenJDK 17 或更新版，以及 Android SDK 的 `platforms/android-35` 和 build-tools。App 运行目标为 macOS 14，新系统外观由运行时可用性判断。Android 的 SDK 与签名准备见 [docs/adb-keep.md](docs/adb-keep.md#构建)。构建会运行两端测试并生成随包 APK，不安装到手机。
 
 ```bash
+# 重新打包、归档旧包、替换安装到 /Applications/手机工位.app 并重启：
+./scripts/install-mac-app.sh
+
+# 仅构建不安装：
 ./scripts/build-mac-app.sh
-ditto "build/.phone-station/手机工位.app" "/Applications/手机工位.app"
-open "/Applications/手机工位.app"
 ```
 
 构建副本放在 `build/` 下的隐藏目录，避免被系统搜索当成第二个已安装 App。安装版自带这些操作需要的脚本和手机安装包，不依赖仓库检出路径；电脑仍需有 `adb`、`scrcpy` 和 `python3`。依赖状态在「设置」。构建、打包和任务结束的做法见 [docs/mac-app.md](docs/mac-app.md)。
 
-更新已安装版本时，先退出旧版 App 并保留备份，再复制并打开新版本；本机网关的替换步骤见 [docs/mac-app.md](docs/mac-app.md)。
+`./scripts/install-mac-app.sh` 会先编译并核对新包签名，再按路径退出目标旧包及随包网关、校验归档旧包、替换安装并启动（支持 `--skip-build`、`--no-launch`、`--target` 与 `--archive-dir`）；不会停止手机上的 MCP 服务。
 
-旧包不要改名成隐藏 `.app` 留在「应用程序」里：清理软件仍会把它列为已安装应用。退出旧 App 与随包网关后，可运行 `./scripts/archive-mac-app.sh "/Applications/手机工位.app"`，它先压缩、解压核对整包，再移除旧目录。默认压缩包在 `~/Library/Application Support/Phone Station/Backups/`，之后再复制新包。已有旧副本可逐一传给同一脚本；恢复时用 `ditto -x -k <压缩包> <恢复目录>`。
+旧包不要改名成隐藏 `.app` 留在「应用程序」里：清理软件仍会把它列为已安装应用。如需手动归档，退出旧 App 与随包网关后可运行 `./scripts/archive-mac-app.sh "/Applications/手机工位.app"`，它先压缩、解压核对整包，再移除旧目录。默认压缩包在 `~/Library/Application Support/Phone Station/Backups/`。已有旧副本可逐一传给同一脚本；恢复时用 `ditto -x -k <压缩包> <恢复目录>`。
 
 ### 主窗口和控制中心
 
