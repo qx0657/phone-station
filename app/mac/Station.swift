@@ -113,16 +113,9 @@ final class Station: ObservableObject {
         goBackWorkspace()
         return true
     }
-    /// Menu-bar camera opens the devices page at the existing camera section. It does not capture.
-    @Published var peripheralCamera = false
     func showWorkspace(_ next: StationPage) {
-        peripheralCamera = false
         workspaceOpen = true
         if page != next { page = next }
-    }
-    func showPeripheralsCamera() {
-        showWorkspace(.peripherals)
-        peripheralCamera = true
     }
     func showSettings(_ next: StationPage) {
         if !settingsOpen {
@@ -217,14 +210,14 @@ final class Station: ObservableObject {
         observe(link)
         observe(mcp)
         if panelVisible {
-            observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
+            observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone)
         }
         if workspaceOpen {
             switch page {
             case .overview:
-                observe(health); observe(clipboard); observe(notifications); observe(torch); observe(screen); observe(remoteControls); observe(files); observe(microphone)
+                observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone)
             case .screen:
-                observe(screen); observe(files); observe(remoteControls); observe(torch); observe(microphone)
+                observe(screen); observe(files); observe(remoteControls); observe(microphone)
             case .files:
                 observe(files)
             case .apps:
@@ -234,11 +227,13 @@ final class Station: ObservableObject {
             case .relay:
                 observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
             case .peripherals:
-                observe(torch); observe(microphone); observe(remoteControls); observe(screen); observe(setup)
+                observe(microphone); observe(remoteControls); observe(setup)
             case .ai:
                 observe(remoteControls); observe(setup)
             case .commands, .editCommand:
                 observe(commands); observe(remoteControls)
+            case .discover:
+                observe(torch); observe(remoteControls); observe(setup)
             case .connection, .stationPair, .remoteRelay, .features, .remotePermissions, .settingsGeneral, .about:
                 break
             }
@@ -257,7 +252,7 @@ final class Station: ObservableObject {
                 observe(login); observe(remoteControls); observe(setup)
             case .about:
                 observe(login)
-            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .editCommand:
+            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover, .editCommand:
                 break
             }
         }

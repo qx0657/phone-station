@@ -80,17 +80,30 @@ struct CameraDevices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(StationL10n.text("摄像头"), systemImage: "web.camera").font(.headline)
-            Text(StationL10n.text("拍照需要手机端确认。当前版本仅能查看接口信息。"))
-                .font(.subheadline).foregroundStyle(.secondary)
-            Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
-                .buttonStyle(.bordered)
-                .disabled(!station.mcp.requestAvailable)
+            HStack(spacing: 10) {
+                Image(systemName: "web.camera")
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(StationL10n.text("摄像头"))
+                    Text(StationL10n.text("拍照需要手机端确认。当前版本仅能查看接口信息。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
+                    .buttonStyle(.bordered)
+                    .disabled(!station.mcp.requestAvailable)
+            }
             if !model.cameraNote.isEmpty {
                 Text(model.cameraNote).font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 30)
             }
         }
+        .padding(10)
     }
 
     private func loadCameras() async {

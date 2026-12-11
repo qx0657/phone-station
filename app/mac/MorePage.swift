@@ -78,7 +78,7 @@ struct AboutPage: View {
                             .textSelection(.enabled)
                     }
                 }
-                Text(StationL10n.text("从菜单栏连接这台手机，掉线后自动重连，配对、安装手机上的应用、打开 MCP，投屏、截取画面、录屏，控制亮屏和闪光灯，并运行保存的 adb 命令。"))
+                Text(StationL10n.text("从菜单栏连接这台手机，掉线后自动重连，配对、安装手机上的应用、打开 MCP，投屏、截取画面、录屏、保持亮屏，并运行保存的 adb 命令。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

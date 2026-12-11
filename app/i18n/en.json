@@ -1426,5 +1426,10 @@
   "本机原生投屏不可用。": "Local native mirroring is unavailable.",
   "本地原生画面桥不可用。": "Local native screen bridge is unavailable.",
   "本地画面桥未能启动。": "Could not start the local screen bridge.",
-  "本地画面桥未能连接到手机。": "The local screen bridge could not connect to the phone."
+  "本地画面桥未能连接到手机。": "The local screen bridge could not connect to the phone.",
+  "发现": "Discover",
+  "一些不常使用但有趣的工位玩法。": "Occasional playful extras for your phone station.",
+  "正在保持手机屏幕常亮，点击关闭": "Keeping the phone screen awake. Click to turn off.",
+  "防止手机自动息屏": "Prevent the phone screen from turning off automatically",
+  "从菜单栏连接这台手机，掉线后自动重连，配对、安装手机上的应用、打开 MCP，投屏、截取画面、录屏、保持亮屏，并运行保存的 adb 命令。": "Connect to this phone from the menu bar, reconnect automatically, pair, install the phone app, open MCP, mirror, capture and record the screen, keep the screen awake, and run saved adb commands."
 }

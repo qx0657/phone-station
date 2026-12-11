@@ -4,7 +4,7 @@ struct WorkstationView: View {
     @ObservedObject var station: Station
 
     private let pages: [StationPage] = [
-        .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands
+        .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover
     ]
 
     var body: some View {
@@ -57,6 +57,8 @@ struct WorkstationView: View {
             McpPage(station: station)
         case .commands:
             CommandsPage(station: station)
+        case .discover:
+            DiscoverPage(station: station)
         case .editCommand:
             CommandEditor(commands: station.commands)
                 .id(station.commands.commandDraftToken)
@@ -97,7 +99,7 @@ struct DeskRail<Footer: View>: View {
                 VStack(spacing: 2) {
                     ForEach(pages, id: \.self) { page in
                         DeskDestination(title: page.title, mark: page.mark, selected: page == current) { choose(page) }
-                            .padding(.top, [.screen, .relay, .ai].contains(page) ? 7 : 0)
+                            .padding(.top, [.screen, .relay, .ai, .discover].contains(page) ? 7 : 0)
                     }
                 }
                 .padding(.horizontal, 10)

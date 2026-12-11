@@ -261,7 +261,7 @@ struct ConnectionStatusTest {
     /// Sidebar selection changes the content, and a second Escape stays on its root.
     @MainActor static func sidebarContentSelectionTest() {
         let station = Station()
-        let sidebar: [StationPage] = [.overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands]
+        let sidebar: [StationPage] = [.overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover]
         var seen: [StationPage] = []
         for item in sidebar {
             station.showWorkspace(item)
@@ -269,6 +269,7 @@ struct ConnectionStatusTest {
             seen.append(station.page)
         }
         precondition(seen == sidebar, "each sidebar item selects a different page")
+        station.showWorkspace(.commands)
         station.commands.openPage(.editCommand)
         precondition(station.page == .editCommand && station.page.sidebarSection == .commands)
         precondition(station.performEscape(settings: false) && station.page == .commands, "escape leaves the editor for commands")
@@ -529,11 +530,16 @@ struct ConnectionStatusTest {
         expectForwarding(station.remoteControls.objectWillChange, 0, "closed surfaces do not redraw")
         station.panelVisible = true
         expectForwarding(station.remoteControls.objectWillChange, 1, "opening the panel subscribes immediately using new visibility")
-        expectForwarding(station.torch.objectWillChange, 1, "other control-center sessions redraw too")
+        expectForwarding(station.screen.objectWillChange, 1, "other control-center sessions redraw too")
         station.panelVisible = false
         expectForwarding(station.remoteControls.objectWillChange, 0, "closing the panel releases its subscriptions")
         station.workspaceOpen = true
         expectForwarding(station.remoteControls.objectWillChange, 1, "overview forwards remote controls")
+        station.page = .peripherals
+        expectForwarding(station.torch.objectWillChange, 0, "peripherals no longer subscribes to torch")
+        expectForwarding(station.microphone.objectWillChange, 1, "peripherals forwards microphone")
+        station.page = .discover
+        expectForwarding(station.torch.objectWillChange, 1, "discover forwards torch beat")
         station.page = .photos
         expectForwarding(station.remoteControls.objectWillChange, 0, "a page without that session drops it")
         expectForwarding(station.link.objectWillChange, 1, "link stays subscribed on every open workspace page")

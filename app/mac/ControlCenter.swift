@@ -7,7 +7,7 @@ struct ControlCenter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ControlTile(title: station.screen.isMirroring ? "关闭投屏" : "投屏", symbol: "display",
                             active: station.screen.isMirroring,
                             enabled: station.screen.isMirroring || station.canStartScreen) {
@@ -29,18 +29,10 @@ struct ControlCenter: View {
                 ControlTile(title: "亮屏", symbol: "sun.max", active: station.stayAwakeOn, enabled: station.canStayAwake) {
                     station.setStayAwake(!station.stayAwakeOn)
                 }
-                ControlTile(title: "手电", symbol: station.torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
-                            active: station.torchOn, enabled: station.canTorch || station.torch.torchBeat) {
-                    station.setTorch(!station.torchOn)
-                }
                 ControlTile(title: "麦克风", symbol: station.microphone.status == .receiving ? "mic.fill" : "mic",
                             active: station.microphone.status == .receiving) {
                     station.showWorkspace(.peripherals)
                 }
-                ControlTile(title: "摄像头", symbol: "web.camera") {
-                    station.showPeripheralsCamera()
-                }
-                .help(StationL10n.text("打开外设里的摄像头。菜单栏不拍摄。"))
             }
             OngoingTaskList(station: station, queue: station.transfers)
             if !station.files.recentFiles.isEmpty {

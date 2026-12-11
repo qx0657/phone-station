@@ -573,34 +573,63 @@ private struct ScreenActionStrip: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                         screenshotButton
                         recordButton
+                        stayAwakeButton(compact: false)
                         if station.screen.presentation == .embedded { popOutButton }
                         if station.screen.isMirroring { closeButton }
                     }
                 }
             } else {
-                HStack(spacing: 4) {
-                    if station.screen.presentation == .embedded && station.screen.supportsNativeInput {
-                        navRow
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.12))
-                            .frame(width: 1, height: 18)
-                            .padding(.horizontal, 4)
-                            .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        if station.screen.presentation == .embedded && station.screen.supportsNativeInput {
+                            navRow
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.12))
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 4)
+                                .accessibilityHidden(true)
+                        }
+                        screenshotButton
+                        recordButton
+                        stayAwakeButton(compact: station.screen.presentation == .embedded)
+                        Spacer(minLength: 8)
+                        if station.screen.presentation == .embedded {
+                            popOutButton
+                            closeButton
+                        } else if station.screen.isMirroring {
+                            closeButton
+                        } else {
+                            Text(StationL10n.text("支持鼠标与键盘操控"))
+                                .stationFont(size: 11)
+                                .foregroundStyle(StationPalette.secondaryInk.opacity(0.75))
+                                .padding(.trailing, 4)
+                                .lineLimit(1)
+                        }
                     }
-                    screenshotButton
-                    recordButton
-                    Spacer(minLength: 8)
-                    if station.screen.presentation == .embedded {
-                        popOutButton
-                        closeButton
-                    } else if station.screen.isMirroring {
-                        closeButton
-                    } else {
-                        Text(StationL10n.text("支持鼠标与键盘操控"))
-                            .stationFont(size: 11)
-                            .foregroundStyle(StationPalette.secondaryInk.opacity(0.75))
-                            .padding(.trailing, 4)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            if station.screen.presentation == .embedded && station.screen.supportsNativeInput {
+                                navRow
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.12))
+                                    .frame(width: 1, height: 18)
+                                    .padding(.horizontal, 4)
+                                    .accessibilityHidden(true)
+                            }
+                            screenshotButton
+                            recordButton
+                            Spacer(minLength: 0)
+                        }
+                        HStack(spacing: 4) {
+                            stayAwakeButton(compact: false)
+                            Spacer(minLength: 8)
+                            if station.screen.presentation == .embedded {
+                                popOutButton
+                                closeButton
+                            } else if station.screen.isMirroring {
+                                closeButton
+                            }
+                        }
                     }
                 }
             }
@@ -650,6 +679,21 @@ private struct ScreenActionStrip: View {
                 station.screen.startRecording(target: .embedded)
             }
         }
+    }
+
+    private func stayAwakeButton(compact: Bool) -> some View {
+        let active = station.stayAwakeOn
+        return ScreenStripButton(
+            title: compact ? "亮屏" : "保持亮屏",
+            symbol: active ? "sun.max.fill" : "sun.max",
+            tint: active ? StationPalette.connected : .primary,
+            fill: active ? Color.primary.opacity(0.10) : .clear,
+            enabled: station.canStayAwake) {
+            station.setStayAwake(!active)
+        }
+        .accessibilityLabel(StationL10n.text("保持亮屏"))
+        .accessibilityValue(StationL10n.text(active ? "已开启" : "已关闭"))
+        .help(StationL10n.text(active ? "正在保持手机屏幕常亮，点击关闭" : "防止手机自动息屏"))
     }
 
     private var popOutButton: some View {

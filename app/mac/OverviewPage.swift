@@ -100,26 +100,7 @@ private struct DeviceOverview: View {
                     .stationFont(size: 13)
                     .foregroundStyle(StationPalette.deviceInk.opacity(0.83))
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 16) {
-                    Button {
-                        if connection.phase == .paused { station.openFeatures() }
-                        else { station.showSettings(.connection) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(StationL10n.text(connection.phase == .paused ? "查看恢复方法" : "连接设置"))
-                                .stationFont(size: 12, weight: .medium)
-                            Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    if connection.phase == .online, let battery = station.link.battery {
-                        DeskBattery(reading: battery)
-                    }
-                }
+                deviceActions(connection)
                 .padding(.top, 5)
             }
             Spacer(minLength: 0)
@@ -132,6 +113,67 @@ private struct DeviceOverview: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 23)
         .background(StationPalette.deviceSurface)
+    }
+
+    @ViewBuilder private func deviceActions(_ connection: WorkstationConnection) -> some View {
+        let buttons = HStack(spacing: 8) {
+            Button {
+                if connection.phase == .paused { station.openFeatures() }
+                else { station.showSettings(.connection) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(StationL10n.text(connection.phase == .paused ? "查看恢复方法" : "连接设置"))
+                        .stationFont(size: 12, weight: .medium)
+                    Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            findPhoneButton
+        }
+        if textFactor > 1.25 {
+            VStack(alignment: .leading, spacing: 8) {
+                buttons
+                if connection.phase == .online, let battery = station.link.battery {
+                    DeskBattery(reading: battery)
+                }
+            }
+        } else {
+            HStack(spacing: 14) {
+                buttons
+                if connection.phase == .online, let battery = station.link.battery {
+                    DeskBattery(reading: battery)
+                }
+            }
+        }
+    }
+
+    private var findPhoneButton: some View {
+        let ringing = station.remoteControls.findingPhone
+        let enabled = station.remoteControls.canFindPhone || ringing
+        return Button {
+            station.remoteControls.setFindPhone(!ringing)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: ringing ? "bell.fill" : "bell.badge")
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(StationL10n.text(ringing ? "停止响铃" : "找手机"))
+                    .stationFont(size: 12, weight: .medium)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(ringing ? StationPalette.caution.opacity(0.32) : .white.opacity(0.11),
+                        in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .help(StationL10n.text(station.remoteControls.findPhoneReason ?? "静音也响，临时最大音量，最多 30 秒"))
+        .accessibilityLabel(StationL10n.text(ringing ? "停止响铃" : "响铃找手机"))
     }
 
     private func detail(_ connection: WorkstationConnection) -> String {
@@ -629,50 +671,17 @@ struct PeripheralsPage: View {
         StationPageScroll {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(systemName: station.remoteControls.findingPhone ? "bell.fill" : "bell.badge").frame(width: 20)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(StationL10n.text("找手机"))
-                            Text(StationL10n.text(station.remoteControls.findPhoneReason ?? "静音也响，临时最大音量，最多 30 秒"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 6)
-                        Button(StationL10n.text(station.remoteControls.findingPhone ? "停止响铃" : "响铃找手机")) {
-                            station.remoteControls.setFindPhone(!station.remoteControls.findingPhone)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!station.remoteControls.canFindPhone && !station.remoteControls.findingPhone)
-                    }
-                    .padding(10)
+                    microphone
                     StationRows.groupDivider
-                    StationRows.toggleRow(StationL10n.text("保持亮屏"), symbol: "sun.max",
-                                          isOn: Binding(get: { station.stayAwakeOn }, set: { station.setStayAwake($0) }),
-                                          enabled: station.canStayAwake)
-                    StationRows.groupDivider
-                    StationRows.toggleRow(StationL10n.text("手电筒"), symbol: station.torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
-                                          isOn: Binding(get: { station.torchOn }, set: { station.setTorch($0) }),
-                                          enabled: station.canTorch || station.torch.torchBeat)
-                    StationRows.groupDivider
-                    StationRows.toggleRow(StationL10n.text("灯光跟随声音"), symbol: "waveform",
-                                          subtitle: StationL10n.text("跟随 Mac 播放的声音，需要本地连接"),
-                                          isOn: Binding(get: { station.torch.torchBeat }, set: { station.torch.setTorchBeat($0) }),
-                                          enabled: (station.link.serial != nil && station.canTorch) || station.torch.torchBeat)
+                    CameraDevices(station: station, model: station.activity)
                 }
                 .elevatedGroup()
-                microphone
-                CameraDevices(station: station, model: station.activity)
-                    .id("peripherals-camera")
-                if station.torch.beatNeedsAudioPermission {
-                    Button(StationL10n.text("打开「系统录音」")) { station.torch.openAudioCaptureSettings() }
-                        .buttonStyle(.bordered)
-                }
                 StationOperationFeedback(station: station)
             }
             .padding(.horizontal, 28)
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
-        .environment(\.stationScrollID, station.peripheralCamera ? "peripherals-camera" : nil)
     }
 
     private var microphone: some View {
@@ -688,9 +697,11 @@ struct PeripheralsPage: View {
                 Image(systemName: microphone.status == .receiving ? "mic.fill" : "mic")
                     .foregroundStyle(microphone.status == .receiving ? StationPalette.connected : blocked ? StationPalette.caution : Color.primary)
                     .frame(width: 20)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(StationL10n.text("手机工位麦克风"))
                     Text(StationL10n.text(microphone.subtitle)).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 6)
                 microphoneAction
@@ -704,11 +715,12 @@ struct PeripheralsPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 Text(StationL10n.text(microphone.mode.detail)).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(StationL10n.text(LicenseCatalog.note(.buyout))).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
-        .elevatedGroup()
     }
 
     @ViewBuilder private var microphoneAction: some View {
@@ -738,6 +750,38 @@ struct PeripheralsPage: View {
             Button(StationL10n.text("停止")) { station.microphone.stop() }.buttonStyle(.bordered)
         default:
             EmptyView()
+        }
+    }
+}
+
+struct DiscoverPage: View {
+    @ObservedObject var station: Station
+
+    var body: some View {
+        StationPageScroll {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(StationL10n.text("一些不常使用但有趣的工位玩法。"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    StationRows.toggleRow(
+                        StationL10n.text("灯光跟随声音"),
+                        symbol: "waveform",
+                        subtitle: StationL10n.text("跟随 Mac 播放的声音，需要本地连接"),
+                        isOn: Binding(get: { station.torch.torchBeat }, set: { station.torch.setTorchBeat($0) }),
+                        enabled: (station.link.serial != nil && station.canTorch) || station.torch.torchBeat)
+                }
+                .elevatedGroup()
+                if station.torch.beatNeedsAudioPermission {
+                    Button(StationL10n.text("打开「系统录音」")) { station.torch.openAudioCaptureSettings() }
+                        .buttonStyle(.bordered)
+                }
+                StationOperationFeedback(station: station)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
         }
     }
 }
