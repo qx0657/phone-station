@@ -43,6 +43,13 @@ struct ActivityRow: Identifiable {
         case "terminal.open": return "打开终端"
         case "clipboard.set": return "同步剪贴板"
         case "camera.snapshot": return "请求拍照"
+        case "apps.uninstall": return "卸载应用"
+        case "apps.setenabled": return "冻结或解冻应用"
+        case "apps.open": return "打开应用"
+        case "apps.forcestop": return "强行停止"
+        case "apps.clear": return "清除数据"
+        case "install.run": return "安装应用"
+        case "apps.pingroup": return "固定应用分组"
         case "media.delete", "trash.put": return "移入回收站"
         case "trash.restore": return "恢复文件"
         default: return action

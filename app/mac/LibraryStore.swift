@@ -83,6 +83,16 @@ final class LibraryStore<Item: Hashable, Value>: ObservableObject {
         start(item, session: session, fetch: fetch)
     }
 
+    /// Show a disk copy at once. A later ensure still refreshes because the copy is not marked fresh.
+    func present(_ item: Item, owner: LibraryCacheKey, _ value: Value) {
+        adopt(owner)
+        if slots[item]?.value != nil { return }
+        var current = slots[item] ?? Slot()
+        current.value = value
+        current.loadedAt = nil
+        slots[item] = current
+    }
+
     /// Show rows already read while this item's fetch is still collecting later pages.
     func reveal(_ item: Item, owner: LibraryCacheKey, _ value: Value) {
         guard owner == self.owner, reads[item] != nil, var current = slots[item] else { return }

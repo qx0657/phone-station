@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.phonestation"
-    android:versionCode="83"
-    android:versionName="83">
+    android:versionCode="84"
+    android:versionName="84">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -72,7 +72,19 @@
             android:exported="false"
             android:theme="@style/Theme.PhoneStation" />
 
-        <activity android:name=".AppGroupActivity" android:exported="true" android:theme="@style/Theme.PhoneStation" />
+        <activity
+            android:name=".AppGroupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=".folder"
+            android:theme="@style/Theme.PhoneStation.Folder">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="phonestation" android:host="group" />
+            </intent-filter>
+        </activity>
         <activity android:name=".FeaturesActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".SettingsActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".ConnectionActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />

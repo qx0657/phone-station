@@ -452,11 +452,20 @@ final class McpProtocol {
             if ("status".equals(optional(args, "action"))) {
                 return files.appsStatus(required(args, "id"));
             }
-            return files.appsUninstall(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
+            return files.appsUninstall(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"), boolOrFalse(args, "updates"));
         }
         if ("station_apps_set_enabled".equals(name)) {
             return files.appsSetEnabled(required(args, "package"), requiredBool(args, "enabled"),
                     optional(args, "mode"), boolOrFalse(args, "confirm"));
+        }
+        if ("station_apps_open".equals(name)) {
+            return files.appsOpen(required(args, "package"));
+        }
+        if ("station_apps_force_stop".equals(name)) {
+            return files.appsForceStop(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
+        }
+        if ("station_apps_clear".equals(name)) {
+            return files.appsClear(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
         }
         if ("station_activity_list".equals(name)) {
             return ActivityLog.list(ActivityLog.receiptRoot, optional(args, "id"));
@@ -745,24 +754,40 @@ final class McpProtocol {
                 "把一张照片或一个视频移入回收站，不永久删除。返回回收项编号 id。不需要 Shizuku，标准模式和增强模式都能用。",
                 false, true, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
         tools.add(tool("station_apps_list",
-                "只读列出应用的名称、包名、是否系统应用、安装包大小和图标。用量统计拿不到时 lastUsed 为空。不需要 Shizuku。",
+                "只读列出应用的名称、包名、版本、是否系统应用、是否有系统更新、安装包大小、启用状态和图标。用量统计拿不到时 lastUsed 为空。关键包带 guardReason。不需要 Shizuku。",
                 true, false, schema(new String[0], Json.obj())));
         tools.add(tool("station_apps_pin_group", "在手机桌面请求固定应用分组快捷方式。", false, false,
                 schema(new String[] {"title", "packages"}, Json.obj().put("title", text("分组名称"))
                         .put("packages", Json.obj().put("type", "array").put("items", text("应用包名"))))));
         tools.add(tool("station_apps_uninstall",
-                "卸载一个非系统应用。confirm 必须为 true。标准模式只打开系统卸载确认，不需要 Shizuku。增强模式才静默卸载。返回回执 id。action 为 status 时按 id 查询，不卸载。",
+                "卸载一个普通应用，或在 updates 为 true 时卸载系统应用的更新。confirm 必须为 true。标准模式只打开系统确认。增强模式才静默。不能整包卸载系统应用。关键包拒绝。返回回执 id。action 为 status 时按 id 查询，不卸载。",
                 false, true, schema(new String[] {"package", "confirm"}, Json.obj()
                         .put("package", text("应用包名。"))
                         .put("mode", text("standard 或 enhanced。"))
                         .put("confirm", bool("必须为 true。"))
+                        .put("updates", bool("true 时只卸载系统应用的更新。"))
                         .put("action", text("status 时只查询回执。"))
                         .put("id", text("回执编号。")))));
         tools.add(tool("station_apps_set_enabled",
-                "增强模式经 Shizuku 停用或启用一个非系统应用。标准模式拒绝。系统应用只读。confirm 必须为 true。返回回执 id。不读取应用私有数据。",
+                "增强模式经 Shizuku 冻结或解冻应用。标准模式拒绝。关键包拒绝冻结，已冻结的关键包可以解冻。confirm 必须为 true。返回回执 id。不读取应用私有数据。",
                 false, true, schema(new String[] {"package", "enabled", "confirm"}, Json.obj()
                         .put("package", text("应用包名。"))
-                        .put("enabled", bool("true 启用，false 停用。"))
+                        .put("enabled", bool("true 解冻，false 冻结。"))
+                        .put("mode", text("必须是 enhanced。"))
+                        .put("confirm", bool("必须为 true。")))));
+        tools.add(tool("station_apps_open",
+                "在手机上打开一个有桌面入口的应用。不需要 Shizuku，也不需要 confirm。打不开时说明原因。",
+                false, false, schema(new String[] {"package"}, Json.obj().put("package", text("应用包名。")))));
+        tools.add(tool("station_apps_force_stop",
+                "增强模式经 Shizuku 强行停止一个应用。标准模式拒绝。关键包拒绝。confirm 必须为 true。返回回执 id。",
+                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
+                        .put("package", text("应用包名。"))
+                        .put("mode", text("必须是 enhanced。"))
+                        .put("confirm", bool("必须为 true。")))));
+        tools.add(tool("station_apps_clear",
+                "增强模式经 Shizuku 清除一个应用的数据。标准模式拒绝。关键包拒绝。confirm 必须为 true。不能撤销。返回回执 id。",
+                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
+                        .put("package", text("应用包名。"))
                         .put("mode", text("必须是 enhanced。"))
                         .put("confirm", bool("必须为 true。")))));
         tools.add(tool("station_activity_list",

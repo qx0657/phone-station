@@ -182,12 +182,24 @@ final class FileOps {
         return AppCatalog.list();
     }
 
-    Json appsUninstall(String packageName, String mode, boolean confirm) {
-        return AppCatalog.uninstall(packageName, mode, confirm);
+    Json appsUninstall(String packageName, String mode, boolean confirm, boolean updates) {
+        return AppCatalog.uninstall(packageName, mode, confirm, updates);
     }
 
     Json appsSetEnabled(String packageName, boolean enabled, String mode, boolean confirm) {
         return AppCatalog.setEnabled(packageName, enabled, mode, confirm);
+    }
+
+    Json appsOpen(String packageName) {
+        return AppCatalog.open(packageName);
+    }
+
+    Json appsForceStop(String packageName, String mode, boolean confirm) {
+        return AppCatalog.forceStop(packageName, mode, confirm);
+    }
+
+    Json appsClear(String packageName, String mode, boolean confirm) {
+        return AppCatalog.clear(packageName, mode, confirm);
     }
 
     Json appsStatus(String id) {

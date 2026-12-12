@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** 应用列表。用量拿不到就留空。系统应用只读。标准模式卸载只打开系统确认。 */
+/** 应用列表。用量拿不到就留空。关键包拒绝冻结和卸载。标准模式卸载只打开系统确认。 */
 final class AppCatalog {
     private static final Pattern PACKAGE = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*");
 
@@ -23,12 +23,19 @@ final class AppCatalog {
         final long lastUsed;
         final String iconPng;
         final boolean enabled;
+        final long version;
+        final boolean updated;
 
         Row(String packageName, String label, boolean systemApp, long bytes, long lastUsed, String iconPng) {
             this(packageName, label, systemApp, bytes, lastUsed, iconPng, true);
         }
 
         Row(String packageName, String label, boolean systemApp, long bytes, long lastUsed, String iconPng, boolean enabled) {
+            this(packageName, label, systemApp, bytes, lastUsed, iconPng, enabled, 0, false);
+        }
+
+        Row(String packageName, String label, boolean systemApp, long bytes, long lastUsed, String iconPng,
+                boolean enabled, long version, boolean updated) {
             this.enabled = enabled;
             this.packageName = packageName;
             this.label = label;
@@ -36,19 +43,33 @@ final class AppCatalog {
             this.bytes = bytes;
             this.lastUsed = lastUsed;
             this.iconPng = iconPng;
+            this.version = version;
+            this.updated = updated;
         }
     }
 
     interface Source {
         List<Row> list(boolean icons, List<String> packages);
 
+        default String selfPackage() { return "dev.phonestation"; }
+
+        default boolean launcher(String packageName) { return false; }
+
         default String pin(String title, List<String> packages) { throw new FileFailure("桌面不支持固定快捷方式"); }
+
+        default void open(String packageName) { throw new FileFailure("打不开这个应用"); }
 
         void requestUninstall(String packageName);
 
         void uninstall(String packageName);
 
+        default void uninstallUpdates(String packageName) { throw new FileFailure("卸载更新失败"); }
+
         void setEnabled(String packageName, boolean enabled);
+
+        default void forceStop(String packageName) { throw new FileFailure("强行停止失败"); }
+
+        default void clearData(String packageName) { throw new FileFailure("清除数据失败"); }
     }
 
     static volatile Source source;
@@ -80,13 +101,16 @@ final class AppCatalog {
                 if (row.lastUsed < 0) {
                     usageKnown = false;
                 }
+                String guard = guard(current, row);
                 Json item = Json.obj()
                         .put("package", row.packageName)
                         .put("label", row.label == null || row.label.isEmpty() ? row.packageName : row.label)
                         .put("system", row.systemApp).put("enabled", row.enabled)
+                        .put("version", row.version).put("updated", row.updated)
                         .put("bytes", row.bytes < 0 ? Json.nul() : Json.num(row.bytes))
                         .put("lastUsed", row.lastUsed < 0 ? Json.nul() : Json.num(row.lastUsed))
-                        .put("icon", row.iconPng == null ? Json.nul() : Json.str(row.iconPng));
+                        .put("icon", row.iconPng == null ? Json.nul() : Json.str(row.iconPng))
+                        .put("guardReason", guard.isEmpty() ? Json.nul() : Json.str(guard));
                 apps.add(item);
             }
         }
@@ -96,7 +120,7 @@ final class AppCatalog {
                 .put("listed", current != null)
                 .put("usageKnown", current != null && usageKnown)
                 .put("usageNote", "用量统计需要在系统里授予使用情况访问。拿不到时留空。")
-                .put("systemNote", "系统应用只读。标准模式卸载打开系统确认，增强模式才静默卸载和停用。");
+                .put("systemNote", "普通应用可以打开、冻结、强行停止、清除数据和卸载。系统应用不能整包卸载，有更新的才可以卸载更新。关键包会拒绝并说明原因。标准模式卸载打开系统确认。冻结、强行停止和清除数据需要已授权的 Shizuku。");
     }
 
     static Json pin(String title, List<String> packages) {
@@ -111,26 +135,60 @@ final class AppCatalog {
         return Json.obj().put("state", state);
     }
 
+    static Json open(String packageName) {
+        Row row = require(packageName);
+        if (!row.enabled) {
+            throw new FileFailure("这个应用已冻结，先解冻再打开");
+        }
+        Source current = source;
+        if (current == null) {
+            throw new FileFailure("没有应用列表");
+        }
+        current.open(row.packageName);
+        return receipt("open", row.packageName, "standard", false, true, "已请求打开。");
+    }
+
     static Json uninstall(String packageName, String mode, boolean confirm) {
+        return uninstall(packageName, mode, confirm, false);
+    }
+
+    static Json uninstall(String packageName, String mode, boolean confirm, boolean updates) {
         if (!confirm) {
             throw new FileFailure("需要再次确认");
         }
         Row row = require(packageName);
-        if (row.systemApp) {
-            throw new FileFailure("系统应用只读");
-        }
-        String selected = modeOf(mode);
         Source current = source;
+        refuse(current, row);
+        String selected = modeOf(mode);
         if (current == null || receiptDir == null) {
             throw new FileFailure(current == null ? "没有应用列表" : "没有记下回执");
         }
         boolean silent = "enhanced".equals(selected);
+        if (updates) {
+            if (!row.systemApp) {
+                throw new FileFailure("这不是系统应用的更新");
+            }
+            if (!row.updated) {
+                throw new FileFailure("这个系统应用没有可卸载的更新");
+            }
+            if (silent) {
+                current.uninstallUpdates(packageName);
+            } else {
+                current.requestUninstall(packageName);
+            }
+            return receipt("uninstall-updates", packageName, selected, silent, false,
+                    silent ? "增强模式已卸载更新。" : "已打开系统确认，还没有卸载更新。");
+        }
+        if (row.systemApp) {
+            throw new FileFailure("系统应用不能整包卸载");
+        }
         if (silent) {
             current.uninstall(packageName);
         } else {
             current.requestUninstall(packageName);
         }
-        return receipt("uninstall", packageName, selected, silent, false);
+        return receipt("uninstall", packageName, selected, silent, false,
+                silent ? "增强模式已卸载。" : "已打开系统确认，还没有卸载。");
     }
 
     static Json setEnabled(String packageName, boolean enabled, String mode, boolean confirm) {
@@ -139,18 +197,55 @@ final class AppCatalog {
         }
         String selected = modeOf(mode);
         if (!"enhanced".equals(selected)) {
-            throw new FileFailure("标准模式不能停用或启用应用");
+            throw new FileFailure("标准模式不能停用或启用应用，需要已授权的 Shizuku");
         }
         Row row = require(packageName);
-        if (row.systemApp) {
-            throw new FileFailure("系统应用只读");
-        }
         Source current = source;
+        if (!enabled) {
+            refuse(current, row);
+        }
         if (current == null || receiptDir == null) {
             throw new FileFailure(current == null ? "没有应用列表" : "没有记下回执");
         }
         current.setEnabled(packageName, enabled);
-        return receipt(enabled ? "enable" : "disable", packageName, selected, true, false);
+        return receipt(enabled ? "enable" : "disable", packageName, selected, true, true,
+                enabled ? "已解冻。" : "已冻结。");
+    }
+
+    static Json forceStop(String packageName, String mode, boolean confirm) {
+        if (!confirm) {
+            throw new FileFailure("需要再次确认");
+        }
+        String selected = modeOf(mode);
+        if (!"enhanced".equals(selected)) {
+            throw new FileFailure("标准模式不能强行停止，需要已授权的 Shizuku");
+        }
+        Row row = require(packageName);
+        Source current = source;
+        refuse(current, row);
+        if (receiptDir == null) {
+            throw new FileFailure("没有记下回执");
+        }
+        current.forceStop(packageName);
+        return receipt("force-stop", packageName, selected, true, false, "已强行停止。");
+    }
+
+    static Json clear(String packageName, String mode, boolean confirm) {
+        if (!confirm) {
+            throw new FileFailure("需要再次确认");
+        }
+        String selected = modeOf(mode);
+        if (!"enhanced".equals(selected)) {
+            throw new FileFailure("标准模式不能清除数据，需要已授权的 Shizuku");
+        }
+        Row row = require(packageName);
+        Source current = source;
+        refuse(current, row);
+        if (receiptDir == null) {
+            throw new FileFailure("没有记下回执");
+        }
+        current.clearData(packageName);
+        return receipt("clear", packageName, selected, true, false, "已清除数据。");
     }
 
     static Json status(String id) {
@@ -169,6 +264,17 @@ final class AppCatalog {
             return Json.parse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
         } catch (IOException error) {
             throw new FileFailure("没有这张回执");
+        }
+    }
+
+    private static String guard(Source current, Row row) {
+        return AppGuard.reason(row.packageName, current.selfPackage(), current.launcher(row.packageName));
+    }
+
+    private static void refuse(Source current, Row row) {
+        String reason = guard(current, row);
+        if (!reason.isEmpty()) {
+            throw new FileFailure(reason);
         }
     }
 
@@ -196,7 +302,7 @@ final class AppCatalog {
         return selected;
     }
 
-    private static Json receipt(String action, String packageName, String mode, boolean silent, boolean undoable) {
+    private static Json receipt(String action, String packageName, String mode, boolean silent, boolean undoable, String impact) {
         String id = newId();
         Json result = Json.obj()
                 .put("id", id)
@@ -205,7 +311,7 @@ final class AppCatalog {
                 .put("mode", mode)
                 .put("silent", silent)
                 .put("undoable", undoable)
-                .put("impact", silent ? "增强模式已提交。停用可以再启用，卸载不能从这里恢复。" : "已打开系统确认，还没有卸载。");
+                .put("impact", impact);
         Path dir = receiptDir;
         if (dir == null) {
             throw new FileFailure("没有记下回执");

@@ -53,6 +53,7 @@ MAC_TESTS = {
     "PhotoSignals": ["PhotoSignals"],
     "LibraryStore": ["LibraryStore"],
     "PhotoThumbCache": ["PhotoThumbCache"],
+    "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
     "MtAccess": ["MtAccess"],
 }

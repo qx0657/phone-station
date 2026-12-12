@@ -29,13 +29,14 @@ final class FeaturePolicy {
         if (tool.startsWith("station_clipboard_")) { return "clipboard"; }
         if (tool.startsWith("station_notification_")) { return "notifications"; }
         if (tool.equals("station_notify")) { return "alerts"; }
-        if (tool.equals("station_file_open") || tool.equals("station_apps_pin_group")) { return "open"; }
+        if (tool.equals("station_file_open") || tool.equals("station_apps_pin_group") || tool.equals("station_apps_open")) { return "open"; }
         if (tool.equals("station_stay_awake")) { return "awake"; }
         if (tool.equals("station_torch")) { return "torch"; }
         if (tool.startsWith("station_screen_capture")) { return "capture"; }
         if (tool.startsWith("station_screen_")) { return "screen"; }
         if (tool.startsWith("station_shell_") || tool.startsWith("station_terminal_")
-                || tool.equals("station_apps_uninstall") || tool.equals("station_apps_set_enabled")) { return "shell"; }
+                || tool.equals("station_apps_uninstall") || tool.equals("station_apps_set_enabled")
+                || tool.equals("station_apps_force_stop") || tool.equals("station_apps_clear")) { return "shell"; }
         switch (tool) {
             case "station_file_access_policy": case "station_storage_summary": case "station_file_list":
             case "station_file_stat": case "station_file_read_text": case "station_file_read_bytes":
