@@ -27,9 +27,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # This job runs every Go module, including lib/stationd which requires
+      # 1.24. setup-go sets GOTOOLCHAIN=local, so a 1.23 toolchain will not
+      # fetch 1.24. The relay job below does not build stationd.
       - uses: actions/setup-go@v7
         with:
-          go-version-file: lib/remote-gateway/go.mod
+          go-version-file: lib/stationd/go.mod
           cache: false
       - name: Select macOS 26 or newer SDK
         run: |
