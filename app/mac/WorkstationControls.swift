@@ -40,7 +40,10 @@ struct ControlTile: View {
     let symbol: String
     var active: Bool = false
     var enabled: Bool = true
+    var help: String? = nil
+    var helpArgument: String? = nil
     let action: () -> Void
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: action) {
@@ -55,10 +58,34 @@ struct ControlTile: View {
             .frame(maxWidth: .infinity, minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(PressFadeStyle())
+        .focused($focused)
+        .background {
+            HoverWash(radius: 10, enabled: enabled, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
         .accessibilityLabel(StationL10n.text(title))
+        .modifier(OptionalTileHelp(text: help, argument: helpArgument))
+    }
+}
+
+private struct OptionalTileHelp: ViewModifier {
+    var text: String?
+    var argument: String?
+
+    func body(content: Content) -> some View {
+        if let text, !text.isEmpty {
+            let shown = argument.map { StationL10n.format(text, $0) } ?? StationL10n.text(text)
+            content.help(shown)
+        } else {
+            content
+        }
     }
 }
 

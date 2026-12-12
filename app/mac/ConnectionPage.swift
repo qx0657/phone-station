@@ -13,10 +13,13 @@ struct ConnectionPage: View {
                     VStack(alignment: .leading, spacing: 8) {
                         StationRows.sectionTitle(StationL10n.text("本地连接"))
                         VStack(alignment: .leading, spacing: 0) {
+                            let adbOnline = station.link.serial != nil
+                            let usb = adbOnline && station.link.transport == "USB 连接"
+                            let lanFact = station.mcp.lanFact(adbOnline: adbOnline, usb: usb)
                             StationRows.connectionRow(station.link.transport == "USB 连接" ? "USB" : StationL10n.text("无线调试"),
                                 symbol: station.link.transport == "USB 连接" ? "cable.connector" : "wifi",
-                                status: station.link.adbStatusLabel, online: station.link.serial != nil,
-                                checking: station.link.serial == nil && (!station.isPhonePaused || station.link.isManualConnecting) && (station.link.isChecking || station.link.isReconnecting))
+                                status: station.link.adbStatusLabel, online: adbOnline,
+                                checking: !adbOnline && (!station.isPhonePaused || station.link.isManualConnecting) && (station.link.isChecking || station.link.isReconnecting))
                             VStack(alignment: .leading, spacing: 10) {
                                 if station.link.isUnverified {
                                     Text(StationL10n.text(station.link.deviceDetail)).font(.subheadline).foregroundStyle(StationPalette.caution)
@@ -47,18 +50,17 @@ struct ConnectionPage: View {
                                     }.padding(.top, 6)
                                 }.font(.subheadline)
                             }.padding(.horizontal, 12).padding(.bottom, 12)
-                        }.elevatedGroup()
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        StationRows.sectionTitle(StationL10n.text("局域网"))
-                        VStack(alignment: .leading, spacing: 0) {
+                            StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.toggleRow("允许局域网连接", symbol: "wifi",
-                                subtitle: "默认关闭。开启后，已配对的手机可以在同一局域网直接连接，并优先于远程中继。",
+                                subtitle: "已配对的手机可以直接把文件送到这台电脑。无线调试断开时，命令也走这里。",
                                 isOn: Binding(get: { station.mcp.lanEnabled }, set: { station.mcp.setLan($0) }),
                                 enabled: station.feedback.activity == nil && !station.mcp.lanBusy)
-                            Text(StationL10n.text(station.mcp.lanStatusLabel))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .padding(.horizontal, 12).padding(.bottom, 12)
+                            if !lanFact.isEmpty {
+                                Text(StationL10n.text(lanFact))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.leading, 38).padding(.trailing, 12).padding(.bottom, 12)
+                            }
                         }.elevatedGroup()
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -78,7 +80,8 @@ struct ConnectionPage: View {
                     DisclosureGroup(StationL10n.text("连接检查"), isExpanded: $showsDiagnostics) {
                         VStack(spacing: 0) {
                             StationRows.connectionRow(StationL10n.text("当前通道"), symbol: "point.3.connected.trianglepath.dotted",
-                                status: StationL10n.text(station.mcp.routeLabel), online: station.mcp.listening)
+                                status: StationL10n.text(station.mcp.diagnosticRoute(usb: station.link.serial != nil && station.link.transport == "USB 连接")),
+                                online: station.mcp.listening)
                             StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.connectionRow(StationL10n.text("本地 MCP"), symbol: "cable.connector",
                                 status: station.mcp.localOnline ? StationL10n.text("可用") : StationL10n.text("未连通"), online: station.mcp.localOnline)

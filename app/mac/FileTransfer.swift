@@ -1,0 +1,53 @@
+import Foundation
+
+/// Phone-to-Mac file body. One GET on the existing share stream, including files larger than 8 MiB.
+enum FileTransfer {
+    enum Failure: Error, LocalizedError {
+        case refused
+        case incomplete
+        var errorDescription: String? {
+            switch self {
+            case .refused: return "这个文件不能接收"
+            case .incomplete: return "文件已变化或读取不完整，请刷新后再试。"
+            }
+        }
+    }
+
+    static func pull(path: String, size: Int64, endpoint: String, token: String, session: URLSession = .shared) async throws -> Data {
+        guard let request = FileShare.pullRequest(path: path, size: size, endpoint: endpoint, token: token) else {
+            throw Failure.refused
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, Int64(data.count) == size else {
+            throw Failure.incomplete
+        }
+        return data
+    }
+}
+
+/// Photo originals use the same share stream as a file-page send.
+enum PhotoOriginal {
+    static func pull(path: String, size: Int64, endpoint: String, token: String, session: URLSession = .shared) async throws -> Data {
+        try await FileTransfer.pull(path: path, size: size, endpoint: endpoint, token: token, session: session)
+    }
+}
+
+/// Follow a directory listing until the phone says the page is complete.
+enum DirectoryPages {
+    static func collect(page: (_ offset: Int) async throws -> [String: Any],
+                        onPage: (([[String: Any]]) -> Void)? = nil) async throws -> [[String: Any]] {
+        var offset = 0
+        var rows: [[String: Any]] = []
+        var hops = 0
+        while hops < 4096 {
+            hops += 1
+            let reply = try await page(offset)
+            rows.append(contentsOf: reply["entries"] as? [[String: Any]] ?? [])
+            onPage?(rows)
+            guard reply["hasMore"] as? Bool == true,
+                  let next = (reply["continuation"] as? NSNumber)?.intValue, next > offset else { return rows }
+            offset = next
+        }
+        return rows
+    }
+}

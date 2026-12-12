@@ -16,7 +16,7 @@
 
 | 产物 | SHA-256 |
 | --- | --- |
-| `build/adb-keep.apk` | `97ee462e5adbb68d4b9d69d92029d4dcfc2177e723a7b8662bef1cd7055ae638` |
+| `build/phone-app.apk` | `97ee462e5adbb68d4b9d69d92029d4dcfc2177e723a7b8662bef1cd7055ae638` |
 | `build/.phone-station/手机工位.app` 的完整包目录回执 | `58a1cfd1420dbe258fac4b042861b59e99b96604ca3df24c18ab8ecd51c19032` |
 | `build/.phone-station/relay/linux-amd64/phone-relay` | `ea11bfb218c3e1d53f9a7b0dc41fccc226f334049d1ef8894dc705250e4f91fd` |
 

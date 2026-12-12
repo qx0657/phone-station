@@ -55,7 +55,7 @@ enum MicrophoneCaptureMode: String, CaseIterable {
 }
 
 enum MicrophonePhone {
-    static let authority = "content://dev.phonestation.adbkeep.microphone"
+    static let authority = "content://dev.phonestation.microphone"
     private static let cache = "/data/local/tmp/phone-station-microphone"
     private static let logger = Logger(subsystem: "com.qx0657.phonestation", category: "microphone")
 

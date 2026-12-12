@@ -18,7 +18,7 @@ Android 64 起需在手机开启「Shell 与安装」，APK 上传和核验还�
 ./scripts/shell.sh 'pm list packages'
 # 查询原 shell 后台任务，不重新执行
 ./scripts/shell.sh --job-status <32位任务编号>
-./scripts/shell.sh --json --timeout-ms 60000 'dumpsys package dev.phonestation.adbkeep'
+./scripts/shell.sh --json --timeout-ms 60000 'dumpsys package dev.phonestation'
 
 # 上传前只检查远程能力，不安装；通道未就绪返回 75，未授权或未验证机型返回 1
 ./scripts/install-apk.sh --check
@@ -33,7 +33,7 @@ Android 64 起需在手机开启「Shell 与安装」，APK 上传和核验还�
 ./scripts/android.sh --remote
 
 # 更新手机工位时只恢复后台，不打开主页
-./scripts/install-apk.sh --no-open /电脑上的路径/adb-keep.apk
+./scripts/install-apk.sh --no-open /电脑上的路径/phone-app.apk
 
 # 安装或启动结果未确认时，只查询原任务
 ./scripts/install-apk.sh --status '<32位安装任务编号>'

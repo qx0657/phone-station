@@ -11,15 +11,20 @@ final class Station: ObservableObject {
     let screen: ScreenSession
     let torch: TorchSession
     let microphone = MicrophoneSession()
+    let camera = CameraSession()
     let files: RecentFilesSession
     let transfers = TransferQueue()
     let phoneFiles = PhoneFilesModel()
-    let photos = PhotoLibraryModel()
-    let apps = AppListModel()
+    let appGroups = AppGroups()
+    let library = LibraryCache()
+    var pendingPhotoReview = false
+    @Published var pendingAPK: UUID?
+    var pendingAPKRoute: WorkstationReadRoute?
     let activity = ActivityListModel()
     let commands: CommandSession
     let login: LoginSession
     let mcp: McpSession
+    let mt: MtAccessSession
     let setup: SetupSession
     let clipboard: ClipboardSession
     let notifications: NotificationSession
@@ -117,6 +122,8 @@ final class Station: ObservableObject {
         workspaceOpen = true
         if page != next { page = next }
     }
+    /// 设置窗口已经开着时 `settingsOpen` 不再变化。App 用这个回调把它提到最前。
+    var onPresentSettings: (() -> Void)?
     func showSettings(_ next: StationPage) {
         if !settingsOpen {
             settingsNavigation.reset()
@@ -125,9 +132,10 @@ final class Station: ObservableObject {
             suppressSettingsNavigation = false
             settingsOpen = true
             if settingsPage != next { settingsPage = next }
-            return
+        } else if settingsPage != next {
+            settingsPage = next
         }
-        if settingsPage != next { settingsPage = next }
+        onPresentSettings?()
     }
     @Published private(set) var featureGroup: PhoneFeatureGroup?
     func openFeatures(_ group: PhoneFeatureGroup? = nil) {
@@ -179,6 +187,7 @@ final class Station: ObservableObject {
         commands = CommandSession(feedback: feedback)
         login = LoginSession()
         mcp = McpSession(feedback: feedback)
+        mt = MtAccessSession()
         setup = SetupSession(feedback: feedback)
         clipboard = ClipboardSession()
         notifications = NotificationSession()
@@ -203,6 +212,9 @@ final class Station: ObservableObject {
 
     /// 没有打开的表面时不转发子会话。菜单栏、主窗口和设置窗口各自只转发自己读到的会话。
     private func bindPage() {
+        let watchCommands = panelVisible || (workspaceOpen && (page == .commands || page == .editCommand))
+        let startedWatching = watchCommands && !commands.monitoring
+        commands.monitoring = watchCommands
         pageWatch.removeAll()
         guard surfaceVisible else { return }
         observe(feedback)
@@ -210,16 +222,16 @@ final class Station: ObservableObject {
         observe(link)
         observe(mcp)
         if panelVisible {
-            observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone)
+            observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone); observe(camera); observe(commands)
         }
         if workspaceOpen {
             switch page {
             case .overview:
-                observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone)
+                observe(health); observe(clipboard); observe(notifications); observe(screen); observe(remoteControls); observe(files); observe(microphone); observe(camera)
             case .screen:
                 observe(screen); observe(files); observe(remoteControls); observe(microphone)
             case .files:
-                observe(files)
+                observe(files); observe(transfers)
             case .apps:
                 observe(transfers)
             case .photos, .cleanup:
@@ -227,11 +239,13 @@ final class Station: ObservableObject {
             case .relay:
                 observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
             case .peripherals:
-                observe(microphone); observe(remoteControls); observe(setup)
+                observe(microphone); observe(camera); observe(remoteControls); observe(setup)
             case .ai:
-                observe(remoteControls); observe(setup)
+                observe(remoteControls); observe(setup); observe(mt)
             case .commands, .editCommand:
                 observe(commands); observe(remoteControls)
+            case .activity:
+                break
             case .discover:
                 observe(torch); observe(remoteControls); observe(setup)
             case .connection, .stationPair, .remoteRelay, .features, .remotePermissions, .settingsGeneral, .about:
@@ -252,10 +266,11 @@ final class Station: ObservableObject {
                 observe(login); observe(remoteControls); observe(setup)
             case .about:
                 observe(login)
-            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover, .editCommand:
+            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover, .editCommand:
                 break
             }
         }
+        if startedWatching { commands.refreshRemote() }
     }
 
     private func observe<Object: ObservableObject>(_ object: Object) {
@@ -356,6 +371,7 @@ final class Station: ObservableObject {
 
     private func finishQuit() {
         screen.stopMirror()
+        camera.stop()
         if torch.isBeating {
             torch.stopForQuit()
             return
@@ -364,6 +380,10 @@ final class Station: ObservableObject {
     }
 
     private func wire() {
+        camera.allowed = { [weak self] in
+            guard let self else { return false }
+            return self.link.serial != nil && !self.isPhonePaused
+        }
         remoteEvents.route = { [weak self] in
             guard let self, self.mcp.channel == "remote", self.mcp.requestAvailable else { return nil }
             return (self.mcp.endpoint, self.mcp.token)
@@ -473,8 +493,10 @@ final class Station: ObservableObject {
             self.microphone.notePhones(self.link.phones, preferred: PhoneRoster.remembered(defaults: .standard))
             if recovered { self.microphone.noteLinkRecovered() }
             self.torch.noteSerial(serial)
+            self.camera.noteSerial(serial)
             self.commands.noteSerial(serial)
             self.mcp.noteSerial(serial)
+            self.refreshMtPhone()
             self.publishEventIdentity()
             if serial != nil { self.refreshAdbFeaturesIfNeeded() }
         }
@@ -483,6 +505,9 @@ final class Station: ObservableObject {
             self.link.notePhoneFeatures(self.remoteControls.reading?.features)
             self.publishEventIdentity()
             self.syncLocalMcp()
+        }
+        mcp.onDirectOnline = { [weak self] online in
+            self?.link.noteDirectOnline(online)
         }
         mcp.onRemoteConnection = { [weak self] connected in
             guard let self else { return }
@@ -523,6 +548,19 @@ final class Station: ObservableObject {
         setup.onFinished = { [weak self] in
             Task { await self?.link.probe(readingControls: true) }
         }
+        refreshMtPhone()
+    }
+
+    func refreshMtPhone() {
+        mt.notePhone(serial: link.serial, remembered: PhoneRoster.remembered(defaults: .standard))
+        var serials: [String] = []
+        if let serial = link.serial {
+            if let seat = link.phones.first(where: { $0.serial == serial || $0.aliases.contains(serial) }) {
+                serials.append(contentsOf: seat.aliases)
+            }
+            serials.append(serial)
+        }
+        mt.noteLanHost(MtLanHost.first(in: serials))
     }
 
     private func publishEventIdentity() {

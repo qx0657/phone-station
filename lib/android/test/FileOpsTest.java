@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 /** 标准模式的选择、确认和包格式。不连接手机，也不声称已经采到画面。 */
 final class ScreenRouteTest {

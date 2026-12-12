@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 final class HelperPinsTest {
     public static void main(String[] args) {

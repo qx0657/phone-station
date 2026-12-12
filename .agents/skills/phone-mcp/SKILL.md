@@ -82,6 +82,6 @@ Mac 19 起，可为独立 MCP 客户端签发 `status`、`files.read`、`files.w
 
 ### 响铃找手机
 
-仅用户明确要求找手机或本次响铃时调用 `device_control`，`action: find_phone`、`on: true` 开始、false 停止；手机内部为 `station_find_phone`。先只读 `device_status` 核对机型及 findPhone 的 available/reason。Android 73 / Mac 38 起支持，本地与远程 MCP 共用闹钟音频，静音／振动仍响，最多 30 秒，手机通知可停止；勿扰禁用闹钟时不保证可听。不自动改变勿扰或申请权限。超时后只读查 findPhone.ringing/until，不重发开始请求。此操作不属于会话完成提醒，不用 notify.sh 代替。机制与恢复边界见 `docs/notify.md` 的「响铃找手机」。
+仅用户明确要求找手机或本次响铃时调用 `device_control`，`action: find_phone`、`on: true` 开始、false 停止；手机内部为 `station_find_phone`。先只读 `device_status` 核对机型及 findPhone 的 available/reason。Android 73 / Mac 38 起支持。Android 79 起不看「电脑提醒 → 手机」，那个开关只控制会话提醒。本地与远程 MCP 共用闹钟音频，静音／振动仍响，最多 30 秒，手机通知可停止；勿扰禁用闹钟时不保证可听。不自动改变勿扰或申请权限。超时后只读查 findPhone.ringing/until，不重发开始请求。此操作不属于会话完成提醒，不用 notify.sh 代替。机制与恢复边界见 `docs/notify.md` 的「响铃找手机」。
 
 实现与验证见 `docs/remote-controls.md`。

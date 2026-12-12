@@ -86,13 +86,13 @@ Mac 20 先通过固定 TLS 的 status 握手取得会话代号，再提交唯一
 
 MCP 本地监听时，手机「MCP 服务 → 接入信息与说明」中显示 `http://127.0.0.1:8765/mcp`，这条地址只在手机上听。电脑固定访问统一网关 `http://127.0.0.1:18765/mcp`；菜单栏页显示当前通道和接入地址，提供「复制 Authorization」，不展示令牌明文；`./scripts/mcp.sh` 打印地址与授权头。令牌不出现在手机界面或应用日志中；电脑经 adb 读取受 DUMP 权限保护的诊断入口。菜单栏没开着、也没再跑 `status` 或 `stop` 时，已经建立的 adb 转发会留到下一次。
 
-手机首页的「MCP 服务」是能力与接入管理页，文件访问、命令与安装、屏幕与手机控制三个入口分别打开对应功能开关与权限检查。状态与功能选择保持分离；接入地址、怎么连上、能做的、做不到的、交接说明收在默认折叠的「接入信息与说明」中。工具名和参数留在本文。旧说明页的 21 版真机记录见 [adb-keep.md](../adb-keep.md)，不作为当前新版布局的验收记录。
+手机首页的「MCP 服务」是能力与接入管理页，文件访问、命令与安装、屏幕与手机控制三个入口分别打开对应功能开关与权限检查。状态与功能选择保持分离；接入地址、怎么连上、能做的、做不到的、交接说明收在默认折叠的「接入信息与说明」中。工具名和参数留在本文。旧说明页的 21 版真机记录见 [android.md](../android.md)，不作为当前新版布局的验收记录。
 
 ## 监听和令牌
 
 服务只绑定手机上的 `127.0.0.1`，不听局域网。Mac 本机网关也只绑定 `127.0.0.1:18765`。
 
-同一台手机上别的应用也能访问 `127.0.0.1`，所以手机本地 MCP 每个请求仍要带 Bearer。令牌是进程里的 16 字节随机数，打成 32 位大写十六进制。服务启动不再把令牌写入 logcat；脚本只用 `dumpsys activity service dev.phonestation.adbkeep/.FileMcpService` 刷新令牌，不依赖日志留存。这条服务诊断入口受系统 DUMP 权限保护，普通应用不能调用，不要把完整输出贴进聊天或仓库。本机网关只从 adb 读取这个令牌；远程手机客户端另用进程内的随机令牌调用现有 MCP 分发器，不把本地令牌送到中继。
+同一台手机上别的应用也能访问 `127.0.0.1`，所以手机本地 MCP 每个请求仍要带 Bearer。令牌是进程里的 16 字节随机数，打成 32 位大写十六进制。服务启动不再把令牌写入 logcat；脚本只用 `dumpsys activity service dev.phonestation/.FileMcpService` 刷新令牌，不依赖日志留存。这条服务诊断入口受系统 DUMP 权限保护，普通应用不能调用，不要把完整输出贴进聊天或仓库。本机网关只从 adb 读取这个令牌；远程手机客户端另用进程内的随机令牌调用现有 MCP 分发器，不把本地令牌送到中继。
 
 令牌不放进 `Settings.Secure`。那项设置任何应用都能读，和本机监听放在一起就会被拿走。
 
@@ -112,7 +112,7 @@ Android 15 上，清单里没有 `exported` 的前台服务，shell 直接 `am s
 `./scripts/android.sh --adb` 的本地安装流程在两次 `pm grant` 之后再执行；远程更新沿用已有权限：
 
 ```text
-appops set --uid dev.phonestation.adbkeep MANAGE_EXTERNAL_STORAGE allow
+appops set --uid dev.phonestation MANAGE_EXTERNAL_STORAGE allow
 ```
 
 `pm grant` 授不上「所有文件访问」。授上之后 `appops get` 打印 `Uid mode: MANAGE_EXTERNAL_STORAGE: allow`。清单里的 `INTERNET` 用来在本机监听和连接已配置的中继，安装时就有。
@@ -155,8 +155,8 @@ Home 是 `/storage/emulated/0`。`path` 空着就是这里。相对路径从这�
 
 应用自己的外部目录不开放，返回「这条路径不开放」：
 
-- `/storage/emulated/0/Android/data/dev.phonestation.adbkeep`
-- `/storage/emulated/0/Android/obb/dev.phonestation.adbkeep`
+- `/storage/emulated/0/Android/data/dev.phonestation`
+- `/storage/emulated/0/Android/obb/dev.phonestation`
 
 路径上每一段都不跟随链接。碰到链接是「不跟随链接」。
 

@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 public final class InstallRecoveryTest {
     public static void main(String[] args) {

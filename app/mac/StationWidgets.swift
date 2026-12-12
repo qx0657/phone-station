@@ -8,6 +8,8 @@ typealias StationViewState<Value> = SwiftUI.State<Value>
 
 enum StationChrome {
     static let cardRadius: CGFloat = 12
+    /// Control-center cells have no resting plate, so this is stronger than the 6% row wash.
+    static let controlHoverAlpha: CGFloat = 0.10
 }
 
 private struct StationTextFactorKey: EnvironmentKey {
@@ -429,6 +431,9 @@ struct PressFadeStyle: ButtonStyle {
 struct HoverWash: NSViewRepresentable {
     var radius: CGFloat = 8
     var enabled: Bool = true
+    var alpha: CGFloat = 0.06
+    /// Menu-bar popovers are not always the key window. Pass true so hover still paints there.
+    var tracksOutsideKeyWindow = false
     var onInside: ((Bool) -> Void)?
     var onFrame: ((NSRect, NSWindow) -> Void)?
 
@@ -436,12 +441,16 @@ struct HoverWash: NSViewRepresentable {
         let view = HoverWashView()
         view.radius = radius
         view.tracksHover = enabled
+        view.washAlpha = alpha
+        view.tracksOutsideKeyWindow = tracksOutsideKeyWindow
         return view
     }
 
     func updateNSView(_ nsView: HoverWashView, context: Context) {
         nsView.radius = radius
         nsView.tracksHover = enabled
+        nsView.washAlpha = alpha
+        nsView.tracksOutsideKeyWindow = tracksOutsideKeyWindow
         nsView.onInside = onInside
         nsView.onFrame = onFrame
         if !enabled { nsView.clearWash() }
@@ -459,10 +468,23 @@ final class HoverWashView: NSView {
         didSet { applyCorner() }
     }
     var tracksHover = true
+    var washAlpha: CGFloat = 0.06 {
+        didSet {
+            guard washAlpha != oldValue, inside else { return }
+            fade(to: washColor)
+        }
+    }
+    var tracksOutsideKeyWindow = false {
+        didSet {
+            guard tracksOutsideKeyWindow != oldValue else { return }
+            updateTrackingAreas()
+        }
+    }
     var onInside: ((Bool) -> Void)?
     var onFrame: ((NSRect, NSWindow) -> Void)?
     private var tracking: NSTrackingArea?
     private var lastReported: NSRect?
+    private var inside = false
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -483,9 +505,10 @@ final class HoverWashView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
+        let activity: NSTrackingArea.Options = tracksOutsideKeyWindow ? .activeAlways : .activeInKeyWindow
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseEnteredAndExited, activity, .inVisibleRect],
             owner: self,
             userInfo: nil)
         addTrackingArea(area)
@@ -494,7 +517,8 @@ final class HoverWashView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         guard tracksHover else { return }
-        fade(to: NSColor.labelColor.withAlphaComponent(0.06).cgColor)
+        inside = true
+        fade(to: washColor)
         onInside?(true)
         reportFrameIfNeeded(deferred: false)
     }
@@ -519,7 +543,12 @@ final class HoverWashView: NSView {
     }
 
     func clearWash() {
+        inside = false
         fade(to: NSColor.clear.cgColor)
+    }
+
+    private var washColor: CGColor {
+        NSColor.labelColor.withAlphaComponent(washAlpha).cgColor
     }
 
     private func fade(to color: CGColor?) {

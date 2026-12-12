@@ -20,6 +20,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     private let station = Station()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private let quickCommands = QuickCommandPopover()
     private var workspaceWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var workspaceSubscription: AnyCancellable?
@@ -91,10 +92,19 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
                 self.station.screen.refreshMirrorChrome()
             }
         }
+        if station.workspaceOpen { syncWorkspace(true) }
         schedulePlacementLog()
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let path = urls.compactMap(FileShare.folderFromShortcut).first else { return }
+        station.phoneFiles.open(path)
+        station.showWorkspace(.files)
+        if statusItem != nil { syncWorkspace(true) }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        station.camera.stop()
         station.microphone.stop(synchronous: true)
         station.link.stopWatch()
         station.mcp.stopWatch()
@@ -128,7 +138,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         panel.behavior = .transient
         panel.animates = false
         panel.delegate = self
-        let host = NSHostingController(rootView: ControlCenter(station: station))
+        let host = NSHostingController(rootView: ControlCenter(station: station, quickCommands: quickCommands))
         host.sizingOptions = .preferredContentSize
         panel.contentSize = NSSize(width: 360, height: 420)
         panel.contentViewController = host
@@ -138,6 +148,10 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         }
         settingsSubscription = station.$settingsOpen.dropFirst().sink { [weak self] open in
             DispatchQueue.main.async { self?.syncSettings(open) }
+        }
+        station.onPresentSettings = { [weak self] in
+            // 这次点击落在主窗口上。等点击结束再前置，避免主窗口把 key window 拿回去。
+            DispatchQueue.main.async { self?.raiseSettingsWindow() }
         }
         NotificationBannerCenter.shared.onOpen = { [weak self] in
             self?.station.relayTab = .notifications
@@ -267,7 +281,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         }
         guard let popover else { return }
         if popover.isShown {
-            popover.performClose(nil)
+            popover.close()
         } else {
             showMainPanel(offerPairing: true)
         }
@@ -275,6 +289,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     private func showPhoneMenu() {
         guard let button = statusItem?.button else { return }
+        quickCommands.dismiss()
         let menu = NSMenu()
         func item(_ title: String, _ action: Selector) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -303,10 +318,54 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
             menu.addItem(parent)
         }
         menu.addItem(.separator())
+        appendSavedCommands(to: menu)
+        if station.commands.canOpenShell {
+            menu.addItem(menuItem(StationL10n.text(station.commands.shellTitle), #selector(openShellFromMenu), ""))
+        }
+        menu.addItem(.separator())
         menu.addItem(item(StationL10n.text("设置"), #selector(openSettingsFromMenu)))
         menu.addItem(item(StationL10n.text("退出"), #selector(quitFromMenu)))
+        menu.autoenablesItems = false
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
     }
+
+    private func appendSavedCommands(to menu: NSMenu) {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let items = StatusBarCommandMenu.submenu(
+            commands: station.commands.commands,
+            enabled: { station.commands.disabledReason(for: $0) == nil })
+        for item in items {
+            switch item {
+            case .empty:
+                let entry = NSMenuItem(title: StationL10n.text("还没有保存的命令。"), action: nil, keyEquivalent: "")
+                entry.isEnabled = false
+                submenu.addItem(entry)
+            case .command(let id, let title, let enabled):
+                let entry = NSMenuItem(title: title, action: #selector(runSavedCommand(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = id.uuidString
+                entry.isEnabled = enabled
+                if let command = station.commands.commands.first(where: { $0.id == id }) {
+                    let reason = station.commands.disabledReason(for: command)
+                    entry.toolTip = reason.map { StationL10n.text($0) } ?? command.arguments
+                }
+                submenu.addItem(entry)
+            }
+        }
+        let parent = NSMenuItem(title: StationL10n.text("快捷命令"), action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        parent.isEnabled = true
+        menu.addItem(parent)
+    }
+
+    @objc private func runSavedCommand(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw),
+              let command = station.commands.commands.first(where: { $0.id == id }) else { return }
+        station.commands.run(command)
+    }
+
+    @objc private func openShellFromMenu() { station.commands.openDeviceShell() }
 
     @objc private func choosePhone(_ sender: NSMenuItem) {
         guard let serial = sender.representedObject as? String else { return }
@@ -348,17 +407,21 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     private func syncSettings(_ open: Bool) {
         if open {
-            let window = ensureSettingsWindow()
-            window.title = station.settingsWindowTitle
-            NSApp.setActivationPolicy(.regular)
-            if !window.isVisible {
-                window.makeKeyAndOrderFront(nil)
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
+            raiseSettingsWindow()
         } else {
             settingsWindow?.orderOut(nil)
         }
         applyPresence()
+    }
+
+    /// 打开或再次点设置入口时，已经在屏幕上的设置窗口也要到最前并成为 key window。
+    private func raiseSettingsWindow() {
+        guard station.settingsOpen else { return }
+        let window = ensureSettingsWindow()
+        window.title = station.settingsWindowTitle
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
     private func ensureWorkspaceWindow() -> NSWindow {
@@ -466,10 +529,10 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         }
         localDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             let point = NSEvent.mouseLocation
-            let swallow = MainActor.assumeIsolated { () -> Bool in
-                self?.handleLocalDismiss(mouse: true, at: point) ?? false
+            MainActor.assumeIsolated {
+                self?.closeFromOutsideClick(at: point)
             }
-            return swallow ? nil : event
+            return event
         }
     }
 
@@ -492,12 +555,13 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
             return station.performEscape(settings: key === settingsWindow)
         }
         guard popover?.isShown == true else { return false }
+        if quickCommands.dismiss() { return true }
         if station.dialog != nil {
             station.dialog = nil
             return true
         }
         logger.notice("Menu bar panel closed from Escape")
-        popover?.performClose(nil)
+        popover?.close()
         return true
     }
 
@@ -514,20 +578,14 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
 
     /// The status item handles its own toggle. Closing here as well would reopen on the same click.
     private func closeFromOutsideClick(at point: NSPoint) {
-        guard popover?.isShown == true else { return }
-        if clickHitsStatusItem(point) || clickHitsPopover(point) { return }
-        logger.notice("Menu bar panel closed from an outside click")
-        popover?.performClose(nil)
-    }
-
-    /// An outside click still goes through, so the window under it is reached.
-    private func handleLocalDismiss(mouse: Bool, at point: NSPoint) -> Bool {
-        guard popover?.isShown == true else { return false }
-        if mouse, !clickHitsStatusItem(point), !clickHitsPopover(point) {
-            logger.notice("Menu bar panel closed from an outside click")
-            popover?.performClose(nil)
+        guard popover?.isShown == true, !clickHitsStatusItem(point), !quickCommands.contains(point) else { return }
+        if clickHitsPopover(point) {
+            if !quickCommands.anchorContains(point) { quickCommands.dismiss() }
+            return
         }
-        return false
+        logger.notice("Menu bar panel closed from an outside click")
+        // AppKit's close() also dismisses the popover anchored to Quick commands.
+        popover?.close()
     }
 
     private func clickHitsStatusItem(_ point: NSPoint) -> Bool {
@@ -562,6 +620,7 @@ extension PhoneStationApp: NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        quickCommands.dismiss()
         statusItem?.button?.setAccessibilityChildren(nil)
         let keepSettings = station.settingsOpen
         station.panelVisible = false
@@ -588,8 +647,13 @@ extension PhoneStationApp: NSWindowDelegate {
         DispatchQueue.main.async { self.applyPresence() }
     }
 
+    /// 点 Dock 或再次打开时，已可见的主窗口留在当前页，只提到最前。没有可见窗口时才打开主窗口。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        station.showWorkspace(.overview)
+        if flag {
+            if station.workspaceOpen { raiseWorkspaceWindow() }
+            return true
+        }
+        station.showWorkspace(station.page)
         raiseWorkspaceWindow()
         return true
     }

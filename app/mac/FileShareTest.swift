@@ -26,6 +26,17 @@ enum FileShareTest {
         precondition(FileShare.uploadRequest(name: "wide.bin", size: FileShare.maxShareBytes + 1, endpoint: "http://127.0.0.1:18765/mcp", token: "t") == nil)
         precondition(FileShare.uploadRequest(name: "../x", size: 1, endpoint: "http://127.0.0.1:18765/mcp", token: "t") == nil)
         precondition(FileShare.maxShareBytes > 128 * 1024)
+        let rootShortcut = FileShare.folderShortcut("/storage/emulated/0")
+        precondition(rootShortcut?.scheme == "phonestation" && rootShortcut?.host == "folder")
+        precondition(rootShortcut.flatMap(FileShare.folderFromShortcut) == "/storage/emulated/0")
+        let subShortcut = FileShare.folderShortcut("/storage/emulated/0/Download/手机工位")
+        precondition(subShortcut.flatMap(FileShare.folderFromShortcut) == "/storage/emulated/0/Download/手机工位")
+        precondition(FileShare.folderShortcut("/storage/emulated/0/Android/data") == nil)
+        precondition(FileShare.folderShortcut("/storage/emulated/0/.phonestation-trash") == nil)
+        precondition(FileShare.folderShortcut("/storage/emulated/0/Download/../DCIM") == nil)
+        precondition(FileShare.folderFromShortcut(URL(string: "phonestation://folder?path=/storage/emulated/0/Android")!) == nil)
+        precondition(FileShare.folderFromShortcut(URL(string: "phonestation://folder/extra?path=/storage/emulated/0")!) == nil)
+        precondition(FileShare.folderFromShortcut(URL(string: "https://folder?path=/storage/emulated/0")!) == nil)
         print("FileShareTest ok")
     }
 }

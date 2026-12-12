@@ -12,6 +12,7 @@ enum StationPage: Equatable, Hashable {
     case peripherals
     case ai
     case commands
+    case activity
     case discover
     case editCommand
     case connection
@@ -34,6 +35,7 @@ enum StationPage: Equatable, Hashable {
         case .peripherals: return "外设"
         case .ai: return "AI 接入"
         case .commands: return "命令与终端"
+        case .activity: return "活动记录"
         case .discover: return "发现"
         case .editCommand: return "编辑命令"
         case .connection: return "连接"
@@ -59,6 +61,7 @@ enum StationPage: Equatable, Hashable {
         case .peripherals: return "cable.connector"
         case .ai: return "point.3.connected.trianglepath.dotted"
         case .commands, .editCommand: return "terminal"
+        case .activity: return "list.bullet.rectangle"
         case .discover: return "wand.and.stars"
         case .connection: return "link"
         case .stationPair: return "person.2"

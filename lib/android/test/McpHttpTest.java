@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.net.Socket;
 import java.net.SocketException;

@@ -6,7 +6,7 @@ Mac 45 和 Android 75 起支持荣耀 PGT-AN20 / Android 15（arm64）。Mac 46 
 
 Android 实际由已配对的无线 adb 以系统 Shell 身份（UID 2000）启动 scrcpy 采集。Android 按 `com.android.shell` 检查录音权限。这台荣耀的 `RECORD_AUDIO` 由系统默认授予，后台录音权限 `RECORD_BACKGROUND_AUDIO` 也已授予，因此开启功能时没有手机工位 App 的 Android 麦克风权限弹窗。[AOSP Shell 权限](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r36/packages/Shell/AndroidManifest.xml#L320-L322) · [采集入口](../lib/android/screen/cmd/microphone/main.go)
 
-「允许电脑使用麦克风」控制手机工位的采集会话。手机保存用户选择，首次使用默认关闭。Android 的无线调试配对与调试授权由系统独立管理。手机工位通过同时受 `DUMP` 权限和 Shell 身份限制的本地入口发放收音租期，同一时刻只允许一条，半开未就绪的租期 10 秒后自动回收。手机在功能页、首页概览与静默状态通知里显示实际使用状态，并提供「停止共享」入口。[手机端授权检查](../lib/android/src/dev/phonestation/adbkeep/MicrophoneProvider.java)
+「允许电脑使用麦克风」控制手机工位的采集会话。手机保存用户选择，首次使用默认关闭。Android 的无线调试配对与调试授权由系统独立管理。手机工位通过同时受 `DUMP` 权限和 Shell 身份限制的本地入口发放收音租期，同一时刻只允许一条，半开未就绪的租期 10 秒后自动回收。手机在功能页、首页概览与静默状态通知里显示实际使用状态，并提供「停止共享」入口。[手机端授权检查](../lib/android/src/dev/phonestation/MicrophoneProvider.java)
 
 安装音频组件需要 Mac 管理员确认。Mac 手机工位 App 将收到的音频写入虚拟设备。会议软件、浏览器和录音软件用各自的麦克风权限读取输入，已授权的应用切换输入时通常沿用原权限。浏览器还可能要求当前网站的麦克风权限。[Apple 麦克风访问说明](https://support.apple.com/guide/mac-help/mchla1b1e1fe/mac)
 

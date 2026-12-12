@@ -1,9 +1,9 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkInvite;
-import dev.phonestation.adbkeep.link.LinkReceipts;
-import dev.phonestation.adbkeep.link.LocalLink;
-import dev.phonestation.adbkeep.link.RemoteLink;
+import dev.phonestation.link.LinkInvite;
+import dev.phonestation.link.LinkReceipts;
+import dev.phonestation.link.LocalLink;
+import dev.phonestation.link.RemoteLink;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;

@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;

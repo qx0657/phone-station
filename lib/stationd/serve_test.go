@@ -17,7 +17,7 @@ func TestServeFakeAdbAndPlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go serveFakeAdb(t, ln)
+	go serveFakeAdb(t, ln, 3)
 	dir, err := os.MkdirTemp("/tmp", "stationd")
 	if err != nil {
 		t.Fatal(err)

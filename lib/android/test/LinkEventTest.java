@@ -1,9 +1,9 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkEvents;
-import dev.phonestation.adbkeep.link.LinkReceipts;
-import dev.phonestation.adbkeep.link.LinkRoute;
-import dev.phonestation.adbkeep.link.LocalLink;
+import dev.phonestation.link.LinkEvents;
+import dev.phonestation.link.LinkReceipts;
+import dev.phonestation.link.LinkRoute;
+import dev.phonestation.link.LocalLink;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

@@ -52,7 +52,7 @@ func TestFakeAdbTrackForwardAndShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go serveFakeAdb(t, ln)
+	go serveFakeAdb(t, ln, 4)
 	addr := ln.Addr().String()
 	devices, err := Track(context.Background(), addr)
 	if err != nil || len(devices) != 1 || devices[0].Serial != "emulator-5554" || devices[0].State != "device" {
@@ -71,11 +71,26 @@ func TestFakeAdbTrackForwardAndShell(t *testing.T) {
 	if err := Forward(context.Background(), addr, "bad serial", "1", "1"); err == nil {
 		t.Fatal("serial")
 	}
+	out, code, err = Shell(context.Background(), addr, "192.168.0.100:38217", "echo ok")
+	if err != nil || code != 0 || string(out) != "ok" {
+		t.Fatalf("address serial: %q %d %v", out, code, err)
+	}
 }
 
-func serveFakeAdb(t *testing.T, ln net.Listener) {
+func TestParseDevicesKeepsColumnPadding(t *testing.T) {
+	text := "192.168.0.100:38217    device product:PGT-AN20 model:PGT_AN20 device:HNPGT transport_id:1\n"
+	devices := parseDevices(text)
+	if len(devices) != 1 || devices[0].Serial != "192.168.0.100:38217" || devices[0].State != "device" {
+		t.Fatal(devices)
+	}
+	if devices[0].Info != "product:PGT-AN20 model:PGT_AN20 device:HNPGT transport_id:1" {
+		t.Fatal(devices[0].Info)
+	}
+}
+
+func serveFakeAdb(t *testing.T, ln net.Listener, accepts int) {
 	t.Helper()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < accepts; i++ {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
@@ -89,7 +104,13 @@ func serveFakeAdb(t *testing.T, ln net.Listener) {
 				writeBlock(t, conn, []byte("emulator-5554 device product:fake\n"))
 			case "host-serial:emulator-5554:forward:tcp:18766;tcp:8765":
 				writeOK(t, conn)
-			case "host-serial:emulator-5554:shell,v2,raw:echo ok":
+			case "host:transport:emulator-5554", "host:transport:192.168.0.100:38217":
+				writeOK(t, conn)
+				next := readService(t, conn)
+				if next != "shell,v2,raw:echo ok" {
+					t.Errorf("service %s", next)
+					return
+				}
 				writeOK(t, conn)
 				writeShell(t, conn, 1, []byte("ok"))
 				writeShell(t, conn, 3, []byte{0})

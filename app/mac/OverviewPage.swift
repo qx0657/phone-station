@@ -35,7 +35,6 @@ struct OverviewPage: View {
                     }
                     .buttonStyle(.link)
                 }
-                ActivityList(station: station, model: station.activity)
             }
             .padding(.horizontal, 28)
             .padding(.top, 40)
@@ -298,344 +297,8 @@ enum TransferBytes {
     static func text(_ bytes: Int64) -> String {
         if bytes < 1024 { return "\(bytes) B" }
         if bytes < 1024 * 1024 { return String(format: "%.0f KB", Double(bytes) / 1024) }
-        return String(format: "%.1f MB", Double(bytes) / 1024 / 1024)
-    }
-}
-
-struct FilesWorkspace: View {
-    @ObservedObject var station: Station
-
-    var body: some View {
-        StationPageScroll {
-            VStack(alignment: .leading, spacing: 12) {
-                PhoneBrowser(station: station, model: station.phoneFiles)
-                TransferList(queue: station.transfers)
-                TrashBrowser(station: station, model: station.phoneFiles)
-                Text(StationL10n.text("Android/data、Android/obb 和其他应用私有目录没有浏览入口。"))
-                    .font(.caption).foregroundStyle(.secondary)
-                Button(StationL10n.text("在屏幕里查看最近截图")) { station.showWorkspace(.screen) }
-                    .buttonStyle(.bordered)
-                StationOperationFeedback(station: station)
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .stationFileDrop(station)
-    }
-}
-
-struct TrashRow: Identifiable {
-    let id: String
-    let name: String
-    let original: String
-    let bytes: Int64
-    let trashedAt: Int64
-    let directory: Bool
-    let expired: Bool
-}
-
-struct CleanupSuggestion: Identifiable {
-    let id: String
-    let title: String
-    let impact: String
-    let bytes: Int64
-    let paths: [String]
-}
-
-struct CleanPackage: Identifiable {
-    let id: String
-    let bytes: Int64
-    let own: Bool
-    let impact: String
-}
-
-struct CleanupPage: View {
-    @ObservedObject var station: Station
-
-    var body: some View {
-        StationPageScroll {
-            VStack(alignment: .leading, spacing: 12) {
-                CleanupBrowser(station: station, model: station.phoneFiles)
-                StationOperationFeedback(station: station)
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
-}
-
-struct CleanupBrowser: View {
-    @ObservedObject var station: Station
-    @ObservedObject var model: PhoneFilesModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(StationL10n.text("存储")).stationFont(size: 13, weight: .medium)
-                Spacer()
-                Button(StationL10n.text("扫描存储")) { Task { await scan() } }
-                    .buttonStyle(.bordered)
-            }
-            Text(StationL10n.text("扫描只读，不删除。Android/data 和 Android/obb 只报大小。没有一键全清。还没有在这台手机上验证。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.scanSummary.isEmpty {
-                Text(StationL10n.text("还没有扫描")).font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Text(model.scanSummary).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(model.suggestions) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(item.title) · \(TransferBytes.text(item.bytes))")
-                    Text(item.impact).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ForEach(item.paths, id: \.self) { path in
-                        HStack {
-                            Text(path).font(.caption).lineLimit(1)
-                            Spacer()
-                            Button(StationL10n.text("移入回收站")) { Task { await trash(path) } }
-                                .buttonStyle(.bordered)
-                        }
-                    }
-                }
-            }
-            HStack {
-                Button(StationL10n.text("预览本应用缓存")) { Task { await preview("standard") } }
-                    .buttonStyle(.bordered)
-                Button(StationL10n.text("预览其他应用缓存")) { Task { await preview("enhanced") } }
-                    .buttonStyle(.bordered)
-            }
-            if model.cleanPackages.isEmpty {
-                Text(StationL10n.text(model.cleanStatus.isEmpty ? "没有可清理的应用" : model.cleanStatus))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                ForEach(model.cleanPackages) { item in
-                    Text("\(item.id) · \(TransferBytes.text(item.bytes)) · \(item.impact)")
-                        .font(.caption).fixedSize(horizontal: false, vertical: true)
-                }
-                Button(StationL10n.text(model.cleanConfirm ? "再点一次，清理缓存且不能恢复" : "清理这些缓存")) {
-                    if model.cleanConfirm {
-                        Task { await clean() }
-                    } else {
-                        model.cleanConfirm = true
-                    }
-                }
-                .buttonStyle(.bordered)
-                Text(StationL10n.text("缓存清理不能恢复。")).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func scan() async {
-        guard ready else {
-            model.scanSummary = ""
-            model.suggestions = []
-            model.cleanStatus = "连上手机后可以扫描存储"
-            return
-        }
-        do {
-            let data = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                                    name: "storage_scan", arguments: [:], timeout: 60)
-            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            model.scanSummary = Self.summary(object)
-            model.suggestions = Self.suggestions(object)
-        } catch {
-            model.scanSummary = ""
-            model.suggestions = []
-            model.cleanStatus = error.localizedDescription
-        }
-    }
-
-    private func preview(_ mode: String) async {
-        guard ready else {
-            model.cleanStatus = "连上手机后可以扫描存储"
-            return
-        }
-        model.cleanMode = mode
-        model.cleanConfirm = false
-        do {
-            let data = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                                    name: "storage_clean", arguments: ["action": "preview", "mode": mode], timeout: 60)
-            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let raw = object?["packages"] as? [[String: Any]] ?? []
-            model.cleanPackages = raw.compactMap { item in
-                guard let name = item["package"] as? String, !name.isEmpty else { return nil }
-                return CleanPackage(id: name, bytes: (item["bytes"] as? NSNumber)?.int64Value ?? 0,
-                                    own: item["own"] as? Bool ?? false, impact: item["impact"] as? String ?? "")
-            }
-            model.cleanStatus = model.cleanPackages.isEmpty ? "没有可清理的应用" : ""
-        } catch {
-            model.cleanPackages = []
-            model.cleanStatus = error.localizedDescription
-        }
-    }
-
-    private func clean() async {
-        let names = model.cleanPackages.map(\.id)
-        model.cleanConfirm = false
-        do {
-            _ = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                             name: "storage_clean",
-                                             arguments: ["action": "execute", "mode": model.cleanMode, "confirm": true, "packages": names],
-                                             timeout: 60)
-            model.cleanStatus = "缓存已清理，不能恢复。"
-            model.cleanPackages = []
-        } catch {
-            model.cleanStatus = error.localizedDescription
-        }
-    }
-
-    private func trash(_ path: String) async {
-        guard ready else { return }
-        do {
-            _ = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                             name: "trash_put", arguments: ["path": path])
-            await scan()
-        } catch {
-            model.cleanStatus = error.localizedDescription
-        }
-    }
-
-    private var ready: Bool {
-        station.mcp.requestAvailable && !station.mcp.endpoint.isEmpty && !station.mcp.token.isEmpty
-    }
-
-    private static func summary(_ object: [String: Any]?) -> String {
-        let names = ["apps": "应用", "photos": "照片", "videos": "视频", "audio": "音频", "documents": "文档", "cache": "缓存", "other": "其他"]
-        let rows = object?["categories"] as? [[String: Any]] ?? []
-        return rows.map { row in
-            let kind = row["kind"] as? String ?? ""
-            let title = StationL10n.text(names[kind] ?? kind)
-            let bytes = (row["bytes"] as? NSNumber)?.int64Value ?? 0
-            let browsable = row["browsable"] as? Bool ?? true
-            let size = TransferBytes.text(bytes)
-            return browsable ? "\(title) \(size)" : "\(title) \(size)\(StationL10n.text("，不可浏览"))"
-        }.joined(separator: "\n")
-    }
-
-    private static func suggestions(_ object: [String: Any]?) -> [CleanupSuggestion] {
-        let rows = object?["suggestions"] as? [[String: Any]] ?? []
-        return rows.compactMap { row in
-            let kind = row["kind"] as? String ?? ""
-            guard !kind.isEmpty else { return nil }
-            let items = row["items"] as? [[String: Any]] ?? []
-            var paths: [String] = []
-            for item in items {
-                if let path = item["path"] as? String, !path.isEmpty { paths.append(path) }
-                if let many = item["paths"] as? [String] { paths.append(contentsOf: many) }
-            }
-            return CleanupSuggestion(id: kind, title: row["title"] as? String ?? kind,
-                                     impact: row["impact"] as? String ?? "",
-                                     bytes: (row["bytes"] as? NSNumber)?.int64Value ?? 0, paths: paths)
-        }
-    }
-}
-
-struct TrashBrowser: View {
-    @ObservedObject var station: Station
-    @ObservedObject var model: PhoneFilesModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(StationL10n.text("最近删除")).font(.headline)
-                Spacer()
-                Button(StationL10n.text("刷新")) { Task { await reload() } }
-                    .buttonStyle(.bordered)
-            }
-            Text(StationL10n.text("保留 30 天。恢复会放回原位置，彻底删除需要确认。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.trash.isEmpty {
-                Text(StationL10n.text(model.trashStatus.isEmpty ? "回收站是空的" : model.trashStatus))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                ForEach(model.trash) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name)
-                            if item.expired { Text(StationL10n.text("已过保留期")).font(.caption).foregroundStyle(StationPalette.caution) }
-                            Text(item.original).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            Text("\(TransferBytes.text(item.bytes)) · \(Self.when(item.trashedAt))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Button(StationL10n.text("恢复")) { Task { await restore(item.id) } }
-                            .buttonStyle(.bordered)
-                        Button(StationL10n.text(model.confirming == item.id ? "再点一次，彻底删除" : "彻底删除")) {
-                            if model.confirming == item.id {
-                                model.confirming = nil
-                                Task { await purge(item.id) }
-                            } else {
-                                model.confirming = item.id
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-            }
-        }
-        .task { await reload() }
-    }
-
-    private func reload() async {
-        guard station.mcp.requestAvailable, !station.mcp.endpoint.isEmpty, !station.mcp.token.isEmpty else {
-            model.trash = []
-            model.trashStatus = "连上手机后可以看最近删除"
-            return
-        }
-        do {
-            model.trash = try await load()
-            model.trashStatus = ""
-        } catch {
-            model.trash = []
-            model.trashStatus = error.localizedDescription
-        }
-    }
-
-    private func restore(_ id: String) async {
-        await act("trash_restore", ["id": id])
-    }
-
-    private func purge(_ id: String) async {
-        await act("trash_purge", ["id": id, "confirm": true])
-    }
-
-    private func act(_ name: String, _ arguments: [String: Any]) async {
-        do {
-            _ = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                                 name: name, arguments: arguments)
-            await reload()
-        } catch {
-            model.trashStatus = error.localizedDescription
-        }
-    }
-
-    private func load() async throws -> [TrashRow] {
-        let data = try await ClipboardRPC.call(endpoint: station.mcp.endpoint, token: station.mcp.token,
-                                                    name: "trash_list", arguments: [:])
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let raw = object?["items"] as? [[String: Any]] ?? []
-        return raw.compactMap { item in
-            guard let id = item["id"] as? String, !id.isEmpty else { return nil }
-            let bytes = (item["bytes"] as? NSNumber)?.int64Value ?? 0
-            let at = (item["trashedAt"] as? NSNumber)?.int64Value ?? 0
-            return TrashRow(id: id, name: item["name"] as? String ?? id, original: item["original"] as? String ?? "",
-                            bytes: bytes, trashedAt: at, directory: item["directory"] as? Bool ?? false,
-                            expired: item["expired"] as? Bool ?? false)
-        }
-    }
-
-    private static func when(_ millis: Int64) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(millis) / 1000))
+        if bytes < 1024 * 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / 1024 / 1024) }
+        return String(format: "%.1f GB", Double(bytes) / 1024 / 1024 / 1024)
     }
 }
 
@@ -664,6 +327,7 @@ struct RelayPage: View {
 
 struct PeripheralsPage: View {
     @ObservedObject var station: Station
+    @FocusState private var focusedCapture: MicrophoneCaptureMode?
 
     var body: some View {
         StationPageScroll {
@@ -705,18 +369,71 @@ struct PeripheralsPage: View {
                 microphoneAction
             }
             if microphone.driverReady {
-                Picker(StationL10n.text("收音内容"), selection: Binding(get: { microphone.mode }, set: { microphone.setMode($0) })) {
-                    ForEach(MicrophoneCaptureMode.allCases, id: \.self) { mode in
-                        Text(StationL10n.text(mode.title)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(StationL10n.text(microphone.mode.detail)).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                captureChoices
             }
         }
         .padding(10)
+    }
+
+    /// A property of this microphone, not a page switch. Radios stay in the title column.
+    private var captureChoices: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(StationL10n.text("收音内容"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+                .padding(.bottom, 2)
+            ForEach(MicrophoneCaptureMode.allCases, id: \.self) { mode in
+                captureChoice(mode)
+            }
+        }
+        .padding(.leading, 24)
+        .accessibilityRepresentation {
+            Picker(StationL10n.text("收音内容"), selection: Binding(
+                get: { station.microphone.mode },
+                set: { station.microphone.setMode($0) }
+            )) {
+                ForEach(MicrophoneCaptureMode.allCases, id: \.self) { mode in
+                    Text(StationL10n.text(mode.title) + "，" + StationL10n.text(mode.detail)).tag(mode)
+                }
+            }
+            .pickerStyle(.radioGroup)
+        }
+    }
+
+    private func captureChoice(_ mode: MicrophoneCaptureMode) -> some View {
+        let selected = station.microphone.mode == mode
+        return Button {
+            station.microphone.setMode(mode)
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: selected ? "circle.inset.filled" : "circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(StationL10n.text(mode.title))
+                    Text(StationL10n.text(mode.detail))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeStyle())
+        .focused($focusedCapture, equals: mode)
+        .background { HoverWash(radius: 6) }
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(focusedCapture == mode ? Color.accentColor : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder private var microphoneAction: some View {

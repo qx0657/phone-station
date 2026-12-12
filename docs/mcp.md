@@ -26,6 +26,8 @@ Shell 使用已运行并授权的 Shizuku 13+。没有服务或授权时拒绝�
 
 链路里的 `shell.start` 跑完后直接带回 `exitCode` 和输出。这条结果本身就是完成，不能再按旧任务库查询，否则会得到 `missing` 并在上传前停下。旧任务库里真正的 `missing` 仍然停下，不改提交第二次。参数表和进程组规则见 [历史服务说明](history/mcp-service.md#shizuku-shell)。
 
+目录列表不是 shell 命令。`files_list` 在 Shizuku 13+ 已经以 shell 或 root 运行并完成授权时，由同一个助手进程在内部列出共享存储的一层，不执行 sh，也不执行 ls。目录项不带大小。文件仍带大小和修改时间。助手版本与正在运行的进程不一致、服务没起来、未授权，或这次应答装不下时，仍用应用自己的列表。这条路径不要求远程 shell 权限，也不进入 `Android`、回收站或其他应用的私有目录，不跟随链接。改文件仍用 `files_stat` 的 `targetVersion`。
+
 没有本地 adb 连接时，远程安装走 `install-apk.sh` 或 `android.sh --remote`。adb 列表里已经有 device 时走本地 `android.sh` / `android.sh --adb`。远程上传或提交开始后失败，不改走 adb 再装一次。
 
 ## 请求协调与结果恢复

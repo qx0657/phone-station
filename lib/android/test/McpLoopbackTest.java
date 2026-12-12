@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -132,7 +132,7 @@ final class McpLoopbackTest {
             expect(false, tools[1].contains("station_terminal_open"));
             expect(false, tools[1].contains("station_screen_open"));
             Json listed = Json.parse(tools[1]).get("result").get("tools");
-            expect(34, listed.array().size());
+            expect(35, listed.array().size());
             for (Json tool : listed.array()) {
                 String toolName = tool.get("name").string();
                 if (toolName.equals("screenshot") || toolName.equals("device_control")) {

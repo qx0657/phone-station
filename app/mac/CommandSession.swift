@@ -7,6 +7,19 @@ struct SavedAdbCommand: Codable, Equatable, Identifiable, Sendable {
     var arguments: String
 }
 
+/// Saved command items for the native right-click menu.
+struct StatusBarCommandMenu: Equatable {
+    enum Item: Equatable {
+        case command(UUID, String, Bool)
+        case empty
+    }
+
+    static func submenu(commands: [SavedAdbCommand], enabled: (SavedAdbCommand) -> Bool) -> [Item] {
+        if commands.isEmpty { return [.empty] }
+        return commands.map { .command($0.id, $0.name, enabled($0)) }
+    }
+}
+
 struct CommandOutput: Equatable {
     var commandID: UUID
     var name: String
@@ -17,6 +30,12 @@ struct CommandDraft: Equatable {
     var id: UUID?
     var name: String
     var arguments: String
+}
+
+enum CommandDraftHint: Equatable {
+    case local(String)
+    case remote(String)
+    case issue(String)
 }
 
 private enum CommandStore {
@@ -64,6 +83,7 @@ final class CommandSession: ObservableObject {
         var endpoint: String
     }
     @Published private(set) var pendingCommand: PendingCommand?
+    @Published private(set) var runningCommandID: UUID?
     @Published private(set) var remoteFailure: String?
     @Published private var remoteShell: ShellStatus?
 
@@ -196,6 +216,61 @@ final class CommandSession: ObservableObject {
         openPage(.commands)
     }
 
+    /// List order is the order in the quick-command menu.
+    func move(_ id: UUID, earlier: Bool) {
+        guard let index = commands.firstIndex(where: { $0.id == id }) else { return }
+        let target = earlier ? index - 1 : index + 1
+        guard commands.indices.contains(target) else { return }
+        commands.swapAt(index, target)
+        CommandStore.save(commands, to: defaults)
+    }
+
+    func copyArguments(_ command: SavedAdbCommand) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(command.arguments, forType: .string)
+    }
+
+    /// One factual line for the page. Nil while a command is running or a remote result is still unconfirmed.
+    var routeStatus: String? {
+        if feedback.activity != nil || running || pendingCommand != nil { return nil }
+        if serial() != nil {
+            return allow() ? "本地 adb" : "暂时无法使用本地 adb。"
+        }
+        guard remoteRoute() != nil else { return "请先连接手机。" }
+        if let remoteFailure { return remoteFailure }
+        guard let route = remoteRoute(), let readRoute = remoteReadRoute,
+              route.0 == readRoute.0, route.1 == readRoute.1,
+              Date().timeIntervalSince(remoteReadAt) < 30, let remoteShell else {
+            return "正在检查远程 shell 状态…"
+        }
+        if remoteShell.available { return "远程 shell，限时 15 秒" }
+        return remoteShell.reason.isEmpty ? "Shizuku 尚不可用。" : remoteShell.reason
+    }
+
+    func draftHint(_ arguments: String) -> CommandDraftHint? {
+        let normalized = AdbCommandLine.normalize(arguments).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
+        let tokens: [String]
+        do {
+            tokens = try AdbCommandLine.validate(normalized)
+        } catch let error as AdbCommandLine.ParseError {
+            return .issue(error.message)
+        } catch {
+            return .issue("参数无法识别。")
+        }
+        if serial() == nil, remoteRoute() != nil {
+            do {
+                return .remote(try AdbCommandLine.remoteShell(tokens))
+            } catch let error as AdbCommandLine.ParseError {
+                return .issue(error.message)
+            } catch {
+                return .issue("参数无法识别。")
+            }
+        }
+        return .local(normalized)
+    }
+
     func run(_ command: SavedAdbCommand) {
         guard disabledReason(for: command) == nil else { return }
         let tokens: [String]
@@ -220,6 +295,7 @@ final class CommandSession: ObservableObject {
             commandOutput = CommandOutput(commandID: command.id, name: command.name, text: "未找到 adb。")
             return
         }
+        runningCommandID = command.id
         feedback.activity = "正在执行「\(command.name)」…"
         feedback.notice = nil
         let name = command.name
@@ -229,6 +305,7 @@ final class CommandSession: ObservableObject {
             let text = Self.commandResultText(result)
             await MainActor.run {
                 self.feedback.activity = nil
+                self.runningCommandID = nil
                 self.commandOutput = CommandOutput(commandID: id, name: name, text: text)
             }
         }
@@ -265,11 +342,13 @@ final class CommandSession: ObservableObject {
         return remoteShell?.terminalSupported == true && remoteShell?.terminalProtocol == 1
     }
     var shellDetail: String {
-        if serial() != nil { return "在「终端」里打开，序列号已经绑上" }
+        if serial() != nil { return "在「{0}」里打开，序列号已经绑上" }
         if let reason = remoteCommandReason { return reason }
         if remoteShell?.terminalSupported != true || remoteShell?.terminalProtocol != 1 { return "远程终端需要手机工位 61 或更新版本" }
         return "远程 Shizuku shell，支持连续输入与 Ctrl-C"
     }
+    /// Set when `shellDetail` names the terminal. Nil for status sentences that have no placeholder.
+    var shellTerminalName: String? { serial() == nil ? nil : TerminalLaunch.current().name }
     var shellTitle: String { serial() == nil && remoteRoute() != nil ? "在终端中打开远程 shell" : "在终端中打开 shell" }
 
     /// Only capability reads; opening this page never submits a shell command.
@@ -343,11 +422,12 @@ final class CommandSession: ObservableObject {
 
     /// Save before submitting. A lost start reply is followed only by status queries of this ID.
     private func performRemote(_ pending: PendingCommand, token: String, command: String?) {
+        runningCommandID = pending.commandID
         running = true; readEpoch += 1
         feedback.activity = command == nil ? "正在查询原远程任务…" : "正在远程执行「\(pending.name)」…"
         feedback.notice = nil
         Task {
-            defer { feedback.activity = nil; running = false; refreshRemote() }
+            defer { feedback.activity = nil; running = false; runningCommandID = nil; refreshRemote() }
             do {
                 let deadline = ProcessInfo.processInfo.systemUptime + 60
                 var current: Receipt?
@@ -409,32 +489,18 @@ final class CommandSession: ObservableObject {
 
     func openDeviceShell() {
         guard canOpenShell else { return }
-        let arguments: [String]
-        let body: String
+        let command: String
         if let serial = serial() {
             guard let adb = StationRunner.executable("adb") else { return }
-            arguments = [adb.path, serial]
-            body = "do script quoted form of item 1 of argv & \" -s \" & quoted form of item 2 of argv & \" shell\""
+            command = TerminalLaunch.command(executable: adb.path, serial: serial)
         } else {
-            arguments = [StationRunner.script("terminal.sh").path]
-            body = "do script quoted form of item 1 of argv"
+            command = TerminalLaunch.command(executable: StationRunner.script("terminal.sh").path, serial: nil)
         }
+        let launch = TerminalLaunch.current()
         feedback.activity = "正在打开终端…"
         feedback.notice = nil
-        let script = """
-        on run argv
-            tell application "Terminal"
-                activate
-                \(body)
-            end tell
-        end run
-        """
         Task.detached(priority: .userInitiated) {
-            let result = StationRunner.capture(
-                URL(fileURLWithPath: "/usr/bin/osascript"),
-                ["-e", script] + arguments,
-                timeout: 20)
-            let failure = result.succeeded ? nil : (result.timedOut ? "打开终端超时。" : StationText.reason(result.output, fallback: "无法打开终端。"))
+            let failure = Self.openTerminal(launch, command: command)
             await MainActor.run {
                 self.feedback.activity = nil
                 if let failure {
@@ -443,6 +509,32 @@ final class CommandSession: ObservableObject {
                 }
             }
         }
+    }
+
+    private nonisolated static func openTerminal(_ launch: TerminalLaunch, command: String) -> String? {
+        switch launch.kind {
+        case .appleTerminal:
+            return scriptResult(launch, command: command)
+        case .iTerm:
+            let failure = scriptResult(launch, command: command)
+            // A denied Automation prompt does not open a window. Hand the same command to iTerm as a script.
+            if let failure, failure != "打开终端超时。" {
+                return TerminalLaunch.openScript(command: command, bundleID: launch.bundleID)
+            }
+            return failure
+        case .scriptFile:
+            return TerminalLaunch.openScript(command: command, bundleID: launch.bundleID)
+        }
+    }
+
+    private nonisolated static func scriptResult(_ launch: TerminalLaunch, command: String) -> String? {
+        let result = StationRunner.capture(
+            URL(fileURLWithPath: "/usr/bin/osascript"),
+            ["-e", launch.appleScript, command],
+            timeout: 20)
+        if result.succeeded { return nil }
+        if result.timedOut { return "打开终端超时。" }
+        return StationText.reason(result.output, fallback: "无法打开终端。")
     }
 
     private nonisolated static func commandResultText(_ result: CommandResult) -> String {

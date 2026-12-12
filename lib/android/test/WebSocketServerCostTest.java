@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;

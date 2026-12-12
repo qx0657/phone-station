@@ -55,6 +55,7 @@ final class LinkSession: ObservableObject {
     @Published private(set) var phonePaused = false
     @Published private(set) var remoteConnected = false
     @Published private(set) var remoteChecking = false
+    private var directOnline = false
     @Published private var link: Link = .checking
     @Published private var willReconnect = false
     /// 无线调试已经出现，但这台电脑还没配对。此时出示二维码，并暂停自动重连。
@@ -103,14 +104,14 @@ final class LinkSession: ObservableObject {
     var idleLivenessNanoseconds: UInt64 = 15_000_000_000
     var reconnectDelayScale: Double = 1 { didSet { decision.delayScale = reconnectDelayScale } }
     private let shellAlive: @Sendable (String) -> Bool
-    private let connectCommand: @Sendable () -> CommandResult
+    private let connectCommand: @Sendable ([String]) -> CommandResult
     private let featureShell: @Sendable (String) -> String
     private let rememberedWirelessPeer: @Sendable () -> Bool
 
     init(feedback: StationFeedback,
          reader: @escaping @Sendable (String?) -> LinkReading = { LinkSession.readLink(trustedSerial: $0) },
          shellAlive: @escaping @Sendable (String) -> Bool = { LinkSession.shellTrue($0) },
-         connectCommand: @escaping @Sendable () -> CommandResult = { StationRunner.scriptResult("connect.sh", timeout: 30) },
+         connectCommand: @escaping @Sendable ([String]) -> CommandResult = { StationRunner.scriptResult("connect.sh", $0, timeout: 30) },
          featureShell: @escaping @Sendable (String) -> String = { LinkSession.readFeatureProjection($0) },
          rememberedWirelessPeer: @escaping @Sendable () -> Bool = { WirelessConnectFailure.hasRememberedWirelessPeer() }) {
         self.feedback = feedback
@@ -246,14 +247,23 @@ final class LinkSession: ObservableObject {
     }
 
     /// 手机恢复或重新上线后，早先一次「尚未配对」不再挡住同一局域网的本地重连。
+    /// 远程或局域网刚恢复时，把退避收成一分钟内每 5 秒，并带上上次的无线地址。
     private func resumeLocalAfterPhone() {
         guard serial == nil, !decision.holdOffline, rememberedWirelessPeer() else { return }
         if needsWirelessPairing { needsWirelessPairing = false }
+        decision.noteAwake(now: Date())
         guard decision.beginManual() else { return }
         isManualConnecting = false
         setReconnecting(true)
         logger.notice("Phone resumed, local connect started")
         launchConnect()
+    }
+
+    /// 局域网直连刚建立、本地 adb 还空着时，按和远程恢复一样的间隔再找无线调试。
+    func noteDirectOnline(_ online: Bool) {
+        let resumed = online && !directOnline
+        directOnline = online
+        if resumed { resumeLocalAfterPhone() }
     }
 
     func noteRemoteChecking(_ checking: Bool) {
@@ -520,6 +530,7 @@ final class LinkSession: ObservableObject {
         if listedSerial != previousListed { restartIdleLiveness() }
         if linkValue == .connected, let serialValue {
             trustedSerial = serialValue
+            WirelessEndpoint.remember(serialValue)
             pairedDeviceName = name == "PGT-AN20" ? "荣耀 PGT-AN20" : name
             if needsWirelessPairing { needsWirelessPairing = false }
         } else {
@@ -619,8 +630,9 @@ final class LinkSession: ObservableObject {
     private func launchConnect() {
         UsageCounters.noteReconnect("link")
         let run = connectCommand
+        let arguments = WirelessEndpoint.remembered().map { ["--hint", $0] } ?? []
         Task.detached(priority: .userInitiated) {
-            let result = run()
+            let result = run(arguments)
             await MainActor.run { self.finishConnect(result) }
         }
     }

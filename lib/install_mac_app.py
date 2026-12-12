@@ -226,7 +226,7 @@ def main():
     print(f"已安装：手机工位 {result['version']} -> {result['target']}", flush=True)
     print(f"整包 SHA-256：{result['sha256']}（{result['size']} 字节）", flush=True)
     if result["launched"]:
-        print("已重新启动应用。若无线 adb 出现 No route to host，执行 adb kill-server 即可恢复。", flush=True)
+        print("已重新启动应用。无线 adb 若报 No route to host，下一次 connect.sh 会在设备列表为空时重启 adb 再连。", flush=True)
 
 
 if __name__ == "__main__":

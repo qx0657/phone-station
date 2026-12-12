@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;

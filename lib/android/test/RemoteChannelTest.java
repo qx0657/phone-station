@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 final class RemoteChannelTest {
     public static void main(String[] args) {

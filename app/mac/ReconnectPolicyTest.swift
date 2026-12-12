@@ -11,6 +11,9 @@ enum ReconnectPolicyTest {
         checkIdleDoesNotSkipTheWait()
         checkCancelledFinishDoesNotBackoff()
         checkPendingDelay()
+        checkAwakeBurst()
+        checkHeldAwakeDoesNotReset()
+        checkWirelessEndpoint()
         print("reconnect policy ok")
     }
 
@@ -100,5 +103,53 @@ enum ReconnectPolicyTest {
         precondition(wait != nil && abs(wait! - 5) < 0.001)
         decision.hold()
         precondition(decision.pendingDelay(now: now) == nil)
+    }
+
+    private static func checkAwakeBurst() {
+        var decision = ReconnectDecision()
+        var now = Date(timeIntervalSince1970: 0)
+        for _ in 0..<4 {
+            precondition(decision.consider(.reconnectable, now: now))
+            decision.finish(success: false, cancelled: false, now: now)
+            now = now.addingTimeInterval(decision.pendingDelay(now: now) ?? 0)
+        }
+        precondition(decision.wait(afterFailureAt: now) == 60)
+        decision.noteAwake(now: now)
+        precondition(decision.consider(.reconnectable, now: now))
+        decision.finish(success: false, cancelled: false, now: now)
+        precondition(abs((decision.pendingDelay(now: now) ?? 0) - 5) < 0.001)
+        let later = now.addingTimeInterval(60)
+        precondition(decision.consider(.reconnectable, now: later))
+        decision.finish(success: false, cancelled: false, now: later)
+        precondition(decision.wait(afterFailureAt: later) == 15)
+    }
+
+    private static func checkHeldAwakeDoesNotReset() {
+        var decision = ReconnectDecision()
+        let now = Date(timeIntervalSince1970: 0)
+        precondition(decision.consider(.reconnectable, now: now))
+        decision.finish(success: false, cancelled: false, now: now)
+        decision.hold()
+        decision.noteAwake(now: now.addingTimeInterval(1))
+        decision.release()
+        precondition(!decision.consider(.reconnectable, now: now.addingTimeInterval(1)))
+        precondition(decision.consider(.reconnectable, now: now.addingTimeInterval(5)))
+    }
+
+    private static func checkWirelessEndpoint() {
+        precondition(WirelessEndpoint.parse("192.168.0.100:43495") == "192.168.0.100:43495")
+        precondition(WirelessEndpoint.parse("172.19.0.1:5555") == nil)
+        precondition(WirelessEndpoint.parse("adb-ARMR023216000024-FinwQC._adb-tls-connect._tcp") == nil)
+        precondition(WirelessEndpoint.parse("192.168.0.100:43495 (2)") == nil)
+        precondition(WirelessEndpoint.parse("usb-serial") == nil)
+        precondition(WirelessEndpoint.parse("192.168.0.100:0") == nil)
+        precondition(WirelessEndpoint.parse("192.168.000.100:1") == nil)
+        let defaults = UserDefaults(suiteName: "ReconnectPolicyTest.endpoint")!
+        defaults.removePersistentDomain(forName: "ReconnectPolicyTest.endpoint")
+        WirelessEndpoint.remember("192.168.0.100:43495", defaults: defaults)
+        WirelessEndpoint.remember("not-an-address", defaults: defaults)
+        precondition(WirelessEndpoint.remembered(defaults: defaults) == "192.168.0.100:43495")
+        WirelessEndpoint.remember("192.168.0.100:38217", defaults: defaults)
+        precondition(WirelessEndpoint.remembered(defaults: defaults) == "192.168.0.100:38217")
     }
 }

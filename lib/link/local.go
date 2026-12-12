@@ -2,6 +2,7 @@ package link
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -67,6 +68,8 @@ type LocalSession struct {
 	inbox        sessionInbox
 	shareChannel int
 	shareDir     string
+	shareOpen    ShareOpen
+	peerDial     func(context.Context, string) (net.Conn, error)
 }
 
 // Peer is the other device's id.

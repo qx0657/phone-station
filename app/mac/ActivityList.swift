@@ -78,24 +78,64 @@ struct CameraDevices: View {
     @ObservedObject var station: Station
     @ObservedObject var model: ActivityListModel
 
+    private var camera: CameraSession { station.camera }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "web.camera")
-                    .foregroundStyle(Color.primary)
+                Image(systemName: camera.state == .running || camera.state == .switching ? "web.camera.fill" : "web.camera")
+                    .foregroundStyle(camera.state == .running || camera.state == .switching ? StationPalette.connected : Color.primary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(StationL10n.text("摄像头"))
-                    Text(StationL10n.text("拍照需要手机端确认。当前版本仅能查看接口信息。"))
+                    Text(StationL10n.text(subtitle))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 6)
-                Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
+                if camera.state == .idle && station.link.serial == nil && !station.isPhonePaused {
+                    Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }
+                        .buttonStyle(.bordered)
+                } else if camera.state == .idle {
+                    Button(StationL10n.text("启动摄像头")) {
+                        if let serial = station.link.serial { camera.start(serial: serial) }
+                    }
                     .buttonStyle(.bordered)
+                    .disabled(station.link.serial == nil || station.isPhonePaused)
+                } else {
+                    Button(StationL10n.text("停止摄像头")) { camera.stop() }
+                        .buttonStyle(.bordered)
+                        .disabled(camera.state == .stopping)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(StationL10n.text("镜头"), selection: Binding(
+                    get: { camera.facing }, set: { camera.facing = $0 }
+                )) {
+                    ForEach(CameraFacing.allCases, id: \.self) { facing in
+                        Text(StationL10n.text(facing.title)).tag(facing)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                .disabled(camera.state == .stopping)
+                Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
+                    .buttonStyle(.borderless)
                     .disabled(!station.mcp.requestAvailable)
+            }
+            .padding(.leading, 30)
+            if !camera.notice.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(StationL10n.text(camera.notice))
+                        .font(.caption).foregroundStyle(StationPalette.caution)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if camera.notice.contains("OBS") {
+                        Button(StationL10n.text(camera.obsInstalled ? "打开 OBS" : "下载 OBS")) { camera.openOBS() }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                .padding(.leading, 30)
             }
             if !model.cameraNote.isEmpty {
                 Text(model.cameraNote).font(.caption).foregroundStyle(.secondary)
@@ -104,6 +144,19 @@ struct CameraDevices: View {
             }
         }
         .padding(10)
+    }
+
+    private var subtitle: String {
+        switch camera.state {
+        case .starting: return "正在启动手机摄像头和 OBS…"
+        case .running: return "手机画面已接入 OBS 虚拟摄像头。"
+        case .switching: return "正在切换镜头…"
+        case .stopping: return "正在停止摄像头…"
+        case .idle:
+            if station.isPhonePaused { return "手机工位已暂停。" }
+            if station.link.serial == nil { return "连接本地手机后，可通过 OBS 用于会议。" }
+            return "通过 OBS 在会议中使用手机摄像头。"
+        }
     }
 
     private func loadCameras() async {
@@ -125,11 +178,23 @@ struct CameraDevices: View {
 
 }
 
+struct ActivityPage: View {
+    @ObservedObject var station: Station
+
+    var body: some View {
+        StationPageScroll {
+            ActivityList(station: station, model: station.activity)
+                .padding(.horizontal, 28)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+        }
+    }
+}
+
 struct ActivityList: View {
     @ObservedObject var station: Station
     @ObservedObject var model: ActivityListModel
 
-    @StationViewState private var expanded = false
     @StationViewState private var loading = false
     @StationViewState private var requestID = UUID()
 
@@ -137,10 +202,12 @@ struct ActivityList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(StationL10n.text("活动记录")).stationFont(size: 17, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(StationL10n.text("时间、来源、操作、结果和回执编号。点开只查询原编号，不重新执行。剪贴板正文和通知正文不入库。"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 if route.available {
                     Button { Task { await reload(id: nil) } } label: {
                         Label(StationL10n.text("刷新"), systemImage: "arrow.clockwise")
@@ -150,7 +217,6 @@ struct ActivityList: View {
                     .disabled(loading)
                 }
             }
-            Divider()
             if !route.available || model.rows.isEmpty {
                 Label {
                     Text(emptyMessage)
@@ -160,7 +226,7 @@ struct ActivityList: View {
                 .foregroundStyle(StationPalette.secondaryInk)
                 .padding(.vertical, 8)
             } else {
-                ForEach(model.rows.prefix(expanded ? model.rows.count : 4)) { row in
+                ForEach(model.rows) { row in
                     Button {
                         if model.detail == row.id { model.detail = "" }
                         else { Task { await reload(id: row.id) } }
@@ -189,18 +255,12 @@ struct ActivityList: View {
                     Divider()
                 }
                 if !model.notice.isEmpty { Text(StationL10n.text(model.notice)).font(.caption).foregroundStyle(StationPalette.secondaryInk) }
-                if model.rows.count > 4 {
-                    Button(StationL10n.text(expanded ? "收起记录" : "展开全部记录")) { expanded.toggle() }
-                        .buttonStyle(.borderless)
-                        .tint(StationPalette.secondaryInk)
-                }
             }
         }
         .task(id: route) {
             model.rows = []
             model.detail = ""
             model.notice = ""
-            expanded = false
             await reload(id: nil)
         }
         .onDisappear { requestID = UUID() }

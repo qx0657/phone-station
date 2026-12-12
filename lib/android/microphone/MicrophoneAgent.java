@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and tears down cleanly when either Mac heartbeat or phone lease ends.
  */
 public final class MicrophoneAgent {
-    private static final String AUTHORITY = "dev.phonestation.adbkeep.microphone";
+    private static final String AUTHORITY = "dev.phonestation.microphone";
     private static final long PULSE_TIMEOUT_NS = 4_000_000_000L;
 
     private static final class ShellContext extends ContextWrapper {

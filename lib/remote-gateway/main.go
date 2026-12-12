@@ -99,6 +99,10 @@ type gateway struct {
 	linkLocal                  bool
 	linkCall                   func(context.Context, string, string, []byte) (string, []byte, error)
 	sharePut                   func(string, []byte) error
+	directShare                func(context.Context, string) ([]byte, error)
+	peerDial                   func(context.Context, string) ([]byte, error)
+	peerDialer                 func(context.Context, string) (net.Conn, error)
+	relayShare                 func(context.Context, string) ([]byte, error)
 	linkMu                     sync.Mutex
 	linkSession                *link.LocalSession
 	eventsReady                bool
@@ -917,6 +921,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v2/share" {
+		if r.Method == http.MethodGet {
+			g.shareDownload(w, r, value)
+			return
+		}
 		g.shareUpload(w, r, value)
 		return
 	}
@@ -967,9 +975,19 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.proxyRemote(r.Context(), w, body, value)
 		return
 	}
+	// Dedicated pipes go out before the local probe. A directory list on the LAN
+	// session must not wait for a ping of the adb forward.
+	switch link.BulkRoute(linkMethodFromRPC(body), g.localOnline(), g.directOnline()) {
+	case "direct":
+		g.proxyDirect(r.Context(), w, body)
+		return
+	case "adb":
+		g.proxyLocal(r.Context(), w, body, value)
+		return
+	}
 	mode := g.mode()
-	// Check the local route before dispatch: a dead adb TCP forward can still
-	// accept a socket. The actual operation has not run and can safely go remote.
+	// A dead adb forward can still accept a socket. Probe only a call that is
+	// about to use that route, before the operation runs.
 	if mode == "local" {
 		g.checkLocal(value.LocalToken, false)
 		mode = g.mode()
@@ -1097,6 +1115,44 @@ func (g *gateway) mode() string {
 	g.state.mu.RLock()
 	defer g.state.mu.RUnlock()
 	return g.state.mode
+}
+
+func (g *gateway) localOnline() bool {
+	g.state.mu.RLock()
+	defer g.state.mu.RUnlock()
+	return g.state.localOnline
+}
+
+func (g *gateway) directOnline() bool {
+	g.state.mu.RLock()
+	defer g.state.mu.RUnlock()
+	return g.state.directOnline
+}
+
+func linkMethodFromRPC(body []byte) string {
+	var request struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return ""
+	}
+	if request.Method == "tools/call" {
+		var call struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if json.Unmarshal(request.Params, &call) == nil && call.Name != "" && !strings.HasPrefix(call.Name, "station_") {
+			if routed, err := rewriteAICall(call.Name, call.Arguments); err == nil && routed.method != "" {
+				return routed.method
+			}
+		}
+	}
+	name, _, err := linkCallFor(request.Method, request.Params)
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 func (g *gateway) checkLocal(token string, sample bool) {
@@ -1718,6 +1774,8 @@ func (g *gateway) streamStatus(w http.ResponseWriter, r *http.Request, value con
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	previous := statusReply{}
@@ -1729,10 +1787,12 @@ func (g *gateway) streamStatus(w http.ResponseWriter, r *http.Request, value con
 		}
 		next := g.snapshot(current)
 		if first || next != previous {
+			_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if json.NewEncoder(w).Encode(next) != nil {
 				return
 			}
 			flusher.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
 			previous, first = next, false
 		}
 		select {

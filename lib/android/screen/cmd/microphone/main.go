@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	authority  = "content://dev.phonestation.adbkeep.microphone"
+	authority  = "content://dev.phonestation.microphone"
 	readyReply = "Result: Bundle[{phone_station_microphone=ready}]"
 )
 

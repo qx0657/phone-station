@@ -40,7 +40,7 @@ Android 48 / Mac 0.1.0 (6) 默认用 `NotificationBannerCenter` 的非激活 `NS
 
 `notify.sh` 每次播放前都发一条通知。`--title` 和 `--text` 改标题和内容。不写时标题是「手机工位」，内容是「有一条提醒」。全局 hook 的标题是这件事，内容见下面的「全局 hook」。
 
-默认把标题、内容和铃声交给手机上的「手机工位」。`notify.sh` 先通过 `lib/notify_mcp.py` 读取 `mcp.sh status`，网关在线就调用 `station_notify`，本地 adb 与用户配置的远程中继都可发送。网关不可用且还未提交通知时才回退 adb。业务请求已提交后，失败或结果未确认不会再走 adb 重发。adb 路径的入口是显式广播 `dev.phonestation.adbkeep/.AlertReceiver`，动作 `dev.phonestation.adbkeep.ALERT`，extra 是 `title`、`text`、`agent`，写了 `--sound` 时再加 `sound`。显示方式统一读取手机 App「首页 → 通知 → 电脑提醒 → 手机 → 显示方式」：默认「只显示最新一条」，也可选「每条都显示」。选择存入应用偏好，下一条提醒起生效，重启与升级保留；旧脚本、旧 MCP 客户端或广播传来的 `mode` 不再覆盖手机设置。没写 `sound` 时，应用先看「通知」里选的铃声；没选过就读 `Settings.System.NOTIFICATION_SOUND`。选了静音则通知照发、不播，广播结果是 4，脚本打出「铃声已静音。」，不以失败退出。应用用自己的包名和图标发出来，头上就是「手机工位」，不用再改调用包名。点通知打开应用。广播带 `FLAG_RECEIVER_FOREGROUND`，播完才结束，所以脚本会等到声音停。
+默认把标题、内容和铃声交给手机上的「手机工位」。`notify.sh` 先通过 `lib/notify_mcp.py` 读取 `mcp.sh status`，网关在线就调用 `station_notify`，本地 adb 与用户配置的远程中继都可发送。网关不可用且还未提交通知时才回退 adb。业务请求已提交后，失败或结果未确认不会再走 adb 重发。adb 路径的入口是显式广播 `dev.phonestation/.AlertReceiver`，动作 `dev.phonestation.ALERT`，extra 是 `title`、`text`、`agent`，写了 `--sound` 时再加 `sound`。显示方式统一读取手机 App「首页 → 通知 → 电脑提醒 → 手机 → 显示方式」：默认「只显示最新一条」，也可选「每条都显示」。选择存入应用偏好，下一条提醒起生效，重启与升级保留；旧脚本、旧 MCP 客户端或广播传来的 `mode` 不再覆盖手机设置。没写 `sound` 时，应用先看「通知」里选的铃声；没选过就读 `Settings.System.NOTIFICATION_SOUND`。选了静音则通知照发、不播，广播结果是 4，脚本打出「铃声已静音。」，不以失败退出。应用用自己的包名和图标发出来，头上就是「手机工位」，不用再改调用包名。点通知打开应用。广播带 `FLAG_RECEIVER_FOREGROUND`，播完才结束，所以脚本会等到声音停。
 
 Android 14 及以上，这条和 MCP 的开关只收两类来源。`am broadcast` 不公开发送方 uid，`getSentFromUid()` 是 -1，但 shell 的广播带着隐藏标志 `Intent.FLAG_RECEIVER_FROM_SHELL`（`0x00400000`）。系统会把其他应用加上的这一位去掉，所以看得到这一位就是 shell 或 root。应用自己的 `station_notify` 用 `BroadcastOptions.setShareIdentityEnabled(true)` 公开自己的 uid。对不上的广播结果是 0，日志是 `alert rejected` 或 `mcp rejected`，不发通知，也不动 MCP。判断在 `AlertSender`，打包前在电脑上跑。2026-10-01，`versionName` 29，PGT-AN20：shell 发来的一条提醒没有被拒绝，结果是 3，日志是 `alert sound missing`。这次故意给了一个打不开的铃声路径，所以没有发出通知，也没有响。同一条来源检查放行了 MCP 的打开和关掉。
 
@@ -203,10 +203,14 @@ Codex 的安装范围是 `PreToolUse`、`PermissionRequest`、`Stop`。`Notifica
 
 ## 响铃找手机
 
-Android 73 / Mac 38 提供独立的找手机操作。Mac 首页「手机控制」调用统一网关的 `device_control`，`action: find_phone`、`on: true/false`；手机内部工具为 `station_find_phone`，v2 方法为 `find.phone`。本地和远程共用手机应用实现，不经 adb 持灯脚本或 Shizuku；远程需要 controls，功能选择沿用 alerts。只读 `device_status` 的 `findPhone` 返回 available、ringing、until（Unix 毫秒）和 reason。旧手机缺少该字段时，Mac 显示升级提示，不尝试旧提醒接口。
+Android 73 / Mac 38 提供独立的找手机操作。Mac 首页「手机控制」调用统一网关的 `device_control`，`action: find_phone`、`on: true/false`；手机内部工具为 `station_find_phone`，v2 方法为 `find.phone`。本地和远程共用手机应用实现，不经 adb 持灯脚本或 Shizuku；远程需要 controls。Android 79 起不看「电脑提醒 → 手机」：那个开关只控制会话提醒，关掉它不再拒绝或停止找手机。总开关关闭仍会停止响铃。只读 `device_status` 的 `findPhone` 返回 available、ringing、until（Unix 毫秒）和 reason。旧手机缺少该字段时，Mac 显示升级提示，不尝试旧提醒接口。
 
 声音使用项目生成的双音 WAV（880/1320 Hz，1.5 秒循环），MediaPlayer 的 USAGE_ALARM，并优先选择内置扬声器。该 usage 对应闹钟音频流，见 [Android 音频属性](https://source.android.com/docs/core/audio/attributes)。先同步保存闹钟音量、静音位和本次设定值，再临时调到最大并解除该流静音；不改变 ringer mode、媒体音量或勿扰策略。勿扰如果禁止闹钟，不能保证可听；本次不申请通知策略访问权。需现有通知显示权限和找手机通道可见，以便手机随时停止；缺项只提示，不自动申请。
 
-手机主线程串行处理播放与停止，重复开始不叠加声音、不延长原来的 30 秒期限。通知含停止按钮，点击或划掉通知都停止。MediaPlayer 持部分唤醒锁，30 秒上限使用单调计时；网络断线不重新开始，Mac 请求失败只重新查询状态。Mac 40 起响铃期间每秒核对实际状态，手机端停止或到期后更新按钮；不发送额外开关请求。其他电脑操作的忙碌状态不阻止这项只读核对，停止后恢复约 10 秒的空闲检查。停止、播放失败、MCP 服务销毁、总开关暂停或 alerts 关闭都会释放播放器并恢复音量。只有当前音量仍等于本应用设定值且未被用户静音时才恢复，保留响铃期间的手动改动。
+手机主线程串行处理播放与停止，重复开始不叠加声音、不延长原来的 30 秒期限。通知含停止按钮，点击或划掉通知都停止。MediaPlayer 持部分唤醒锁，30 秒上限使用单调计时；网络断线不重新开始，Mac 请求失败只重新查询状态。Mac 40 起响铃期间每秒核对实际状态，手机端停止或到期后更新按钮；不发送额外开关请求。其他电脑操作的忙碌状态不阻止这项只读核对，停止后恢复约 10 秒的空闲检查。停止、播放失败、MCP 服务销毁或总开关暂停都会释放播放器并恢复音量。关闭「电脑提醒 → 手机」不再停止正在进行的找手机。只有当前音量仍等于本应用设定值且未被用户静音时才恢复，保留响铃期间的手动改动。
+
+屏幕亮起且已解锁时，手机工位在当前应用页面内显示停铃卡片。其他应用上的浮窗由用户到「设置 → 找手机浮窗」授予 Android「显示在其他应用上层」权限。浮窗使用 `TYPE_APPLICATION_OVERLAY`，窗口只占卡片区域，系统返回和当前应用焦点照常。系统遮挡浮窗、授权关着、锁屏或息屏时，停铃仍可走现有通知。通知的内容和停铃操作能否在锁屏上看到由系统决定。
+
+播放、卡片与通知共用同一次响铃。响铃开始时若已显示卡片，找手机通知直接放入通知栏，以免再弹一条横幅。切换页面、锁屏再解锁或重复开始时，卡片读取原来的单调截止时间。卡片与通知的停铃动作只对发出它们的那一轮生效。停止后撤下卡片与通知。通知本身也有 30 秒到期时间。
 
 原音量快照存于应用私有偏好；进程被强杀后声音随播放器消失，音量快照在应用下次启动时恢复，不声称强杀瞬间已恢复原音量。恢复失败保留快照，并阻止新的响铃覆盖它。新通知与 Mac 控件沿用两端中英文；通知属于独立找手机通道，不继承会话提醒的静音或自定义铃声选择。

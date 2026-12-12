@@ -98,16 +98,18 @@ func Forward(ctx context.Context, addr, serial, local, remote string) error {
 }
 
 // Shell runs one command with the adb shell v2 packet stream and returns stdout and the exit code.
+// adb 37 treats host-serial:<serial>:shell as a host service and rejects it, including when the
+// serial is an ip:port. Select the device with host:transport, then send shell,v2,raw.
 func Shell(ctx context.Context, addr, serial, command string) ([]byte, int, error) {
 	if !serialOK(serial) || !commandOK(command) {
 		return nil, 0, errors.New("shell")
 	}
-	conn, err := dial(ctx, addr)
+	conn, err := dialTransport(ctx, addr, serial)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer conn.Close()
-	if err := call(conn, "host-serial:"+serial+":shell,v2,raw:"+command); err != nil {
+	if err := call(conn, "shell,v2,raw:"+command); err != nil {
 		return nil, 0, err
 	}
 	var stdout []byte
@@ -206,15 +208,17 @@ func parseDevices(text string) []Device {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, " ", 3)
-		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		// adb pads the serial column with extra spaces. Splitting on one space
+		// makes the state empty and drops a connected phone.
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
 			continue
 		}
 		info := ""
-		if len(parts) == 3 {
-			info = parts[2]
+		if len(fields) > 2 {
+			info = strings.Join(fields[2:], " ")
 		}
-		out = append(out, Device{Serial: parts[0], State: parts[1], Info: info})
+		out = append(out, Device{Serial: fields[0], State: fields[1], Info: info})
 	}
 	return out
 }

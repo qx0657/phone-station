@@ -6,13 +6,13 @@
 
 2026-12-11 的 Mac 0.1.0 (62) 把主窗口和设置窗口的左侧栏换成顶部一行任务词。抓到的主窗口能看到手机名称、绿色的「本地」「远程」、电量，以及从「概览」到「命令与终端」的词，「概览」有下划线。没有点这些词。这张画面不能当作整页点击验收。见 [发布记录](../releases.md#2026-12-11-mac-62-顶部任务词)。
 
-2026-10-02 的依据包括源码、Android 实机画面与 Mac `NSHostingView` 对模拟数据的原生渲染。Android 38 已检查首页与抽屉的浅色/深色及深色 1.3 倍字号，以及中继开关与接入详情；范围见 [38 版界面验证](adb-keep.md#38-版界面验证)。39 版已远程安装并核对 APK，侧栏结构及点击、边缘滑出、拖动收起、回弹与系统返回已通过实机远程输入和界面树检查；尚未采样新版系统栏的明暗截图，见 [39 版侧栏构建](adb-keep.md#39-版侧栏构建)。此前远程表单已检查浅色/深色，以及深色 1.3 倍字号下的下部滚动区域。Mac 已检查配置、错误、双端配置、仅远程与等待手机状态，未用辅助功能点击验证已安装面板。Android 36 与 Mac 0.1.0 (2) 的安装和独立配置验证见 [两端配置界面与独立配置验证](mcp.md#两端配置界面与独立配置验证)。评审图片在忽略的 `.impeccable/review/`，不是共享设计资产。此记录没有新增品牌方向。
+2026-10-02 的依据包括源码、Android 实机画面与 Mac `NSHostingView` 对模拟数据的原生渲染。Android 38 已检查首页与抽屉的浅色/深色及深色 1.3 倍字号，以及中继开关与接入详情；范围见 [38 版界面验证](android.md#38-版界面验证)。39 版已远程安装并核对 APK，侧栏结构及点击、边缘滑出、拖动收起、回弹与系统返回已通过实机远程输入和界面树检查；尚未采样新版系统栏的明暗截图，见 [39 版侧栏构建](android.md#39-版侧栏构建)。此前远程表单已检查浅色/深色，以及深色 1.3 倍字号下的下部滚动区域。Mac 已检查配置、错误、双端配置、仅远程与等待手机状态，未用辅助功能点击验证已安装面板。Android 36 与 Mac 0.1.0 (2) 的安装和独立配置验证见 [两端配置界面与独立配置验证](mcp.md#两端配置界面与独立配置验证)。评审图片在忽略的 `.impeccable/review/`，不是共享设计资产。此记录没有新增品牌方向。
 
-42 版补入 [Android 共享剪贴板页](../../lib/android/src/dev/phonestation/adbkeep/ClipboardActivity.java) 与 [Mac 共享剪贴板页](../../app/mac/ClipboardPage.swift)，继续沿用各端共用组件。PGT-AN20 已检查浅色、深色和深色 1.3 倍字号；预览文字明确标为界面验证示例。Mac 浅色与深色图片是非活动 `NSHostingView` 原生渲染，灰色系统控件不能单独证明动作禁用；操作验证见 [共享剪贴板验证](clipboard.md#验证)。本次只扩展页面与导航，没有新增 palette、字号角色或布局世界。
+42 版补入 [Android 共享剪贴板页](../../lib/android/src/dev/phonestation/ClipboardActivity.java) 与 [Mac 共享剪贴板页](../../app/mac/ClipboardPage.swift)，继续沿用各端共用组件。PGT-AN20 已检查浅色、深色和深色 1.3 倍字号；预览文字明确标为界面验证示例。Mac 浅色与深色图片是非活动 `NSHostingView` 原生渲染，灰色系统控件不能单独证明动作禁用；操作验证见 [共享剪贴板验证](clipboard.md#验证)。本次只扩展页面与导航，没有新增 palette、字号角色或布局世界。
 
 47 版通知设置页沿用 `StationChrome` 的标题、开关、链接行和段落，按「手机通知 → Mac」与「电脑提醒 → 手机」分成两组；应用白名单页使用同一开关行与应用真实图标，搜索字段沿用共用字段样式。Mac 首页新增「手机通知」，子页沿用页头、开关行、分组与反馈条。没有新增颜色或字号角色。2026-10-03 已检查 PGT-AN20 的浅色 1.0 倍、深色 1.3 倍字号及滚动下部，应用列表与搜索也已实机检查；Mac 的未授权、就绪、拒绝授权状态以模拟数据做浅色/深色原生渲染。47 版评审未验证真实系统通知展示，见 [通知同步验证](notify.md#构建与验证)。
 
-Android 48 与 Mac 0.1.0 (6) 补入 [手机应用图标导出](../../lib/android/src/dev/phonestation/adbkeep/NotificationAppIcon.java)、[Mac 应用图标横幅](../../app/mac/NotificationBanner.swift)、[通知设置页](../../app/mac/NotificationPage.swift) 与 [通知交付](../../app/mac/NotificationDelivery.swift)。6 版当时使用 macOS popover 材质，横幅沿用既有系统字体与语义文字色；新增字号角色只用于横幅，没有新增 palette 或品牌方向。
+Android 48 与 Mac 0.1.0 (6) 补入 [手机应用图标导出](../../lib/android/src/dev/phonestation/NotificationAppIcon.java)、[Mac 应用图标横幅](../../app/mac/NotificationBanner.swift)、[通知设置页](../../app/mac/NotificationPage.swift) 与 [通知交付](../../app/mac/NotificationDelivery.swift)。6 版当时使用 macOS popover 材质，横幅沿用既有系统字体与语义文字色；新增字号角色只用于横幅，没有新增 palette 或品牌方向。
 
 6 版阶段在 2026-10-03 逐张核对横幅浅色、深色、长文本、缺图和设置页浅色/深色六张布局图：`.impeccable/review/mac-banner-light.png`、`mac-banner-dark.png`、`mac-banner-long.png`、`mac-banner-fallback.png`、`mac-notifications-6-light.png`、`mac-notifications-6-dark.png`，均在同一评审目录。它们是离屏 `NSHostingView` 原生渲染，真实微信图标来自当前手机；不能证明实际 `NSPanel` 窗口材质、出现/收起、悬停、点击、关闭或队列交互。当时 finish reviewer 的 ship 结论只覆盖这些截图与源码，没有 material fixes；实机窗口与交互尚待用户打开菜单栏「手机通知」页面。该结论保留为历史，不代表后续玻璃材质已验收。
 

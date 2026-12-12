@@ -1,0 +1,859 @@
+package dev.phonestation;
+
+import android.app.Activity;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowInsetsController;
+import android.view.WindowInsets;
+import android.graphics.Insets;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.EditText;
+import android.widget.Button;
+import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
+
+/** 首页和子页共用的页面、卡片和行。间距和字号集中在这里，颜色仍用现有资源。 */
+final class StationChrome {
+    static final class Metrics {
+        static final int pagePad = 18;
+        static final int cardGap = 14;
+        static final int titleSp = 20;
+        static final int bodySp = 16;
+        static final int captionSp = 14;
+        static final int heroSp = 26;
+        static final int touch = 48;
+
+        private Metrics() {}
+    }
+
+    final Activity activity;
+    final boolean night;
+    final FrameLayout page;
+    final LinearLayout column;
+    final ScrollView scroll;
+    private final LinearLayout tabs;
+    private Button[] tabButtons = new Button[0];
+    private android.os.Bundle displayState;
+    private final java.util.List<Disclosure> disclosures = new java.util.ArrayList<>();
+    private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+
+    StationChrome(Activity activity) {
+        this.activity = activity;
+        night = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        applySystemBars();
+
+        scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(false);
+        scroll.setClipToPadding(true);
+        scroll.setBackgroundColor(color(R.color.page));
+
+        column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setClipChildren(false);
+        column.setClipToPadding(false);
+        int pad = dp(Metrics.pagePad);
+        column.setPadding(pad, dp(8), pad, dp(28));
+        scroll.addView(column, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(color(R.color.page));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+            } else {
+                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+        page = new FrameLayout(activity);
+        page.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(page, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        tabs = new LinearLayout(activity);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setVisibility(View.GONE);
+        tabs.setMinimumHeight(dp(Metrics.touch));
+        root.addView(tabs, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        activity.setContentView(root);
+        root.requestApplyInsets();
+        if (activity instanceof StationActivity) { ((StationActivity) activity).chrome(this); }
+    }
+
+    void restoreDisplayState(android.os.Bundle state) {
+        displayState = state;
+        if (state != null) { scroll.post(() -> scroll.scrollTo(0, state.getInt("station_scroll"))); }
+    }
+
+    void saveDisplayState(android.os.Bundle state) {
+        state.putInt("station_scroll", scroll.getScrollY());
+        for (Disclosure item : disclosures) { state.putBoolean("disclosure_" + item.title, item.expanded); }
+    }
+
+    LinearLayout card() {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_card);
+        card.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        card.setClipToOutline(true);
+        if (!night) {
+            card.setElevation(dp(1) + activity.getResources().getDisplayMetrics().density * 0.5f);
+        }
+        card.setPadding(0, dp(6), 0, dp(6));
+        LinearLayout.LayoutParams params = matchWrap();
+        if (column.getChildCount() > 0) {
+            params.topMargin = dp(Metrics.cardGap);
+        }
+        column.addView(card, params);
+        return card;
+    }
+
+    void groupTitle(LinearLayout card, String label) {
+        TextView title = text(Metrics.titleSp);
+        title.setText(StationText.translate(label));
+        title.setTypeface(medium);
+        title.setIncludeFontPadding(false);
+        heading(title);
+        int side = dp(16);
+        title.setPadding(side, dp(12), side, dp(6));
+        card.addView(title, matchWrap());
+    }
+
+    boolean stackedRows() {
+        Configuration config = activity.getResources().getConfiguration();
+        return config.fontScale > 1.3f || config.screenWidthDp < 340;
+    }
+
+    /** Infrequent help stays available without filling the settings page. */
+    Disclosure disclosure(String title, boolean expanded) {
+        LinearLayout card = card();
+        Disclosure item = new Disclosure(card, title, displayState != null
+                ? displayState.getBoolean("disclosure_" + title, expanded) : expanded);
+        disclosures.add(item);
+        return item;
+    }
+
+    final class Disclosure {
+        final LinearLayout body;
+        final Link link;
+        final String title;
+        boolean expanded;
+
+        Disclosure(LinearLayout card, String title, boolean expanded) {
+            this.title = title;
+            this.expanded = expanded;
+            link = statusLinkRow(card, R.drawable.ic_status_about, title, view -> {
+                this.expanded = !this.expanded;
+                paint();
+            });
+            body = new LinearLayout(activity);
+            body.setOrientation(LinearLayout.VERTICAL);
+            card.addView(body, matchWrap());
+            hairline(body, 16);
+            paint();
+        }
+
+        private void paint() {
+            body.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            link.chevron.setRotation(expanded ? 270 : 90);
+            link.row.setContentDescription(StationText.translate(title + (expanded ? "，收起" : "，展开")));
+            link.row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            if (Build.VERSION.SDK_INT >= 30) {
+                link.row.setStateDescription(StationText.translate(expanded ? "已展开" : "已折叠"));
+            }
+        }
+    }
+
+    /** 分组标题右侧的总开关；标题可换行，开关始终保留独立点击空间。 */
+    Switch groupSwitch(LinearLayout card, String label, String controlLabel) {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(60));
+        line.setPadding(dp(16), dp(6), dp(8), 0);
+        TextView title = text(20);
+        title.setText(StationText.translate(label));
+        title.setTypeface(medium);
+        title.setIncludeFontPadding(false);
+        heading(title);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.setMarginEnd(dp(12));
+        line.addView(title, titleParams);
+        Switch toggle = new Switch(activity);
+        toggle.setId(View.generateViewId());
+        toggle.setContentDescription(StationText.translate(controlLabel));
+        toggle.setMinimumWidth(dp(48));
+        toggle.setMinimumHeight(dp(48));
+        toggle.setSplitTrack(false);
+        tintSwitch(toggle);
+        title.setLabelFor(toggle.getId());
+        line.addView(toggle, wrap());
+        line.setClickable(true);
+        line.setOnClickListener(view -> { if (toggle.isEnabled()) { toggle.toggle(); } });
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ripple(line);
+        card.addView(line, matchWrap());
+        return toggle;
+    }
+
+    void back(String label) {
+        LinearLayout bar = row();
+        bar.setMinimumHeight(dp(48));
+        bar.setPadding(0, dp(2), 0, dp(2));
+        FrameLayout hit = new FrameLayout(activity);
+        hit.setMinimumWidth(dp(48));
+        hit.setMinimumHeight(dp(48));
+        ImageView mark = glyph(R.drawable.ic_back, 22, ink());
+        hit.addView(mark, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        hit.setContentDescription(StationText.translate("返回"));
+        hit.setClickable(true);
+        hit.setOnClickListener(view -> activity.finish());
+        ripple(hit);
+        bar.addView(hit, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView title = text(22);
+        title.setText(StationText.translate(label));
+        title.setTypeface(medium);
+        title.setIncludeFontPadding(false);
+        heading(title);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.setMarginStart(dp(4));
+        bar.addView(title, titleParams);
+        column.addView(bar, matchWrap());
+    }
+
+    void homeHeader(String label, View.OnClickListener settings) {
+        LinearLayout bar = row();
+        TextView title = text(22);
+        title.setText(StationText.translate(label));
+        title.setTypeface(medium);
+        heading(title);
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        ImageButton settingsButton = new ImageButton(activity);
+        settingsButton.setImageResource(R.drawable.ic_settings);
+        settingsButton.setImageTintList(ColorStateList.valueOf(ink()));
+        settingsButton.setScaleType(ImageView.ScaleType.CENTER);
+        settingsButton.setPadding(0, 0, 0, 0);
+        settingsButton.setBackground(null);
+        settingsButton.setMinimumWidth(dp(48));
+        settingsButton.setMinimumHeight(dp(48));
+        settingsButton.setContentDescription(StationText.translate("设置"));
+        settingsButton.setTooltipText(StationText.translate("设置"));
+        settingsButton.setOnClickListener(settings);
+        ripple(settingsButton);
+        bar.addView(settingsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        column.addView(bar, matchWrap());
+    }
+
+    Button homeAction(String label, int iconRes, View.OnClickListener click) {
+        Button button = textAction(label, click);
+        button.setPadding(dp(12), dp(6), dp(12), dp(6));
+        button.setGravity(Gravity.CENTER);
+        button.setBackgroundResource(R.drawable.bg_home_action);
+        button.setBackgroundTintList(null);
+        button.setStateListAnimator(null);
+        button.setTextColor(new ColorStateList(new int[][] {
+                new int[] {-android.R.attr.state_enabled}, new int[] {}},
+                new int[] {muted(), ink()}));
+        setActionIcon(button, iconRes);
+        return button;
+    }
+
+    void setActionIcon(Button button, int iconRes) {
+        Drawable icon = activity.getDrawable(iconRes).mutate();
+        icon.setBounds(0, 0, dp(20), dp(20));
+        icon.setTintList(button.getTextColors());
+        button.setCompoundDrawablePadding(dp(8));
+        button.setCompoundDrawablesRelative(icon, null, null, null);
+    }
+
+    Button textAction(String label, View.OnClickListener click) {
+        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        button.setText(StationText.translate(label));
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextColor(ink());
+        button.setAllCaps(false);
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setOnClickListener(click);
+        return button;
+    }
+
+    Badge disc(int iconRes) {
+        return badge(48, -1, iconRes, 24);
+    }
+
+    Mark mark(int iconRes) {
+        Badge badge = badge(36, 11, iconRes, 20);
+        return new Mark(badge.plate, badge.icon, badge.fill);
+    }
+
+    /** 只读的左右两列，没有图标。 */
+    TextView valueRow(LinearLayout card, String label) {
+        LinearLayout line = row();
+        boolean stacked = stackedRows();
+        if (stacked) { line.setOrientation(LinearLayout.VERTICAL); line.setGravity(Gravity.START); }
+        line.setMinimumHeight(dp(46));
+        line.setPadding(dp(16), dp(6), dp(16), dp(6));
+        TextView name = text(16);
+        name.setText(StationText.translate(label));
+        name.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        line.addView(name, stacked ? matchWrap() : nameParams);
+        TextView value = text(15);
+        value.setIncludeFontPadding(false);
+        value.setGravity(stacked ? Gravity.START : Gravity.END);
+        if (stacked) { value.setPadding(0, dp(4), 0, 0); }
+        value.setTextIsSelectable(true);
+        line.addView(value, stacked ? matchWrap() : wrap());
+        card.addView(line, matchWrap());
+        return value;
+    }
+
+    /** 只读状态。没有底托，避免看起来能点。 */
+    Fact fact(LinearLayout card, int iconRes, String label) {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(46));
+        line.setPadding(dp(16), 0, dp(16), 0);
+        ImageView icon = glyph(iconRes, 22, muted());
+        line.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView name = text(16);
+        name.setText(StationText.translate(label));
+        name.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.setMarginStart(dp(14));
+        line.addView(name, nameParams);
+        TextView value = text(15);
+        value.setIncludeFontPadding(false);
+        value.setGravity(Gravity.END);
+        line.addView(value, wrap());
+        card.addView(line, matchWrap());
+        return new Fact(icon, value);
+    }
+
+    Control switchRow(LinearLayout card, int iconRes, String label) {
+        return switchRow(card, iconRes, label, true);
+    }
+
+    Control switchRow(LinearLayout card, int iconRes, String label, boolean localize) {
+        Mark mark = mark(iconRes);
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(56));
+        line.setPadding(dp(14), 0, dp(8), 0);
+        line.addView(mark.plate, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        TextView name = text(16);
+        name.setText(localize ? StationText.translate(label) : label);
+        name.setIncludeFontPadding(false);
+        // Let long names grow with the user's font size.
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.setMarginStart(dp(12));
+        line.addView(name, nameParams);
+        Switch toggle = new Switch(activity);
+        toggle.setId(View.generateViewId());
+        toggle.setContentDescription(localize ? StationText.translate(label) : label);
+        toggle.setMinimumWidth(dp(48));
+        toggle.setMinimumHeight(dp(48));
+        toggle.setSplitTrack(false);
+        tintSwitch(toggle);
+        name.setLabelFor(toggle.getId());
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        line.addView(toggle, wrap());
+        line.setClickable(true);
+        line.setOnClickListener(view -> { if (toggle.isEnabled()) { toggle.toggle(); } });
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ripple(line);
+        card.addView(line, matchWrap());
+        paintOff(mark);
+        return new Control(toggle, mark, line);
+    }
+
+    TextView linkRow(LinearLayout card, int iconRes, String label, View.OnClickListener click) {
+        return statusLinkRow(card, iconRes, label, click).value;
+    }
+
+    void issueRow(LinearLayout parent, String title, String detail, View.OnClickListener click) {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(56));
+        line.setPadding(dp(16), dp(10), dp(14), dp(10));
+        LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView name = text(16);
+        name.setText(StationText.translate(title));
+        name.setTypeface(medium);
+        name.setTextColor(waiting());
+        words.addView(name, matchWrap());
+        TextView explanation = text(14);
+        explanation.setText(StationText.translate(detail));
+        explanation.setTextColor(muted());
+        explanation.setLineSpacing(0, 1.2f);
+        LinearLayout.LayoutParams gap = matchWrap();
+        gap.topMargin = dp(4);
+        words.addView(explanation, gap);
+        line.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView arrow = glyph(R.drawable.ic_chevron, 18, muted());
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        arrowParams.setMarginStart(dp(8));
+        line.addView(arrow, arrowParams);
+        line.setContentDescription(StationText.translate(title + "。" + detail + "。查看处理方法"));
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        line.setClickable(true);
+        line.setOnClickListener(click);
+        ripple(line);
+        parent.addView(line, matchWrap());
+    }
+
+    Link statusLinkRow(LinearLayout card, int iconRes, String label, View.OnClickListener click) {
+        return statusLinkRow(card, iconRes, label, null, click);
+    }
+
+    Link statusLinkRow(LinearLayout card, int iconRes, String label, String subtitle, View.OnClickListener click) {
+        boolean stacked = stackedRows();
+        Mark mark = mark(iconRes);
+        mark.fill.setColor(color(R.color.well));
+        mark.icon.setColorFilter(ink(), PorterDuff.Mode.SRC_IN);
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(56));
+        line.setPadding(dp(14), 0, dp(10), 0);
+        line.addView(mark.plate, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        TextView name = text(16);
+        name.setText(StationText.translate(label));
+        name.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.setMarginStart(dp(12));
+        LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(0, dp(10), 0, dp(10));
+        words.addView(name, matchWrap());
+        if (subtitle != null) {
+            TextView detail = text(14);
+            detail.setText(StationText.translate(subtitle));
+            detail.setTextColor(muted());
+            detail.setPadding(0, dp(4), 0, 0);
+            words.addView(detail, matchWrap());
+        }
+        line.addView(words, nameParams);
+        TextView value = text(15);
+        value.setIncludeFontPadding(false);
+        value.setGravity(stacked ? Gravity.START : Gravity.END);
+        if (!stacked) {
+            value.setMaxLines(2);
+            value.setMaxWidth(dp(112));
+            value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
+        LinearLayout.LayoutParams valueParams = wrap();
+        valueParams.setMarginStart(dp(8));
+        if (stacked) { words.addView(value, matchWrap()); }
+        else { line.addView(value, valueParams); }
+        value.setVisibility(View.GONE);
+        value.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                value.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+            }
+            public void afterTextChanged(android.text.Editable editable) {}
+        });
+        ImageView chevron = glyph(R.drawable.ic_chevron, 18, muted());
+        LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chevronParams.setMarginStart(dp(2));
+        line.addView(chevron, chevronParams);
+        line.setClickable(true);
+        line.setOnClickListener(click);
+        ripple(line);
+        card.addView(line, matchWrap());
+        return new Link(mark, value, line, chevron);
+    }
+
+    TextView address(LinearLayout card) {
+        TextView view = text(13);
+        view.setTypeface(Typeface.MONOSPACE);
+        view.setTextColor(muted());
+        view.setIncludeFontPadding(false);
+        view.setTextIsSelectable(true);
+        view.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable chip = new GradientDrawable();
+        chip.setCornerRadius(dp(10));
+        chip.setColor(color(R.color.page));
+        view.setBackground(chip);
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMarginStart(dp(62));
+        params.setMarginEnd(dp(14));
+        params.bottomMargin = dp(8);
+        card.addView(view, params);
+        return view;
+    }
+
+    TextView paragraph(LinearLayout parent, String value) {
+        TextView view = text(14);
+        view.setText(StationText.translate(value));
+        view.setTextColor(muted());
+        view.setLineSpacing(0, 1.2f);
+        view.setPadding(dp(16), dp(8), dp(16), dp(12));
+        parent.addView(view, matchWrap());
+        return view;
+    }
+
+    EditText field(LinearLayout parent, String label, String hint, boolean secret) {
+        LinearLayout group = new LinearLayout(activity);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setPadding(dp(16), dp(10), dp(16), dp(8));
+        TextView title = text(14);
+        title.setText(StationText.translate(label));
+        title.setTypeface(medium);
+        group.addView(title, matchWrap());
+        EditText input = new EditText(activity);
+        input.setId(View.generateViewId());
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setTextColor(ink());
+        input.setHintTextColor(muted());
+        input.setHint(StationText.translate(hint));
+        input.setSingleLine(true);
+        input.setMinimumHeight(dp(48));
+        input.setInputType(secret ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        input.setSaveEnabled(!secret);
+        title.setLabelFor(input.getId());
+        group.addView(input, matchWrap());
+        parent.addView(group, matchWrap());
+        return input;
+    }
+
+    Button action(LinearLayout parent, String label, boolean primary, View.OnClickListener listener) {
+        Button button = new Button(activity);
+        button.setText(StationText.translate(label));
+        button.setAllCaps(false);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        button.setMinHeight(dp(48));
+        if (primary) {
+            button.setBackgroundTintList(new ColorStateList(new int[][] {
+                    new int[] {-android.R.attr.state_enabled}, new int[] {}},
+                    new int[] {color(R.color.well), held()}));
+            button.setTextColor(new ColorStateList(new int[][] {
+                    new int[] {-android.R.attr.state_enabled}, new int[] {}},
+                    new int[] {muted(), color(R.color.on_held)}));
+        }
+        button.setOnClickListener(listener);
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMarginStart(dp(16));
+        params.setMarginEnd(dp(16));
+        params.topMargin = dp(8);
+        params.bottomMargin = dp(8);
+        parent.addView(button, params);
+        return button;
+    }
+
+    Notice notice(LinearLayout card) {
+        TextView view = text(14);
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(0f, 1.25f);
+        view.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(dp(12));
+        view.setBackground(fill);
+        view.setVisibility(View.GONE);
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMarginStart(dp(12));
+        params.setMarginEnd(dp(12));
+        params.topMargin = dp(4);
+        params.bottomMargin = dp(8);
+        card.addView(view, params);
+        return new Notice(view, fill);
+    }
+
+    void hairline(LinearLayout parent, int startDp) {
+        View line = new View(activity);
+        line.setBackgroundColor(color(R.color.hairline));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f)));
+        params.setMarginStart(dp(startDp));
+        params.setMarginEnd(dp(16));
+        parent.addView(line, params);
+    }
+
+    void paintOn(Mark mark, boolean on) {
+        if (on) {
+            mark.fill.setColor((held() & 0x00FFFFFF) | 0x1A000000);
+            mark.icon.setColorFilter(held(), PorterDuff.Mode.SRC_IN);
+            return;
+        }
+        paintOff(mark);
+    }
+
+    TextView text(float sp) {
+        TextView view = new TextView(activity);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        view.setTextColor(ink());
+        return view;
+    }
+
+    int held() {
+        return color(R.color.held);
+    }
+
+    int waiting() {
+        return color(R.color.waiting);
+    }
+
+    int ink() {
+        return resolve(android.R.attr.textColorPrimary);
+    }
+
+    int muted() {
+        return color(R.color.muted);
+    }
+
+    int dp(float value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private void paintOff(Mark mark) {
+        mark.fill.setColor(color(R.color.well));
+        mark.icon.setColorFilter(muted(), PorterDuff.Mode.SRC_IN);
+    }
+
+    private Badge badge(int sizeDp, int radiusDp, int iconRes, int iconDp) {
+        FrameLayout plate = new FrameLayout(activity);
+        GradientDrawable fill = new GradientDrawable();
+        if (radiusDp < 0) {
+            fill.setShape(GradientDrawable.OVAL);
+        } else {
+            fill.setCornerRadius(dp(radiusDp));
+        }
+        fill.setColor(color(R.color.well));
+        plate.setBackground(fill);
+        plate.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        plate.setClipToOutline(true);
+        ImageView icon = glyph(iconRes, iconDp, ink());
+        plate.addView(icon, new FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER));
+        return new Badge(plate, icon, fill);
+    }
+
+    private ImageView glyph(int res, int sizeDp, int tint) {
+        ImageView view = new ImageView(activity);
+        view.setImageResource(res);
+        view.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        view.setMinimumWidth(dp(sizeDp));
+        view.setMinimumHeight(dp(sizeDp));
+        return view;
+    }
+
+    private LinearLayout row() {
+        LinearLayout line = new LinearLayout(activity);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        return line;
+    }
+
+    private void ripple(View view) {
+        TypedValue selectable = new TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
+        if (selectable.resourceId == 0) {
+            return;
+        }
+        Drawable ripple = activity.getDrawable(selectable.resourceId);
+        if (ripple != null) {
+            view.setForeground(ripple);
+        }
+    }
+
+    private void tintSwitch(Switch toggle) {
+        int held = held();
+        int thumbOff = night ? 0xFFE6E8ED : 0xFFFFFFFF;
+        int trackOff = night ? 0xFF3A3D44 : 0xFFDCDFE6;
+        int trackOn = (held & 0x00FFFFFF) | 0x99000000;
+        int[][] states = new int[][] {
+                new int[] {android.R.attr.state_checked},
+                new int[] {}
+        };
+        toggle.setThumbTintList(new ColorStateList(states, new int[] {held, thumbOff}));
+        toggle.setTrackTintList(new ColorStateList(states, new int[] {trackOn, trackOff}));
+    }
+
+    private void heading(TextView view) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            view.setAccessibilityHeading(true);
+        }
+    }
+
+    private int color(int res) {
+        return activity.getColor(res);
+    }
+
+    private int resolve(int attribute) {
+        TypedValue typed = new TypedValue();
+        activity.getTheme().resolveAttribute(attribute, typed, true);
+        if (typed.resourceId != 0) {
+            return activity.getColor(typed.resourceId);
+        }
+        return typed.data;
+    }
+
+    private void applySystemBars() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            activity.getWindow().setStatusBarContrastEnforced(false);
+            activity.getWindow().setNavigationBarContrastEnforced(false);
+        }
+        View decor = activity.getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(night ? 0 : mask, mask);
+            }
+            return;
+        }
+        int flags = decor.getSystemUiVisibility();
+        if (night) {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
+    /** 横向一行里的右侧控件。用 match_parent 会占满整行，左侧标签宽度变成 0。 */
+    private static LinearLayout.LayoutParams wrap() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    static final class Badge {
+        final FrameLayout plate;
+        final ImageView icon;
+        final GradientDrawable fill;
+
+        Badge(FrameLayout plate, ImageView icon, GradientDrawable fill) {
+            this.plate = plate;
+            this.icon = icon;
+            this.fill = fill;
+        }
+    }
+
+    static final class Mark {
+        final FrameLayout plate;
+        final ImageView icon;
+        final GradientDrawable fill;
+
+        Mark(FrameLayout plate, ImageView icon, GradientDrawable fill) {
+            this.plate = plate;
+            this.icon = icon;
+            this.fill = fill;
+        }
+    }
+
+    static final class Fact {
+        final ImageView icon;
+        final TextView value;
+
+        Fact(ImageView icon, TextView value) {
+            this.icon = icon;
+            this.value = value;
+        }
+    }
+
+    static final class Link {
+        final Mark mark;
+        final TextView value;
+        final View row;
+        final ImageView chevron;
+
+        Link(Mark mark, TextView value, View row, ImageView chevron) {
+            this.mark = mark;
+            this.value = value;
+            this.row = row;
+            this.chevron = chevron;
+        }
+    }
+
+    static final class Control {
+        final Switch toggle;
+        final Mark mark;
+        final View row;
+
+        Control(Switch toggle, Mark mark, View row) {
+            this.toggle = toggle;
+            this.mark = mark;
+            this.row = row;
+        }
+
+        void setEnabled(boolean enabled) {
+            toggle.setEnabled(enabled);
+            row.setEnabled(enabled);
+            row.setAlpha(enabled ? 1f : 0.5f);
+        }
+    }
+
+    void enableTabs(String[] labels, java.util.function.IntConsumer select) {
+        tabs.removeAllViews();
+        tabButtons = new Button[labels.length];
+        for (int index = 0; index < labels.length; index++) {
+            Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+            button.setText(StationText.translate(labels[index]));
+            button.setAllCaps(false);
+            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
+            button.setMinHeight(dp(Metrics.touch));
+            button.setMinimumHeight(dp(Metrics.touch));
+            final int chosen = index;
+            button.setOnClickListener(view -> select.accept(chosen));
+            tabs.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabButtons[index] = button;
+        }
+        tabs.setVisibility(View.VISIBLE);
+        selectTab(0);
+    }
+
+    void selectTab(int index) {
+        for (int i = 0; i < tabButtons.length; i++) {
+            tabButtons[i].setTextColor(i == index ? held() : muted());
+        }
+    }
+
+    static final class Notice {
+        final TextView view;
+        final GradientDrawable fill;
+
+        Notice(TextView view, GradientDrawable fill) {
+            this.view = view;
+            this.fill = fill;
+        }
+    }
+}

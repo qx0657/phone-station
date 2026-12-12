@@ -129,6 +129,8 @@ func aiTools() []catalogTool {
 		aiTool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema([]string{"path"},
 			field("path", "string", "Photo or video path."))),
 		aiTool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. System apps are read-only.", true, false, schema(nil)),
+		aiTool("apps_pin_group", "Request a launcher shortcut to a named group of apps.", false, false, schema([]string{"title", "packages"},
+			field("title", "string", "Group name."), field("packages", "array", "One to 32 launchable packages."))),
 		aiTool("apps_uninstall", "Uninstall one non-system app. Standard mode opens the system confirm dialog. Enhanced mode is silent. confirm must be true.", false, true, schema([]string{"package", "confirm"},
 			field("package", "string", "Package name."),
 			field("mode", "string", "standard or enhanced."),
@@ -304,6 +306,8 @@ func rewriteAICall(name string, raw json.RawMessage) (aiRoute, error) {
 		return aiRoute{method: "media.delete", params: mustArgs(args)}, nil
 	case "apps_list":
 		return aiRoute{method: "apps.list", params: mustArgs(args)}, nil
+	case "apps_pin_group":
+		return aiRoute{method: "apps.pingroup", params: mustArgs(args)}, nil
 	case "apps_uninstall":
 		return aiRoute{method: "apps.uninstall", params: mustArgs(args)}, nil
 	case "apps_set_enabled":

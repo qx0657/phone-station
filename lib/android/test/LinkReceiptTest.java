@@ -1,6 +1,6 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkReceipts;
+import dev.phonestation.link.LinkReceipts;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;

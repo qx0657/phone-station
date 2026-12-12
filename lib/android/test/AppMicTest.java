@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 /** 麦克风只有用户点过一次才开始，包头和现有电脑解码一致。 */
 final class AppMicTest {

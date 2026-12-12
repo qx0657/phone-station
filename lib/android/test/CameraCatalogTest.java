@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

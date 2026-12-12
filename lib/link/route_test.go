@@ -1,41 +1,97 @@
 package link
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+)
 
-func TestRoutePrefersLocalAndKeepsInflight(t *testing.T) {
-	route := NewRoute()
-	if _, ok := route.Prefer(); ok {
-		t.Fatal("down")
+func TestBulkRouteKeepsShellOnAdb(t *testing.T) {
+	if BulkRoute("media.thumbnail", true, true) != "direct" || BulkRoute("media.items", true, true) != "direct" {
+		t.Fatal("thumbnail page")
 	}
-	route.Up(SideRemote, true)
-	side, ok := route.Prefer()
-	if !ok || side != SideRemote {
-		t.Fatal("remote")
+	if BulkRoute("file.list", true, true) != "direct" || BulkRoute("file.list", true, false) != "" {
+		t.Fatal("directory")
 	}
-	const op = "0123456789abcdef0123456789abcdef"
-	route.Begin(op, side)
-	route.Up(SideLocal, true)
-	if again, ok := route.Prefer(); !ok || again != SideLocal {
-		t.Fatal("local")
+	if BulkRoute("file.readbytes", true, true) != "direct" || BulkRoute("file.bytes", true, true) != "direct" {
+		t.Fatal("file bytes")
 	}
-	route.Begin(op, SideLocal)
-	if got, ok := route.Query(op); !ok || got != SideRemote {
-		t.Fatal("stay")
+	if BulkRoute("shell.exec", true, true) != "adb" || BulkRoute("shell.start", true, true) != "adb" || BulkRoute("shell.call", true, true) != "adb" {
+		t.Fatal("shell")
 	}
-	route.OpenStream(7, SideRemote)
-	route.Up(SideRemote, false)
-	if got, ok := route.Query(op); !ok || got != SideLocal {
-		t.Fatal("query")
+	if BulkRoute("install.run", true, true) != "adb" || BulkRoute("install.call", true, true) != "adb" {
+		t.Fatal("install")
 	}
-	if route.StreamOpen(7) {
-		t.Fatal("stream")
+	if BulkRoute("file.stat", true, true) != "" || BulkRoute("meta.ping", true, true) != "" {
+		t.Fatal("control")
 	}
-	route.OpenStream(8, SideLocal)
-	if !route.StreamOpen(8) {
-		t.Fatal("other")
+	if BulkRoute("media.thumbnail", true, false) != "" || BulkRoute("shell.exec", false, true) != "" {
+		t.Fatal("missing session")
 	}
-	route.Up(SideLocal, false)
-	if _, ok := route.Query(op); ok || route.StreamOpen(8) {
-		t.Fatal("none")
+}
+
+func TestFetchOriginalFallsBackWithoutListening(t *testing.T) {
+	listener, err := PhoneListener("0.0.0.0:9")
+	if listener != nil || err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatal(listener, err)
+	}
+	dialed := false
+	relayed := false
+	_, _, err = FetchOriginal(context.Background(), OriginalPlan{
+		Listen: func(string) error {
+			t.Fatal("listen was invoked")
+			return nil
+		},
+		Dial: func(context.Context) ([]byte, error) {
+			dialed = true
+			return []byte("peer"), nil
+		},
+		Relay: func(context.Context) ([]byte, error) {
+			relayed = true
+			return []byte("relay"), nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "listen") || dialed || relayed {
+		t.Fatal(err, dialed, relayed)
+	}
+	body, via, err := FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return []byte("punched"), nil
+		},
+		Relay: func(context.Context) ([]byte, error) {
+			t.Fatal("relay after a successful dial")
+			return nil, errors.New("relay")
+		},
+	})
+	if err != nil || via != "peer" || string(body) != "punched" {
+		t.Fatalf("peer %s %q %v", via, body, err)
+	}
+	body, via, err = FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return nil, errors.New("symmetric nat")
+		},
+		Relay: func(context.Context) ([]byte, error) {
+			return []byte("original"), nil
+		},
+	})
+	if err != nil || via != "relay" || string(body) != "original" {
+		t.Fatalf("relay %s %q %v", via, body, err)
+	}
+}
+
+func TestDialPeerOnlyDials(t *testing.T) {
+	conn, err := DialPeer(context.Background(), "203.0.113.5:9", func(ctx context.Context, address string) (net.Conn, error) {
+		if address != "203.0.113.5:9" {
+			t.Fatal(address)
+		}
+		return nil, errors.New("refused")
+	})
+	if conn != nil || err == nil {
+		t.Fatal(conn, err)
+	}
+	if _, err := DialPeer(context.Background(), "", nil); err == nil {
+		t.Fatal("empty dial")
 	}
 }

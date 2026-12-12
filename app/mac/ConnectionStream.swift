@@ -48,6 +48,8 @@ final class ConnectionStream {
         self.executable = executable; self.arguments = arguments
     }
 
+    private static let readQueue = DispatchQueue(label: "com.qx0657.phonestation.stream", qos: .utility, attributes: .concurrent)
+
     func start() {
         guard task == nil else { return }
         task = Task { [weak self] in
@@ -69,16 +71,24 @@ final class ConnectionStream {
                     try child.run()
                     try? lifetime.fileHandleForReading.close()
                     let owner = self
-                    await Task.detached(priority: .utility) {
-                        var decoder = ConnectionFrames()
-                        while true {
-                            let bytes = pipe.fileHandleForReading.availableData
-                            if bytes.isEmpty { break }
-                            let frames = decoder.append(bytes)
-                            await owner.receive(frames, from: child)
+                    let handle = pipe.fileHandleForReading
+                    await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+                        Self.readQueue.async {
+                            var decoder = ConnectionFrames()
+                            while true {
+                                let bytes = handle.availableData
+                                if bytes.isEmpty { break }
+                                let frames = decoder.append(bytes)
+                                if !frames.isEmpty {
+                                    DispatchQueue.main.async {
+                                        owner.receive(frames, from: child)
+                                    }
+                                }
+                            }
+                            try? handle.close()
+                            finished.resume()
                         }
-                        try? pipe.fileHandleForReading.close()
-                    }.value
+                    }
                 } catch { }
                 try? lifetime.fileHandleForReading.close()
                 try? lifetime.fileHandleForWriting.close()

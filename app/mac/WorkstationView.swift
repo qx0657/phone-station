@@ -4,7 +4,7 @@ struct WorkstationView: View {
     @ObservedObject var station: Station
 
     private let pages: [StationPage] = [
-        .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover
+        .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover
     ]
 
     var body: some View {
@@ -42,13 +42,13 @@ struct WorkstationView: View {
         case .screen:
             ScreenWorkspace(station: station)
         case .files:
-            FilesWorkspace(station: station)
+            FilesWorkspace(station: station).id(station.workstationReadRoute)
         case .photos:
-            PhotosPage(station: station, model: station.photos)
+            PhotosPage(station: station).id(station.workstationReadRoute)
         case .apps:
-            AppsPage(station: station, model: station.apps)
+            AppsPage(station: station).id(station.workstationReadRoute)
         case .cleanup:
-            CleanupPage(station: station)
+            CleanupPage(station: station).id(station.workstationReadRoute)
         case .relay:
             RelayPage(station: station)
         case .peripherals:
@@ -57,6 +57,8 @@ struct WorkstationView: View {
             McpPage(station: station)
         case .commands:
             CommandsPage(station: station)
+        case .activity:
+            ActivityPage(station: station)
         case .discover:
             DiscoverPage(station: station)
         case .editCommand:
@@ -99,7 +101,7 @@ struct DeskRail<Footer: View>: View {
                 VStack(spacing: 2) {
                     ForEach(pages, id: \.self) { page in
                         DeskDestination(title: page.title, mark: page.mark, selected: page == current) { choose(page) }
-                            .padding(.top, [.screen, .relay, .ai, .discover].contains(page) ? 7 : 0)
+                            .padding(.top, [.screen, .relay, .ai, .activity, .discover].contains(page) ? 7 : 0)
                     }
                 }
                 .padding(.horizontal, 10)

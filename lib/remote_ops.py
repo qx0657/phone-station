@@ -17,7 +17,7 @@ import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = "dev.phonestation.adbkeep"
+PACKAGE = "dev.phonestation"
 # Phone control messages are one JSON text. LocalLink.Msg.parse rejects
 # anything over 8192 characters and then drops the link session. Hex plus
 # the base64 wrapper makes 2560 raw bytes about 7200 characters, under

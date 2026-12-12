@@ -3,15 +3,25 @@ package link
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+// pullShareName is the share-header name for a file the Mac asked to read.
+// The phone path stays in the call. The bytes are the existing KindData stream.
+const pullShareName = "pull.bin"
 
 const phoneHome = "/storage/emulated/0"
 
@@ -236,6 +246,328 @@ func (s *LocalSession) nextShareChannel() int {
 }
 
 // SetShareDir is where a file offered by the phone is written. An empty dir refuses offers.
+// ShareOpen reads one phone file for an outbound share. The session never listens.
+type ShareOpen func(path string) (io.ReadCloser, int, error)
+
+// SetShareSource is how a phone session answers file.pull. A nil source refuses.
+func (s *LocalSession) SetShareSource(open ShareOpen) {
+	s.mu.Lock()
+	s.shareOpen = open
+	s.mu.Unlock()
+	if open != nil {
+		s.startInbox()
+	}
+}
+
+// SetPeerDialer replaces the outbound socket for one original.
+// The signaled address still comes from PeerCandidate. This never listens.
+func (s *LocalSession) SetPeerDialer(dial func(context.Context, string) (net.Conn, error)) {
+	s.mu.Lock()
+	s.peerDial = dial
+	s.mu.Unlock()
+	s.startInbox()
+}
+
+// Pull asks the phone to send one file on the existing share stream and returns those bytes.
+func (s *LocalSession) Pull(ctx context.Context, phonePath string) ([]byte, error) {
+	if _, err := phoneFile(phonePath); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "ps-pull-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file, err := os.Create(filepath.Join(dir, pullShareName))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	s.startInbox()
+	s.inbox.mu.Lock()
+	if s.inbox.pullName != "" {
+		s.inbox.mu.Unlock()
+		return nil, errors.New("share")
+	}
+	s.inbox.pullName = pullShareName
+	s.inbox.pullFile = file
+	s.inbox.mu.Unlock()
+	defer func() {
+		s.inbox.mu.Lock()
+		s.inbox.pullName = ""
+		s.inbox.pullFile = nil
+		s.inbox.mu.Unlock()
+	}()
+	params, err := json.Marshal(struct {
+		Path string `json:"path"`
+	}{phonePath})
+	if err != nil {
+		return nil, err
+	}
+	state, _, err := s.Call(ctx, newShareOp(), "file.pull", params)
+	if err != nil {
+		return nil, err
+	}
+	if state != "complete" {
+		return nil, errors.New("share")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(file)
+}
+
+// PeerAddress tells the phone which address to dial and returns the phone's candidate.
+// The reply carries no file bytes. An empty candidate is refused.
+func (s *LocalSession) PeerAddress(ctx context.Context, phonePath, local string) (string, error) {
+	if _, err := phoneFile(phonePath); err != nil {
+		return "", err
+	}
+	if local == "" {
+		return "", errPeer
+	}
+	params, err := json.Marshal(struct {
+		Path    string `json:"path"`
+		Address string `json:"address"`
+	}{phonePath, local})
+	if err != nil {
+		return "", err
+	}
+	state, body, err := s.Call(ctx, newShareOp(), "file.peer", params)
+	if err != nil || state != "complete" {
+		return "", errPeer
+	}
+	var reply struct {
+		Address string `json:"address"`
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.Address == "" {
+		return "", errPeer
+	}
+	return reply.Address, nil
+}
+
+func (s *LocalSession) answerShare(msg wireMsg) {
+	if msg.Method != "file.pull" && msg.Method != "file.peer" {
+		return
+	}
+	go s.finishShare(msg)
+}
+
+func (s *LocalSession) finishShare(msg wireMsg) {
+	raw, err := base64.StdEncoding.DecodeString(msg.Params)
+	if err != nil {
+		s.replyResult(msg.Op, "failed", nil)
+		return
+	}
+	var req struct {
+		Path    string `json:"path"`
+		Address string `json:"address"`
+	}
+	if json.Unmarshal(raw, &req) != nil || req.Path == "" {
+		s.replyResult(msg.Op, "failed", nil)
+		return
+	}
+	s.mu.Lock()
+	open := s.shareOpen
+	dial := s.peerDial
+	s.mu.Unlock()
+	if msg.Method == "file.peer" {
+		mine, err := PeerCandidate()
+		if err != nil {
+			s.replyResult(msg.Op, "failed", nil)
+			return
+		}
+		address := mine.Address
+		mine.Close()
+		if req.Address != "" {
+			conn, dialErr := DialPeer(context.Background(), req.Address, dial)
+			if dialErr == nil && open != nil {
+				go s.writeConn(conn, req.Path, open)
+			} else if conn != nil {
+				conn.Close()
+			}
+		}
+		body, _ := json.Marshal(struct {
+			Address string `json:"address"`
+		}{address})
+		s.replyResult(msg.Op, "complete", body)
+		return
+	}
+	if open == nil {
+		s.replyResult(msg.Op, "failed", nil)
+		return
+	}
+	rc, size, err := open(req.Path)
+	if err != nil {
+		s.replyResult(msg.Op, "failed", nil)
+		return
+	}
+	defer rc.Close()
+	if err := s.PutReader(context.Background(), pullShareName, rc, size); err != nil {
+		s.replyResult(msg.Op, "failed", nil)
+		return
+	}
+	s.replyResult(msg.Op, "complete", []byte(fmt.Sprintf(`{"size":%d}`, size)))
+}
+
+func (s *LocalSession) writeConn(conn net.Conn, phonePath string, open ShareOpen) {
+	defer conn.Close()
+	if open == nil {
+		return
+	}
+	rc, size, err := open(phonePath)
+	if err != nil {
+		return
+	}
+	defer rc.Close()
+	_ = WriteShareFrames(conn, pullShareName, rc, size)
+}
+
+func (s *LocalSession) replyResult(op, state string, body []byte) {
+	payload, err := json.Marshal(wireMsg{
+		Type: "result", Op: op, State: state, Result: base64.StdEncoding.EncodeToString(body),
+	})
+	if err != nil {
+		return
+	}
+	_ = s.Send(payload)
+}
+
+func newShareOp() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
+}
+
+// WriteShareFrames writes one existing share header and its KindData frames onto a raw stream.
+// A 4-byte length keeps each frame whole. The phone does not listen on this path.
+func WriteShareFrames(w io.Writer, name string, r io.Reader, size int) error {
+	if r == nil || size < 0 || size > MaxShareBytes {
+		return errors.New("share")
+	}
+	header, _, err := shareHeader(name, size, 7)
+	if err != nil {
+		return err
+	}
+	if err := writeStreamFrame(w, Frame{Kind: KindMessage, Payload: header}); err != nil {
+		return err
+	}
+	sent := 0
+	seq := uint64(1)
+	for sent < size || size == 0 {
+		n := MainPayload
+		if size > 0 && n > size-sent {
+			n = size - sent
+		}
+		if size == 0 {
+			n = 0
+		}
+		buf := make([]byte, n)
+		if n > 0 {
+			if _, err := io.ReadFull(r, buf); err != nil {
+				return err
+			}
+		}
+		last := size == 0 || sent+n == size
+		flags := byte(FlagMore)
+		if last {
+			flags = FlagEnd
+		}
+		if err := writeStreamFrame(w, Frame{Kind: KindData, Flags: flags, Channel: 7, Seq: seq, Payload: buf}); err != nil {
+			return err
+		}
+		sent += n
+		seq++
+		if size == 0 || sent >= size {
+			return nil
+		}
+	}
+	return nil
+}
+
+// ReadShareFrames reads the frames WriteShareFrames wrote and returns the file bytes.
+func ReadShareFrames(r io.Reader) ([]byte, error) {
+	headerFrame, err := readStreamFrame(r)
+	if err != nil {
+		return nil, err
+	}
+	if headerFrame.Kind != KindMessage {
+		return nil, errors.New("share")
+	}
+	var header struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+		Size int    `json:"size"`
+	}
+	if json.Unmarshal(headerFrame.Payload, &header) != nil || header.Type != "share" || header.Name == "" || header.Size < 0 {
+		return nil, errors.New("share")
+	}
+	var body []byte
+	for {
+		frame, err := readStreamFrame(r)
+		if err != nil {
+			return nil, err
+		}
+		if frame.Kind != KindData || frame.Channel != 7 {
+			return nil, errors.New("share")
+		}
+		body = append(body, frame.Payload...)
+		if frame.Flags&FlagEnd != 0 {
+			break
+		}
+		if len(body) > header.Size {
+			return nil, errors.New("share")
+		}
+	}
+	if len(body) != header.Size {
+		return nil, errors.New("share")
+	}
+	return body, nil
+}
+
+func writeStreamFrame(w io.Writer, frame Frame) error {
+	raw, err := Encode(frame, MainPayload)
+	if err != nil {
+		return err
+	}
+	var prefix [4]byte
+	binary.BigEndian.PutUint32(prefix[:], uint32(len(raw)))
+	if err := writeFull(w, prefix[:]); err != nil {
+		return err
+	}
+	return writeFull(w, raw)
+}
+
+func readStreamFrame(r io.Reader) (Frame, error) {
+	var prefix [4]byte
+	if _, err := io.ReadFull(r, prefix[:]); err != nil {
+		return Frame{}, err
+	}
+	n := binary.BigEndian.Uint32(prefix[:])
+	if n < HeaderSize || n > HeaderSize+MainPayload {
+		return Frame{}, errors.New("share")
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return Frame{}, err
+	}
+	return Decode(buf, MainPayload)
+}
+
+func writeFull(w io.Writer, p []byte) error {
+	for len(p) > 0 {
+		n, err := w.Write(p)
+		p = p[n:]
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
+
 func (s *LocalSession) SetShareDir(dir string) {
 	s.mu.Lock()
 	s.shareDir = dir
@@ -246,6 +578,9 @@ func (s *LocalSession) SetShareDir(dir string) {
 }
 
 func (s *LocalSession) noteShare(msg wireMsg) {
+	if s.claimPull(msg) {
+		return
+	}
 	s.mu.Lock()
 	dir := s.shareDir
 	s.mu.Unlock()
@@ -272,6 +607,26 @@ func (s *LocalSession) noteShare(msg wireMsg) {
 	s.inbox.pendingGot = 0
 	s.inbox.pendingFile = file
 	s.inbox.mu.Unlock()
+}
+
+func (s *LocalSession) claimPull(msg wireMsg) bool {
+	if msg.Channel < 7 || msg.Channel > 63 || msg.Size < 0 || msg.Size > MaxShareBytes || msg.Name == "" {
+		return false
+	}
+	s.inbox.mu.Lock()
+	defer s.inbox.mu.Unlock()
+	if s.inbox.pullName == "" || msg.Name != s.inbox.pullName || s.inbox.pullFile == nil {
+		return false
+	}
+	if s.inbox.pendingFile != nil && s.inbox.pendingFile != s.inbox.pullFile {
+		_ = s.inbox.pendingFile.Close()
+	}
+	s.inbox.pendingName = msg.Name
+	s.inbox.pendingSize = msg.Size
+	s.inbox.pendingChannel = msg.Channel
+	s.inbox.pendingGot = 0
+	s.inbox.pendingFile = s.inbox.pullFile
+	return true
 }
 
 func (s *LocalSession) takeShareData(channel uint32, payload []byte) {
@@ -311,10 +666,15 @@ func (s *LocalSession) takeShareData(channel uint32, payload []byte) {
 		s.inbox.mu.Unlock()
 		return
 	}
-	if err := file.Close(); err != nil {
-		s.dropShareFile(nil, name)
-		_ = s.Send([]byte(`{"type":"share-error","code":"share"}`))
-		return
+	s.inbox.mu.Lock()
+	keep := file == s.inbox.pullFile && s.inbox.pullFile != nil
+	s.inbox.mu.Unlock()
+	if !keep {
+		if err := file.Close(); err != nil {
+			s.dropShareFile(nil, name)
+			_ = s.Send([]byte(`{"type":"share-error","code":"share"}`))
+			return
+		}
 	}
 	s.inbox.mu.Lock()
 	if s.inbox.pendingFile == file {

@@ -84,7 +84,74 @@ enum CommandSessionTest {
         await withDefaults { await completion($0) }
         await withDefaults { await recovery($0) }
         await withDefaults { await staleReading($0) }
+        await withDefaults { await ordering($0) }
+        menuPlan()
+        terminalPlan()
         print("CommandSessionTest passed")
+    }
+
+    static func terminalPlan() {
+        precondition(TerminalLaunch.plan(bundleID: nil, name: nil) == TerminalLaunch(bundleID: "com.apple.Terminal", name: "终端", kind: .appleTerminal))
+        precondition(TerminalLaunch.plan(bundleID: "com.apple.Terminal", name: "Terminal") == TerminalLaunch(bundleID: "com.apple.Terminal", name: "终端", kind: .appleTerminal))
+        precondition(TerminalLaunch.plan(bundleID: "com.googlecode.iterm2", name: "iTerm.app").kind == .iTerm)
+        precondition(TerminalLaunch.plan(bundleID: "com.googlecode.iterm2", name: "iTerm.app").name == "iTerm")
+        precondition(TerminalLaunch.plan(bundleID: "com.mitchellh.ghostty", name: "Ghostty").kind == .scriptFile)
+        precondition(TerminalLaunch.command(executable: "/usr/bin/adb", serial: "a b") == "'/usr/bin/adb' -s 'a b' shell")
+        precondition(TerminalLaunch.shellQuote("a'b") == "'a'\\''b'")
+        precondition(TerminalLaunch.plan(bundleID: "com.apple.Terminal", name: nil).appleScript.contains("com.apple.Terminal"))
+        precondition(TerminalLaunch.plan(bundleID: "com.googlecode.iterm2", name: nil).appleScript.contains("com.googlecode.iterm2"))
+    }
+
+    static func menuPlan() {
+        let first = SavedAdbCommand(id: UUID(), name: "前台应用", arguments: "shell dumpsys window")
+        let second = SavedAdbCommand(id: UUID(), name: "唤醒", arguments: "shell input keyevent 224")
+        let rows = StatusBarCommandMenu.submenu(commands: [first, second], enabled: { $0.id == first.id })
+        precondition(rows == [
+            .command(first.id, "前台应用", true),
+            .command(second.id, "唤醒", false)
+        ], "saved commands stay inside the quick-command submenu")
+        precondition(StatusBarCommandMenu.submenu(commands: [], enabled: { _ in true }) == [.empty])
+    }
+
+    @MainActor static func ordering(_ defaults: UserDefaults) async {
+        let feedback = StationFeedback()
+        let session = CommandSession(feedback: feedback, startTimer: false, defaults: defaults) { _, _, _, _ in
+            preconditionFailure("ordering does not call the phone")
+        }
+        let first = session.commands[0].id
+        let second = session.commands[1].id
+        session.move(first, earlier: false)
+        precondition(session.commands.map(\.id) == [second, first])
+        session.move(second, earlier: true)
+        precondition(session.commands.map(\.id) == [second, first], "the first command cannot move earlier")
+        session.move(first, earlier: true)
+        precondition(session.commands.map(\.id) == [first, second])
+        let reloaded = CommandSession(feedback: StationFeedback(), startTimer: false, defaults: defaults) { _, _, _, _ in Data() }
+        precondition(reloaded.commands.map(\.id) == [first, second])
+
+        session.serial = { "device" }
+        session.allow = { true }
+        session.remoteRoute = { nil }
+        precondition(session.routeStatus == "本地 adb")
+        session.allow = { false }
+        precondition(session.routeStatus == "暂时无法使用本地 adb。")
+        guard case .local(let args)? = session.draftHint("shell input keyevent KEYCODE_WAKEUP") else {
+            preconditionFailure("local draft")
+        }
+        precondition(args.contains("KEYCODE_WAKEUP"))
+        precondition(session.draftHint("   ") == nil)
+        guard case .issue = session.draftHint("shell \"unterminated") else { preconditionFailure("quotes") }
+
+        session.serial = { nil }
+        session.remoteRoute = { nil }
+        precondition(session.routeStatus == "请先连接手机。")
+        session.remoteRoute = { ("http://127.0.0.1", "t") }
+        guard case .remote(let shell)? = session.draftHint("shell input keyevent KEYCODE_WAKEUP") else {
+            preconditionFailure("remote draft")
+        }
+        precondition(shell == "input keyevent KEYCODE_WAKEUP")
+        guard case .issue(let message)? = session.draftHint("install app.apk") else { preconditionFailure("install") }
+        precondition(message.contains("本地"))
     }
 
     @MainActor static func availability(_ defaults: UserDefaults) async {

@@ -1,10 +1,10 @@
 #!/bin/zsh
-# 安装、查看或卸下手机上的「手机工位」。无线调试保持是这个应用里的一项功能。说明见 docs/adb-keep.md。
+# 安装、查看或卸下手机上的「手机工位」。无线调试保持是这个应用里的一项功能。说明见 docs/android.md。
 set -euo pipefail
 DIR=${0:A:h}
 source "$DIR/../lib/common.sh"
 ROOT=${DIR:h}
-PKG=dev.phonestation.adbkeep
+PKG=dev.phonestation
 
 popup_importance() {
   "$ADB" -s "$SERIAL" shell dumpsys notification --noredact | tr -d '\r' | awk '
@@ -135,7 +135,7 @@ if [[ $prefer_local -eq 0 && ( -z ${1:-} || ${1:-} == --remote ) ]]; then
   if "$DIR/install-apk.sh" --check; then
     if [[ -x $ROOT/lib/android/build.sh ]]; then
       "$ROOT/lib/android/build.sh"
-      remote_apk=$ROOT/build/adb-keep.apk
+      remote_apk=$ROOT/build/phone-app.apk
     elif [[ -f $DIR/../phone-app.apk ]]; then
       remote_apk=$DIR/../phone-app.apk
     else
@@ -181,7 +181,7 @@ fi
 
 if [[ -x $ROOT/lib/android/build.sh ]]; then
   "$ROOT/lib/android/build.sh"
-  apk=$ROOT/build/adb-keep.apk
+  apk=$ROOT/build/phone-app.apk
 elif [[ -f $DIR/../phone-app.apk ]]; then
   apk=$DIR/../phone-app.apk
 else
@@ -217,6 +217,6 @@ fi
 "$ADB" -s "$SERIAL" shell am start -S -n "$PKG/.MainActivity"
 sleep 1
 enable_alert_banner
-"$ADB" -s "$SERIAL" logcat -d -t 20 -s AdbKeep:I AdbKeep:W AdbKeep:E
+"$ADB" -s "$SERIAL" logcat -d -t 20 -s PhoneStation:I PhoneStation:W PhoneStation:E
 print -r -- "已安装。桌面上的「手机工位」可以暂停，或看权限是否还在。"
 print -r -- "重启后要自己起来，到应用启动管理里允许自启动和后台活动。"

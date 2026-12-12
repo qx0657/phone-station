@@ -27,8 +27,57 @@ def invoke(keytool, *args):
     return result.stdout
 
 
-def certificate(keytool, key, password):
-    return invoke(keytool, "-exportcert", "-alias", "adbkeep", "-keystore", key, "-storepass:file", password)
+ALIAS = "phonestation"
+OLD_ALIAS = "adbkeep"
+KEY_NAME = "phone-station.keystore"
+OLD_KEY_NAME = "adb-keep.keystore"
+PASSWORD_NAME = "phone-station.password"
+OLD_PASSWORD_NAME = "adb-keep.password"
+
+
+def entry_aliases(listing):
+    names = set()
+    for line in listing.splitlines():
+        if "PrivateKeyEntry" in line or "trustedCertEntry" in line:
+            names.add(line.split(",", 1)[0].strip())
+    return names
+
+
+def listing(keytool, key, password):
+    return invoke(keytool, "-list", "-keystore", key, "-storepass:file", password).decode()
+
+
+def certificate(keytool, key, password, alias=None):
+    names = [alias] if alias else [ALIAS, OLD_ALIAS]
+    error = None
+    for name in names:
+        try:
+            return invoke(keytool, "-exportcert", "-alias", name, "-keystore", key, "-storepass:file", password)
+        except SigningError as caught:
+            error = caught
+    raise error
+
+
+def ensure_alias(keytool, key, password):
+    names = entry_aliases(listing(keytool, key, password))
+    if ALIAS in names:
+        return
+    if OLD_ALIAS in names:
+        invoke(keytool, "-changealias", "-alias", OLD_ALIAS, "-destalias", ALIAS,
+               "-keystore", key, "-storepass:file", password, "-keypass:file", password)
+        return
+    raise SigningError("签名密钥别名无法识别，已有密钥保留。")
+
+
+def adopt_old_names(directory):
+    key = directory / KEY_NAME
+    old_key = directory / OLD_KEY_NAME
+    if not key.exists() and old_key.is_file() and not old_key.is_symlink():
+        os.replace(old_key, key)
+    password = directory / PASSWORD_NAME
+    old_password = directory / OLD_PASSWORD_NAME
+    if not password.exists() and old_password.is_file() and not old_password.is_symlink():
+        os.replace(old_password, password)
 
 
 def secret_file(file, text):
@@ -60,8 +109,9 @@ def prepare(directory, legacy, keytool="keytool", external_password=None):
 
 
 def prepare_locked(directory, legacy, keytool, external_password):
-    key = directory / "adb-keep.keystore"
-    password = Path(external_password).expanduser() if external_password else directory / "adb-keep.password"
+    adopt_old_names(directory)
+    key = directory / KEY_NAME
+    password = Path(external_password).expanduser() if external_password else directory / PASSWORD_NAME
     if legacy.is_file(): secure(legacy)
     if not key.exists() and legacy.is_file():
         if key.is_symlink(): raise SigningError("不能覆盖已有密钥链接。")
@@ -73,8 +123,8 @@ def prepare_locked(directory, legacy, keytool, external_password):
     if not key.exists():
         if key.is_symlink(): raise SigningError("不能覆盖已有密钥链接。")
         invoke(keytool, "-genkeypair", "-keystore", key, "-storepass:file", password,
-               "-keypass:file", password, "-alias", "adbkeep", "-keyalg", "RSA", "-keysize", "2048",
-               "-validity", "10000", "-dname", "CN=Phone Station Adb Keep, O=Phone Station, C=CN")
+               "-keypass:file", password, "-alias", ALIAS, "-keyalg", "RSA", "-keysize", "2048",
+               "-validity", "10000", "-dname", "CN=Phone Station, O=Phone Station, C=CN")
         secure(key)
     if external_password:
         certificate(keytool, key, password)
@@ -103,10 +153,14 @@ def prepare_locked(directory, legacy, keytool, external_password):
             secure(new_key)
             if certificate(keytool, new_key, new_pass) != before:
                 raise SigningError("转换后的签名证书不一致，保留原密钥。")
+            ensure_alias(keytool, new_key, new_pass)
+            if certificate(keytool, new_key, new_pass) != before:
+                raise SigningError("更换别名后的签名证书不一致，保留原密钥。")
             os.replace(new_pass, password)
             sync_directory(directory)
             os.replace(new_key, key)
             sync_directory(directory)
+        ensure_alias(keytool, key, password)
         secure(key)
         secure(password)
         return key, password

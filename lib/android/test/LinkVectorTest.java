@@ -1,9 +1,9 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkAuth;
-import dev.phonestation.adbkeep.link.LinkFrame;
-import dev.phonestation.adbkeep.link.LinkSafety;
-import dev.phonestation.adbkeep.link.LinkSeal;
+import dev.phonestation.link.LinkAuth;
+import dev.phonestation.link.LinkFrame;
+import dev.phonestation.link.LinkSafety;
+import dev.phonestation.link.LinkSeal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;

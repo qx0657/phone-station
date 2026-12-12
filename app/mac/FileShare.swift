@@ -5,6 +5,8 @@ enum FileShare {
     static let phoneHome = "/storage/emulated/0"
     /// 分享头里的长度是有符号 32 位。超过这个字段的文件不送。
     static let maxShareBytes: Int64 = (1 << 31) - 1
+    /// Matches FileOps.DIR_BROWSER. One folder open asks for this many rows.
+    static let browserPage = 400
 
     static func shareURL(endpoint: String) -> URL? {
         guard var parts = URLComponents(string: endpoint),
@@ -43,6 +45,18 @@ enum FileShare {
         return request
     }
 
+    /// Pull one phone file, including one larger than 8 MiB, on the share stream.
+    static func pullRequest(path: String, size: Int64, endpoint: String, token: String) -> URLRequest? {
+        guard size >= 0, size <= maxShareBytes, browseAllowed(path),
+              let url = shareURL(endpoint: endpoint), !token.isEmpty else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(path, forHTTPHeaderField: "Phone-Station-Path")
+        request.timeoutInterval = 30 * 60
+        return request
+    }
+
     static func shareText(_ name: String) -> Bool {
         !name.isEmpty && name.unicodeScalars.allSatisfy { scalar in
             let value = scalar.value
@@ -67,6 +81,24 @@ enum FileShare {
         if rel.isEmpty || rel == "Android" || rel.hasPrefix("Android/") { return false }
         if rel == ".phonestation-trash" || rel.hasPrefix(".phonestation-trash/") { return false }
         return true
+    }
+
+    static func folderShortcut(_ path: String) -> URL? {
+        guard browseAllowed(path), path == (path as NSString).standardizingPath else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "phonestation"
+        parts.host = "folder"
+        parts.queryItems = [URLQueryItem(name: "path", value: path)]
+        return parts.url
+    }
+
+    static func folderFromShortcut(_ url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "phonestation", parts.host == "folder", parts.path.isEmpty,
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
+              parts.queryItems?.count == 1, let item = parts.queryItems?.first, item.name == "path",
+              let path = item.value, folderShortcut(path) != nil else { return nil }
+        return path
     }
 
     static func firstDifference(_ left: String, _ right: String) -> String {

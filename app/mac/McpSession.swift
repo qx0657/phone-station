@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+enum McpCopied: Equatable { case endpoint, authorization, config }
+
 @MainActor
 final class McpSession: ObservableObject {
     @Published private(set) var listening = false
@@ -8,7 +10,7 @@ final class McpSession: ObservableObject {
     @Published private(set) var endpoint = ""
     @Published private(set) var token = ""
     @Published private(set) var channel = ""
-    @Published private(set) var copied = false
+    @Published private(set) var copied: McpCopied?
     @Published private(set) var gatewayReady = false
     @Published private(set) var localOnline = false
     @Published private(set) var remoteOnline = false
@@ -28,6 +30,7 @@ final class McpSession: ObservableObject {
     @Published private(set) var remoteError: String?
 
     var onRemoteConnection: (Bool) -> Void = { _ in }
+    var onDirectOnline: (Bool) -> Void = { _ in }
     var onRemoteChecking: (Bool) -> Void = { _ in }
     var onLocalOnline: (Bool) -> Void = { _ in }
     var onPhonePaused: (Bool) -> Void = { _ in }
@@ -62,6 +65,8 @@ final class McpSession: ObservableObject {
         statusTimer = timer
     }
 
+    private static let statusQueue = DispatchQueue(label: "com.qx0657.phonestation.mcp-status", qos: .utility, attributes: .concurrent)
+
     func startWatch() {
         guard statusStream == nil else { return }
         let stream = ConnectionStream(executable: URL(fileURLWithPath: "/bin/zsh"),
@@ -73,7 +78,6 @@ final class McpSession: ObservableObject {
         }
         stream.onDisconnect = { [weak self] in
             self?.streamedAt = .distantPast
-            self?.apply("off")
             self?.refreshStatus()
         }
         statusStream = stream
@@ -82,6 +86,18 @@ final class McpSession: ObservableObject {
     }
 
     var routeLabel: String {
+        Self.diagnosticRoute(channel: channel, listening: listening, localOnline: false, directOnline: false, usb: false)
+    }
+
+    /// 连接检查里的当前通道。命令仍走 adb、文件走直连时写出分工；命令已经改走中继时不把命令说成无线调试。
+    func diagnosticRoute(usb: Bool) -> String {
+        Self.diagnosticRoute(channel: channel, listening: listening, localOnline: localOnline, directOnline: directOnline, usb: usb)
+    }
+
+    nonisolated static func diagnosticRoute(channel: String, listening: Bool, localOnline: Bool, directOnline: Bool, usb: Bool) -> String {
+        if localOnline && directOnline && channel == "local" {
+            return usb ? "命令走 USB，文件走局域网" : "命令走无线调试，文件走局域网"
+        }
         switch channel {
         case "local": return "本地 adb"
         case "remote": return "远程中继"
@@ -90,12 +106,22 @@ final class McpSession: ObservableObject {
         }
     }
 
-    var lanStatusLabel: String {
-        if directOnline { return "局域网已连接" }
-        if lanEnabled && directListening { return "局域网监听中" }
-        if lanEnabled && directNote == "no-private" { return "这台电脑没有可用的私有地址" }
-        if lanEnabled { return "局域网未就绪" }
-        return "局域网未开启"
+    /// 局域网开关下的事实。关闭和暂停不另报一行；无线调试那一行仍只表示 adb。
+    func lanFact(adbOnline: Bool, usb: Bool) -> String {
+        Self.lanFact(paused: phonePaused, enabled: lanEnabled, directOnline: directOnline,
+                     listening: directListening, note: directNote, adbOnline: adbOnline, usb: usb)
+    }
+
+    nonisolated static func lanFact(paused: Bool, enabled: Bool, directOnline: Bool, listening: Bool, note: String, adbOnline: Bool, usb: Bool) -> String {
+        if paused { return "" }
+        if directOnline && adbOnline {
+            return usb ? "文件经直连发送。USB 断开后，命令也走这里。" : "文件经直连发送。无线调试断开后，命令也走这里。"
+        }
+        if directOnline { return "手机已通过局域网连上，命令走这里。" }
+        guard enabled else { return "" }
+        if note == "no-private" { return "这台电脑没有可用的私有地址" }
+        if listening { return "正在等手机拨入。" }
+        return "局域网未就绪"
     }
 
     /// 记下用户的选择。真正监听由网关在开启后绑定私有地址。
@@ -191,9 +217,9 @@ final class McpSession: ObservableObject {
         if routeInFlight { routeDirty = true; return }
         routeInFlight = true
         lastRouteRefresh = Date()
-        Task.detached(priority: .utility) {
+        Self.statusQueue.async {
             _ = StationRunner.scriptResult("mcp.sh", ["status"], timeout: 15)
-            await MainActor.run {
+            DispatchQueue.main.async {
                 self.routeInFlight = false
                 self.refreshStatus()
                 if self.routeDirty {
@@ -257,19 +283,36 @@ final class McpSession: ObservableObject {
         board.clearContents()
         board.setString("Authorization: Bearer \(token)", forType: .string)
         board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        copied = true
-        copyFeedback?.cancel()
-        copyFeedback = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard !Task.isCancelled else { return }
-            self.copied = false
-        }
+        flashCopy(.authorization)
     }
 
     func copyEndpoint() {
         guard !endpoint.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(endpoint, forType: .string)
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(endpoint, forType: .string)
+        flashCopy(.endpoint)
+    }
+
+    func copyStationConfig() {
+        guard let text = MtClientSnippet.station(endpoint: endpoint, token: token) else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+        if text.contains("Authorization") {
+            board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        }
+        flashCopy(.config)
+    }
+
+    private func flashCopy(_ kind: McpCopied) {
+        copied = kind
+        copyFeedback?.cancel()
+        copyFeedback = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            self.copied = nil
+        }
     }
 
     func refreshRemoteProfile(resetDraft: Bool = true) {
@@ -350,9 +393,9 @@ final class McpSession: ObservableObject {
         statusInFlight = true
         let ticket = generation
         let startedAt = Date()
-        Task.detached(priority: .utility) {
+        Self.statusQueue.async {
             let result = StationRunner.scriptResult("mcp.sh", ["snapshot"], timeout: 2)
-            await MainActor.run {
+            DispatchQueue.main.async {
                 self.statusInFlight = false
                 guard ticket == self.generation, self.streamedAt <= startedAt else { return }
                 if result.succeeded {
@@ -391,7 +434,10 @@ final class McpSession: ObservableObject {
         if remoteChecking != status.remoteChecking { remoteChecking = status.remoteChecking }
         if remoteConfigured != status.remoteConfigured { remoteConfigured = status.remoteConfigured }
         if !lanBusy && lanEnabled != status.lanEnabled { lanEnabled = status.lanEnabled }
-        if directOnline != status.directOnline { directOnline = status.directOnline }
+        if directOnline != status.directOnline {
+            directOnline = status.directOnline
+            onDirectOnline(status.directOnline)
+        }
         if directListening != status.directListening { directListening = status.directListening }
         if directNote != status.directNote { directNote = status.directNote }
         if status.gatewayReady && phonePaused != status.phonePaused {

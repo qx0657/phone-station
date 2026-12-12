@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -243,5 +248,99 @@ func receiveShare(t *testing.T, phone *LocalSession, dir string) {
 	reply := []byte(fmt.Sprintf(`{"type":"shared","name":"%s","size":%d}`, header.Name, len(body)))
 	if err := phone.Send(reply); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestPullOriginalLargerThanEightMiB(t *testing.T) {
+	payload := bytes.Repeat([]byte{0xab}, (8<<20)+1)
+	payload[0] = 0xff
+	payload[len(payload)-1] = 0x10
+	phone, mac := newPair(t)
+	listener := listenPair(t, phone, mac)
+	defer listener.Close()
+	host, _, err := net.SplitHostPort(listener.Addr())
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		t.Fatal(listener.Addr())
+	}
+	accepted := acceptAsync(listener)
+	session, err := DialLocal(listener.Addr(), mac.identity, phone.peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	remote := awaitSession(t, accepted)
+	defer remote.Close()
+	opens := 0
+	remote.SetShareSource(func(path string) (io.ReadCloser, int, error) {
+		if path != "/storage/emulated/0/DCIM/wide.jpg" {
+			t.Errorf("path %s", path)
+			return nil, 0, os.ErrNotExist
+		}
+		opens++
+		return io.NopCloser(bytes.NewReader(payload)), len(payload), nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	got, err := session.Pull(ctx, "/storage/emulated/0/DCIM/wide.jpg")
+	if err != nil || opens != 1 || !bytes.Equal(got, payload) {
+		t.Fatalf("pull opens=%d err=%v got=%d", opens, err, len(got))
+	}
+	if _, err := session.Pull(ctx, "/storage/emulated/0/Android/data/secret"); err == nil {
+		t.Fatal("android path")
+	}
+}
+
+func TestPeerCandidateRefusesWithoutListening(t *testing.T) {
+	local, err := PeerCandidate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.Close()
+	host, portText, err := net.SplitHostPort(local.Address)
+	port, portErr := strconv.Atoi(portText)
+	if err != nil || portErr != nil || port <= 0 || !PrivateUnicast(net.ParseIP(host)) {
+		t.Fatal(local.Address)
+	}
+	conn, err := DialPeer(context.Background(), local.Address, nil)
+	if conn != nil {
+		conn.Close()
+		t.Fatal("accepted")
+	}
+	var op *net.OpError
+	if !errors.As(err, &op) {
+		t.Fatal(err)
+	}
+	listener, err := PhoneListener(local.Address)
+	if listener != nil || err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatal(listener, err)
+	}
+}
+
+func TestOutboundDialCarriesShareFrames(t *testing.T) {
+	payload := bytes.Repeat([]byte{0x11}, (8<<20)+1)
+	payload[0] = 0xff
+	left, right := net.Pipe()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- WriteShareFrames(left, pullShareName, bytes.NewReader(payload), len(payload))
+		left.Close()
+	}()
+	got, err := ReadShareFrames(right)
+	writeErr := <-errCh
+	if writeErr != nil || err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("frames write=%v read=%v len=%d", writeErr, err, len(got))
+	}
+	conn, err := DialPeer(context.Background(), "203.0.113.9:9", func(ctx context.Context, address string) (net.Conn, error) {
+		if address != "203.0.113.9:9" {
+			t.Errorf("address %s", address)
+		}
+		return nil, os.ErrDeadlineExceeded
+	})
+	if conn != nil || err == nil {
+		t.Fatal(conn, err)
+	}
+	listener, err := PhoneListener("10.1.2.3:9")
+	if listener != nil || err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatal(listener, err)
 	}
 }

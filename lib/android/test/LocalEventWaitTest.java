@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 public final class LocalEventWaitTest {
     public static void main(String[] args) {

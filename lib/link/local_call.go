@@ -242,6 +242,8 @@ type sessionInbox struct {
 	pendingChannel int
 	pendingGot     int
 	pendingFile    *os.File
+	pullName       string
+	pullFile       *os.File
 	eventWake      chan struct{}
 	err            error
 }
@@ -343,6 +345,8 @@ func (s *LocalSession) routeInbox(raw []byte) {
 		}
 	case "share":
 		s.noteShare(msg)
+	case "call":
+		s.answerShare(msg)
 	case "shared", "share-error":
 		s.inbox.mu.Lock()
 		wait := s.inbox.share

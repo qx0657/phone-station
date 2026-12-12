@@ -42,10 +42,10 @@ flowchart LR
 | 自动剪贴板 | MCP | 同一 MCP | 手机后台读取需要 Shizuku；Mac App 持续运行 |
 | 回收站 | 同一文件 MCP | 同一 MCP | 不需要 Shizuku。标准模式和增强模式都能用共享存储。`trash_list` 只读；`trash_put`、`trash_restore`、`trash_purge` 会改文件。移入和恢复、彻底删除返回回收项编号。彻底删除要 `confirm: true`。目录是内部存储根下的 `.phonestation-trash`，计入存储，保留 30 天。`files_manage` 的 delete 仍是永久删除。没有在 PGT-AN20 上验证 |
 | 存储扫描与缓存清理 | 同一文件 MCP | 同一 MCP | `storage_scan` 只读，不需要 Shizuku，标准模式和增强模式都能用。它给出应用、照片、视频、音频、文档、缓存、其他的大小，以及缓存、大文件、旧安装包、重复文件和较大视频的建议。`Android/data` 与 `Android/obb` 只报大小，不返回里面的路径。`storage_clean` 会改缓存：`preview` 列出将要清理的应用，`execute` 要 `confirm: true` 且只清预览里的包，返回回执编号；`status` 按编号查询。标准模式只清本应用缓存，不需要 Shizuku。增强模式才经 Shizuku 清其他应用的缓存目录，不读内容。缓存清理不能撤销。能撤销的文件删除仍走回收站，一次一项。没有一键全清。没有在 PGT-AN20 上验证 |
-| 照片 | 同一文件 MCP | 同一 MCP | `media_albums`、`media_items`、`media_thumbnail` 只读，不需要 Shizuku，标准模式和增强模式都能用。缩略图由手机生成 PNG；解不了原图时 `decoded` 为 false。不进入 `Android`、`Android/data`、`Android/obb` 和回收站。`media_delete` 把一张照片或一个视频移入回收站并返回回收项编号，不永久删除。相似、模糊和文字识别在 Mac 上计算；文字只用于搜索，都不能当删除依据。没有在 PGT-AN20 上验证 |
+| 照片 | 同一文件 MCP；缩略图和原图字节在局域网直连已建立时走直连 | 同一 MCP；直连不在时原图先向外拨号，失败后经中继。手机不监听公网端口。shell 和安装在 adb 在线时仍走 adb | `media_albums`、`media_items`、`media_thumbnail` 只读，不需要 Shizuku，标准模式和增强模式都能用。一页 `media_items` 带上这一页的缩略图。系统已有缩略图时不再解码原文件；没有时 `decoded` 为 false。Mac 按路径、修改时间和大小缓存缩略图。目录分页。原图和送到 Mac 的文件走 `/v2/share`，可以大于 8 MiB。不进入 `Android`、`Android/data`、`Android/obb` 和回收站。`media_delete` 把一张照片或一个视频移入回收站并返回回收项编号，不永久删除。相似、模糊和文字识别在 Mac 上计算；文字只用于搜索，都不能当删除依据。没有在 PGT-AN20 上验证 |
 | 应用列表 | 同一 MCP | 同一 MCP | `apps_list` 只读，不需要 Shizuku。列出名称、包名、是否系统应用、安装包大小和图标。用量统计拿不到时 `lastUsed` 为空。`apps_uninstall` 与 `apps_set_enabled` 使用已有 shell 授权。标准模式卸载只打开系统确认。增强模式才经 Shizuku 静默卸载或停用。系统应用只读。要 `confirm: true`，并返回回执编号。拖入 APK 仍走现有传送队列和 `app_install`，不另开通道。没有在 PGT-AN20 上验证 |
-| 活动记录 | 同一 MCP | 同一 MCP | `activity_list` 只读已有回执，带来源字段。来源写在回执旁的 JSON，不改回执行。剪贴板正文和通知正文不入库。Mac 概览、AI 接入和手机活动页读同一份。没有在 PGT-AN20 上验证 |
-| 摄像头 | 同一 MCP | 同一 MCP | `camera_sources` 只读。标准模式用应用内 CameraManager，要在手机上确认。`camera_snapshot` 的目标目录是 `Pictures/手机工位`，未拍照时 `saved` 为 false。实时画面复用屏幕桥，不绕过 FLAG_SECURE。增强模式 scrcpy 未验证。没有系统虚拟摄像头。没有在 PGT-AN20 上验证 |
+| 活动记录 | 同一 MCP | 同一 MCP | `activity_list` 只读已有回执，带来源字段。来源写在回执旁的 JSON，不改回执行。剪贴板正文和通知正文不入库。Mac 侧栏「活动记录」和手机活动页读同一份。没有在 PGT-AN20 上验证 |
+| 摄像头 | MCP 查询与拍照请求；本地 adb + scrcpy + OBS 会议输出 | 同一 MCP | `camera_sources` 返回预设镜头说明。`camera_snapshot` 只生成请求回执，目标为 `Pictures/手机工位`，`saved` 为 false。Mac 外设页一键启动或停止 scrcpy 与 OBS 虚拟摄像头；标准模式取景待实现。[摄像头输出方案](redesign.md#117-摄像头系统虚拟摄像头) |
 
 机型相关操作目前只在荣耀 PGT-AN20 / Android 15 验证。远程机型检查使用 `station_controls_status`，不为核实型号强行连接 adb。
 

@@ -26,7 +26,7 @@
 | [torch.md](torch.md) | `scripts/torch.sh` | 为什么不能写灯节点。闪光灯要留在手机上的进程里；跟随声音采的是系统混音 |
 | [microphone.md](microphone.md) | Mac 系统音频输入 | Shell 录音权限、共享开关、原样收音与抑制外放、无线 adb 选路、停采与重连、常见状态和验收 |
 | [screenshot-cleanup.md](screenshot-cleanup.md) | 图库截图 | 哪些截图可以删。界面类和重复张的像素阈值。张数是 2026-09-29 这台 PGT-AN20 上的 |
-| [adb-keep.md](adb-keep.md) | `lib/android/`、`scripts/android.sh` | 手机上的「手机工位」。为什么无线调试会自己关，以及何时写回去。界面上的已连接合并 adb 心跳和远程通道；adb 断开后靠写成 0 或 15 秒过期复位，远程在线时仍显示已连接。权限页列出读得到的授权，其中 Shizuku 要服务在跑才能授权；自启动读不到。Shizuku 启动后活到重启，重启后要无线调试开着才能再拉起。开机自启还要在荣耀的应用启动管理里允许 |
+| [android.md](android.md) | `lib/android/`、`scripts/android.sh` | 手机上的「手机工位」。为什么无线调试会自己关，以及何时写回去。界面上的已连接合并 adb 心跳和远程通道；adb 断开后靠写成 0 或 15 秒过期复位，远程在线时仍显示已连接。权限页列出读得到的授权，其中 Shizuku 要服务在跑才能授权；自启动读不到。Shizuku 启动后活到重启，重启后要无线调试开着才能再拉起。开机自启还要在荣耀的应用启动管理里允许 |
 | [android-cli.md](android-cli.md) | `android` | 建工程、查文档、装 APK、看布局。不参与 `scripts/` 里的手机操作，安装命令写在这里 |
 | [roadmap.md](roadmap.md) | 实施中 | 架构改造路线。公网进程已是中继 6。手机包和 Mac 包里的 `phone-app.apk` 都是 `b0c76783…`。18765 上的网关是已安装应用包里的这次构建，主令牌 `tools/list` 为 18 个名称。设置窗口的浅色、深色和大字号已点过。版本名仍是 0.1.0 (37)，临时签名。Claude Code 未登录，P5 双机矩阵和 Developer ID 还没做 |
 | [link-v2.md](link-v2.md) | 实施中；公网进程已是中继 6 | 统一链路与设备身份。手机已 join。两个方向的文件各传过一次。必须加密没打开。真机拍照解码还没做 |

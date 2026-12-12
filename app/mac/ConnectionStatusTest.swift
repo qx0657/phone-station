@@ -26,6 +26,7 @@ struct ConnectionStatusTest {
         workstationPresentationTest()
         activityReceiptsTest()
         detailWindowShortcutTest()
+        libraryWorkspaceTest()
         var workspaceNavigation = StationNavigation(home: .overview)
         workspaceNavigation.changed(from: .overview, to: .screen)
         workspaceNavigation.changed(from: .screen, to: .commands)
@@ -86,6 +87,21 @@ struct ConnectionStatusTest {
         routed.showSettings(.remoteRelay)
         precondition(routed.performEscape(settings: true) && routed.settingsPage == .connection, "escape leaves remote setup for the page that opened it")
         precondition(!routed.performEscape(settings: true) && routed.settingsPage == .connection, "escape on a settings root stays")
+        var settingsPresentations = 0
+        routed.onPresentSettings = { settingsPresentations += 1 }
+        routed.showSettings(.connection)
+        precondition(settingsPresentations == 1 && routed.settingsOpen && routed.settingsPage == .connection,
+                     "connection settings already open still asks to present the window")
+        routed.showSettings(.connection)
+        precondition(settingsPresentations == 2 && routed.settingsPage == .connection,
+                     "the same settings page still asks to present the window")
+        routed.showSettings(.about)
+        precondition(settingsPresentations == 3 && routed.settingsPage == .about,
+                     "switching settings pages still asks to present the window")
+        routed.showSettings(.connection)
+        precondition(settingsPresentations == 4 && routed.settingsPage == .connection,
+                     "returning to connection settings still asks to present the window")
+        routed.onPresentSettings = nil
         routed.dialog = .language
         precondition(routed.performEscape(settings: true) && routed.dialog == nil && routed.settingsPage == .connection, "escape cancels a dialog before navigating")
         precondition(Set(PhoneFeatureGroup.allCases.flatMap(\.keys)) == Set(PhoneFeatureState.keys), "capability grouping keeps every feature")
@@ -138,6 +154,7 @@ struct ConnectionStatusTest {
         let snapshot = McpStatus("{\"ready\":true,\"mode\":\"remote\",\"localOnline\":false,\"remoteOnline\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
         let direct = McpStatus("{\"ready\":true,\"mode\":\"direct\",\"localOnline\":false,\"remoteOnline\":true,\"directOnline\":true,\"directListening\":true,\"lanEnabled\":true,\"endpoint\":\"\(endpoint)\",\"token\":\"test\"}")
         precondition(direct.channel == "direct" && direct.requestAvailable && direct.lanEnabled && direct.directOnline && !direct.localOnline!)
+        lanCopyTest()
         precondition(snapshot.remoteConnected && snapshot.channel == "remote" && snapshot.localOnline == false)
         precondition(snapshot.endpoint == endpoint && snapshot.token == "test")
         let offline = McpStatus("{\"ready\":true,\"mode\":\"offline\",\"localOnline\":false,\"remoteOnline\":false}")
@@ -186,7 +203,7 @@ struct ConnectionStatusTest {
         precondition(adb.statusLabel == "已连接", "一条通道待确认不覆盖另一条已确认连接")
         let sequence = ProbeSequence()
         let racing = LinkSession(feedback: StationFeedback(), reader: { sequence.read($0) },
-                                 connectCommand: { CommandResult(code: 1, output: "offline", timedOut: false) },
+                                 connectCommand: { _ in CommandResult(code: 1, output: "offline", timedOut: false) },
                                  rememberedWirelessPeer: { false })
         var enabledSerials: [String] = []
         racing.onSerial = { if let serial = $0 { enabledSerials.append(serial) } }
@@ -201,6 +218,7 @@ struct ConnectionStatusTest {
         racing.stopWatch()
         precondition(racing.serial == nil && enabledSerials.isEmpty, "断线事件后的旧探测不能重新启用操作")
         await reconnectWithoutDeviceChangesTest()
+        await wirelessHintTest()
         await pausedOfflineLinkTest()
         await livenessTest()
         surfaceObservationTest()
@@ -209,6 +227,34 @@ struct ConnectionStatusTest {
         await remoteControlsTest()
         sidebarContentSelectionTest()
         print("ConnectionStatusTest ok")
+    }
+
+    static func lanCopyTest() {
+        precondition(McpSession.lanFact(paused: false, enabled: false, directOnline: false, listening: false, note: "", adbOnline: false, usb: false).isEmpty,
+                     "a closed LAN switch does not add a status line")
+        precondition(McpSession.lanFact(paused: true, enabled: true, directOnline: true, listening: true, note: "", adbOnline: true, usb: false).isEmpty,
+                     "pause hides a stale LAN fact")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: true, listening: true, note: "", adbOnline: true, usb: false)
+            == "文件经直连发送。无线调试断开后，命令也走这里。")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: true, listening: true, note: "", adbOnline: true, usb: true)
+            == "文件经直连发送。USB 断开后，命令也走这里。")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: true, listening: true, note: "", adbOnline: false, usb: false)
+            == "手机已通过局域网连上，命令走这里。")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: false, listening: true, note: "", adbOnline: false, usb: false)
+            == "正在等手机拨入。")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: false, listening: false, note: "no-private", adbOnline: false, usb: false)
+            == "这台电脑没有可用的私有地址")
+        precondition(McpSession.lanFact(paused: false, enabled: true, directOnline: false, listening: false, note: "", adbOnline: false, usb: false)
+            == "局域网未就绪")
+        precondition(McpSession.diagnosticRoute(channel: "local", listening: true, localOnline: true, directOnline: true, usb: false)
+            == "命令走无线调试，文件走局域网")
+        precondition(McpSession.diagnosticRoute(channel: "local", listening: true, localOnline: true, directOnline: true, usb: true)
+            == "命令走 USB，文件走局域网")
+        precondition(McpSession.diagnosticRoute(channel: "remote", listening: true, localOnline: true, directOnline: true, usb: false)
+            == "远程中继", "a relay command path stays a relay even when the LAN is up")
+        precondition(McpSession.diagnosticRoute(channel: "local", listening: true, localOnline: true, directOnline: false, usb: false) == "本地 adb")
+        precondition(McpSession.diagnosticRoute(channel: "direct", listening: true, localOnline: false, directOnline: true, usb: false) == "局域网")
+        precondition(McpSession.diagnosticRoute(channel: "", listening: false, localOnline: false, directOnline: false, usb: false) == "未连通")
     }
 
     static func workstationPresentationTest() {
@@ -261,7 +307,7 @@ struct ConnectionStatusTest {
     /// Sidebar selection changes the content, and a second Escape stays on its root.
     @MainActor static func sidebarContentSelectionTest() {
         let station = Station()
-        let sidebar: [StationPage] = [.overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .discover]
+        let sidebar: [StationPage] = [.overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover]
         var seen: [StationPage] = []
         for item in sidebar {
             station.showWorkspace(item)
@@ -327,7 +373,7 @@ struct ConnectionStatusTest {
         let attempts = Attempts()
         let link = LinkSession(feedback: StationFeedback(), reader: { _ in
             LinkReading(name: "offline", detail: "", link: .offline, reconnectable: true)
-        }, connectCommand: { attempts.connect() }, rememberedWirelessPeer: { true })
+        }, connectCommand: { _ in attempts.connect() }, rememberedWirelessPeer: { true })
         link.reconnectDelayScale = 0.02
         await link.probe(readingControls: false)
         for _ in 0..<300 where attempts.count < 2 {
@@ -335,6 +381,72 @@ struct ConnectionStatusTest {
         }
         precondition(attempts.count == 2, "unchanged empty device list still retries after backoff")
         precondition(!link.needsWirelessPairing, "network failure does not demand pairing")
+        link.stopWatch()
+    }
+
+    @MainActor static func wirelessHintTest() async {
+        let defaults = UserDefaults.standard
+        let key = WirelessEndpoint.defaultsKey
+        let previous = defaults.string(forKey: key)
+        defer {
+            if let previous { defaults.set(previous, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+        WirelessEndpoint.remember("192.168.0.100:43495")
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = false
+            private var release = false
+            private var recorded: [String] = []
+            private var count = 0
+            func record(_ arguments: [String]) -> CommandResult {
+                lock.lock()
+                recorded = arguments
+                count += 1
+                entered = true
+                lock.unlock()
+                while true {
+                    lock.lock()
+                    let done = release
+                    lock.unlock()
+                    if done { break }
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                return CommandResult(code: 1, output: "没有可连接的无线地址", timedOut: false)
+            }
+            func hasEntered() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                return entered
+            }
+            func waitUntilEntered() async {
+                for _ in 0..<50 {
+                    if hasEntered() { return }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+            }
+            var arguments: [String] {
+                lock.lock(); defer { lock.unlock() }
+                return recorded
+            }
+            func finish() {
+                lock.lock(); release = true; lock.unlock()
+            }
+            var calls: Int {
+                lock.lock(); defer { lock.unlock() }
+                return count
+            }
+        }
+        let gate = Gate()
+        let link = LinkSession(feedback: StationFeedback(), reader: { _ in
+            LinkReading(name: "offline", detail: "", link: .offline, reconnectable: false)
+        }, connectCommand: { gate.record($0) }, rememberedWirelessPeer: { true })
+        link.noteRemoteConnection(true)
+        await gate.waitUntilEntered()
+        precondition(gate.arguments == ["--hint", "192.168.0.100:43495"], "remote resume tries the last wireless address")
+        link.noteDirectOnline(true)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        precondition(gate.calls == 1, "a connect already running is not started again")
+        gate.finish()
         link.stopWatch()
     }
 
@@ -355,7 +467,7 @@ struct ConnectionStatusTest {
             online.value
                 ? LinkReading(name: "PGT-AN20", detail: "", transport: "无线连接", link: .connected, serial: "wifi-phone")
                 : LinkReading(name: "手机未连接", detail: "", link: .offline, reconnectable: true)
-        }, connectCommand: {
+        }, connectCommand: { _ in
             CommandResult(code: 1, output: "failed to connect to 192.0.2.10:37000", timedOut: false)
         }, rememberedWirelessPeer: { false })
         link.onMenuIcon = { icons.append($0) }
@@ -436,7 +548,7 @@ struct ConnectionStatusTest {
         let log = Log()
         let connected = LinkReading(name: "PGT-AN20", detail: "", transport: "无线连接", link: .connected, serial: "dead-phone")
         let link = LinkSession(feedback: StationFeedback(), reader: { _ in connected },
-                               shellAlive: { log.shell($0) }, connectCommand: { log.connect() })
+                               shellAlive: { log.shell($0) }, connectCommand: { _ in log.connect() })
         await link.probe(readingControls: false)
         precondition(link.serial == "dead-phone")
         link.noteGatewayLocal(false)
@@ -460,7 +572,7 @@ struct ConnectionStatusTest {
         let idle = Log()
         idle.alive = true
         let quiet = LinkSession(feedback: StationFeedback(), reader: { _ in connected },
-                                 shellAlive: { idle.shell($0) }, connectCommand: { idle.connect() })
+                                 shellAlive: { idle.shell($0) }, connectCommand: { _ in idle.connect() })
         quiet.idleLivenessNanoseconds = 40_000_000
         quiet.noteLocalMcp(false)
         await quiet.probe(readingControls: false)
@@ -476,7 +588,7 @@ struct ConnectionStatusTest {
 
         let gatewayLog = Log()
         let byGateway = LinkSession(feedback: StationFeedback(), reader: { _ in connected },
-                                     shellAlive: { gatewayLog.shell($0) }, connectCommand: { gatewayLog.connect() })
+                                     shellAlive: { gatewayLog.shell($0) }, connectCommand: { _ in gatewayLog.connect() })
         await byGateway.probe(readingControls: false)
         byGateway.notePanel(false)
         byGateway.noteLocalMcp(true)
@@ -492,7 +604,7 @@ struct ConnectionStatusTest {
 
         let recheckLog = Log()
         let byRecheck = LinkSession(feedback: StationFeedback(), reader: { _ in connected },
-                                     shellAlive: { recheckLog.shell($0) }, connectCommand: { recheckLog.connect() })
+                                     shellAlive: { recheckLog.shell($0) }, connectCommand: { _ in recheckLog.connect() })
         byRecheck.idleLivenessNanoseconds = 40_000_000
         await byRecheck.probe(readingControls: false)
         byRecheck.notePanel(false)
@@ -531,7 +643,9 @@ struct ConnectionStatusTest {
         station.panelVisible = true
         expectForwarding(station.remoteControls.objectWillChange, 1, "opening the panel subscribes immediately using new visibility")
         expectForwarding(station.screen.objectWillChange, 1, "other control-center sessions redraw too")
+        expectForwarding(station.commands.objectWillChange, 1, "control center forwards saved commands")
         station.panelVisible = false
+        expectForwarding(station.commands.objectWillChange, 0, "closing the panel releases command updates")
         expectForwarding(station.remoteControls.objectWillChange, 0, "closing the panel releases its subscriptions")
         station.workspaceOpen = true
         expectForwarding(station.remoteControls.objectWillChange, 1, "overview forwards remote controls")
@@ -782,5 +896,124 @@ struct ConnectionStatusTest {
         var broken = png; broken[broken.count - 1] ^= 1
         do { try RemoteCapture.verify(broken, info: info); preconditionFailure("corrupt PNG") } catch {}
         print("RemoteControls tests ok")
+    }
+
+    @MainActor
+    private static func libraryWorkspaceTest() {
+        // PhotoProvider endpoint & payload boundary tests
+        let httpsProvider = PhotoProvider(address: "https://api.example.com/v1", model: "vision-1")
+        precondition(httpsProvider?.endpoint.absoluteString == "https://api.example.com/v1/chat/completions")
+        let exactProvider = PhotoProvider(address: "https://api.example.com/v1/chat/completions", model: "vision-1")
+        precondition(exactProvider?.endpoint.absoluteString == "https://api.example.com/v1/chat/completions")
+        let localProvider = PhotoProvider(address: "http://127.0.0.1:11434/v1", model: "llava")
+        precondition(localProvider?.endpoint.absoluteString == "http://127.0.0.1:11434/v1/chat/completions")
+        precondition(PhotoProvider(address: "http://api.example.com/v1", model: "vision-1") == nil, "remote HTTP rejected")
+        precondition(PhotoProvider(address: "https://user:pass@api.example.com/v1", model: "vision-1") == nil, "credentials in URL rejected")
+        precondition(PhotoProvider(address: "https://api.example.com/v1?x=1", model: "vision-1") == nil, "query rejected")
+        precondition(PhotoProvider(address: "https://api.example.com/v1#frag", model: "vision-1") == nil, "fragment rejected")
+        precondition(PhotoProvider(address: "https://api.example.com/v1", model: "   ") == nil, "blank model rejected")
+        let sampleReq = try! httpsProvider!.request(image: Data([0x89, 0x50, 0x4E, 0x47]), mime: "image/png", key: "secret")
+        precondition(sampleReq.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
+        precondition(sampleReq.httpMethod == "POST")
+        do {
+            _ = try httpsProvider!.request(image: Data(repeating: 1, count: 512 * 1024 + 1), mime: "image/jpeg", key: nil)
+            preconditionFailure("oversized thumbnail rejected")
+        } catch {}
+        do {
+            _ = try httpsProvider!.request(image: Data([1, 2, 3]), mime: "image/gif", key: nil)
+            preconditionFailure("unsupported mime rejected")
+        } catch {}
+
+        // AppGroups persistence & toggle tests
+        let suite = "PhoneStation.AppGroupsTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let groups = AppGroups(defaults: defaults)
+        groups.save("影音", ["com.example.music", "com.example.video"])
+        groups.save("常用工具", ["com.example.maps"])
+        precondition(groups.names == ["常用工具", "影音"])
+        groups.toggle("com.example.notes", in: "常用工具")
+        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"])
+        groups.toggle("com.example.maps", in: "常用工具")
+        precondition(groups.members["常用工具"] == ["com.example.notes"])
+        let reloaded = AppGroups(defaults: defaults)
+        precondition(reloaded.members["常用工具"] == ["com.example.notes"])
+        reloaded.remove("影音")
+        precondition(reloaded.names == ["常用工具"])
+
+        // PhoneEntry & PhoneBrowser.child boundary tests
+        precondition(PhoneBrowser.child("Documents", in: FileShare.phoneHome) == "/storage/emulated/0/Documents")
+        precondition(PhoneBrowser.child("Android", in: FileShare.phoneHome) == nil)
+        precondition(PhoneBrowser.child(".phonestation-trash", in: FileShare.phoneHome) == nil)
+        precondition(PhoneBrowser.child("a/b", in: FileShare.phoneHome) == nil)
+        precondition(PhoneBrowser.child("..", in: FileShare.phoneHome) == nil)
+        let listed = try! PhoneEntry.listing([
+            "path": FileShare.phoneHome,
+            "entries": [
+                ["name": "DCIM", "type": "directory", "size": 0, "mtime": 1000],
+                ["name": "Android", "type": "directory", "size": 0, "mtime": 1000],
+                ["name": ".phonestation-trash", "type": "directory", "size": 0, "mtime": 1000],
+                ["name": "report.pdf", "type": "file", "size": 2048, "mtime": 2000],
+                ["name": "../escape", "type": "file", "size": 10, "mtime": 2000],
+            ],
+        ], at: FileShare.phoneHome)
+        precondition(listed.map(\.name) == ["DCIM", "report.pdf"])
+        precondition(listed.allSatisfy { !$0.isParent })
+        precondition(PhoneEntry.parentDirectory(in: FileShare.phoneHome) == nil)
+        let up = PhoneEntry.parentDirectory(in: FileShare.phoneHome + "/DCIM")!
+        precondition(up.name == "..." && up.isParent && up.id == ".." && up.path == FileShare.phoneHome && up.directory)
+        let nested = PhoneEntry.parentDirectory(in: FileShare.phoneHome + "/DCIM/Camera")!
+        precondition(nested.path == FileShare.phoneHome + "/DCIM" && nested.id == "..")
+        precondition(PhoneEntry.parentDirectory(in: FileShare.phoneHome + "/Android/obb") == nil)
+
+        // StorageReport parsing & private path filtering
+        let report = try! StorageReport([
+            "totalBytes": 1000,
+            "freeBytes": 250,
+            "truncated": true,
+            "categories": [
+                ["kind": "photos", "bytes": 300],
+                ["kind": "apps", "bytes": 200],
+                ["kind": "audio", "bytes": 0],
+            ],
+            "suggestions": [
+                ["kind": "cache", "title": "缓存", "bytes": 50, "count": 1, "items": []],
+                ["kind": "apk", "title": "旧安装包", "bytes": 100, "count": 1,
+                 "items": [["path": "/storage/emulated/0/Download/old.apk", "bytes": 100]]],
+                ["kind": "large", "title": "大文件", "bytes": 400, "count": 2,
+                 "items": [
+                    ["path": "/storage/emulated/0/Android/data/hidden.bin", "bytes": 200],
+                    ["path": "/storage/emulated/0/Download/big.zip", "bytes": 200],
+                 ]],
+            ],
+        ])
+        precondition(report.total == 1000 && report.free == 250 && report.partial)
+        precondition(report.categories.map(\.id) == ["photos", "apps"])
+        precondition(report.suggestions.map(\.id) == ["large", "apk"], "cache filtered and sorted by bytes")
+        precondition(report.suggestions[0].items.map { $0.paths[0] } == ["/storage/emulated/0/Download/big.zip"], "private path filtered")
+        do {
+            _ = try StorageReport(["totalBytes": 100, "freeBytes": 200, "categories": [], "suggestions": []])
+            preconditionFailure("freeBytes > totalBytes rejected")
+        } catch {}
+
+        // PhotoPreview decode checks
+        let tinyBmp = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 8, bitsPerPixel: 32)!
+        let pngData = tinyBmp.representation(using: .png, properties: [:])!
+        let okPreview = PhotoPreview.decode([
+            "path": "/storage/emulated/0/DCIM/a.png",
+            "decoded": true,
+            "mime": "image/png",
+            "png": pngData.base64EncodedString(),
+        ], for: "/storage/emulated/0/DCIM/a.png")
+        precondition(okPreview != nil)
+        precondition(PhotoPreview.decode([
+            "path": "/storage/emulated/0/DCIM/other.png",
+            "decoded": true,
+            "mime": "image/png",
+            "png": pngData.base64EncodedString(),
+        ], for: "/storage/emulated/0/DCIM/a.png") == nil, "mismatched path rejected")
+        print("LibraryWorkspace tests ok")
     }
 }

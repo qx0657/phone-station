@@ -1,7 +1,7 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkFlow;
-import dev.phonestation.adbkeep.link.LinkFrame;
+import dev.phonestation.link.LinkFlow;
+import dev.phonestation.link.LinkFrame;
 import java.util.Arrays;
 
 /** 链路库的分片、流控、优先级、心跳和拒绝。 */

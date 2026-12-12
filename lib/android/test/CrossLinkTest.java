@@ -1,8 +1,8 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkReceipts;
-import dev.phonestation.adbkeep.link.LocalLink;
-import dev.phonestation.adbkeep.link.RemoteLink;
+import dev.phonestation.link.LinkReceipts;
+import dev.phonestation.link.LocalLink;
+import dev.phonestation.link.RemoteLink;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,7 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Comparator;
-import dev.phonestation.adbkeep.link.LinkEvents;
+import dev.phonestation.link.LinkEvents;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;

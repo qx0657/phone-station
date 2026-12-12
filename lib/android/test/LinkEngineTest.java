@@ -1,8 +1,8 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkEngine;
-import dev.phonestation.adbkeep.link.LinkFrame;
-import dev.phonestation.adbkeep.link.LinkMux;
+import dev.phonestation.link.LinkEngine;
+import dev.phonestation.link.LinkFrame;
+import dev.phonestation.link.LinkMux;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;

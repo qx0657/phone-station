@@ -1,11 +1,11 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkEngine;
-import dev.phonestation.adbkeep.link.LinkFrame;
-import dev.phonestation.adbkeep.link.LinkSeal;
-import dev.phonestation.adbkeep.link.LinkSealPolicy;
-import dev.phonestation.adbkeep.link.LinkSealSession;
-import dev.phonestation.adbkeep.link.LocalLink;
+import dev.phonestation.link.LinkEngine;
+import dev.phonestation.link.LinkFrame;
+import dev.phonestation.link.LinkSeal;
+import dev.phonestation.link.LinkSealPolicy;
+import dev.phonestation.link.LinkSealSession;
+import dev.phonestation.link.LocalLink;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

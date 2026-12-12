@@ -27,7 +27,7 @@ MAC_TESTS = {
     "ScreenVideoProtocol": ["ScreenVideoProtocol"],
     "ReconnectPolicy": ["Reconnect"],
     "AdbCommandLine": ["AdbCommandLine"],
-    "CommandSession": ["StationState", "StationRunner", "UsageCounters", "ClipboardProtocol", "AdbCommandLine", "CommandSession"],
+    "CommandSession": ["StationState", "StationRunner", "UsageCounters", "ClipboardProtocol", "AdbCommandLine", "TerminalLaunch", "CommandSession"],
     "RemoteRelayProfile": ["RemoteRelayProfile", "StationRunner", "UsageCounters"],
     "ClipboardSyncPolicy": ["ClipboardProtocol"],
     "ClipboardSession": ["ClipboardProtocol", "ClipboardSession", "UsageCounters"],
@@ -46,9 +46,15 @@ MAC_TESTS = {
     "DeviceKey": ["DeviceKey", "LocalLinkMac"],
     "PhoneRoster": ["PhoneRoster"],
     "FileShare": ["FileShare"],
+    "AdbDirectory": ["AdbDirectory", "AdbDeviceStream", "FileShare"],
     "ScreenRoute": ["ScreenRoute"],
     "ScreenPresentation": ["StationState", "StationRunner", "UsageCounters", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
+    "CameraSession": ["CameraSession", "StationRunner", "UsageCounters"],
     "PhotoSignals": ["PhotoSignals"],
+    "LibraryStore": ["LibraryStore"],
+    "PhotoThumbCache": ["PhotoThumbCache"],
+    "FileTransfer": ["FileShare", "FileTransfer"],
+    "MtAccess": ["MtAccess"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
@@ -516,7 +522,7 @@ def main():
                 def run_java_test(test_path):
                     javac_main.result()
                     run_step(
-                        ["java", "-cp", str(work / "java") + os.pathsep + java_cp, "dev.phonestation.adbkeep." + test_path.stem],
+                        ["java", "-cp", str(work / "java") + os.pathsep + java_cp, "dev.phonestation." + test_path.stem],
                         f"java {test_path.stem}",
                     )
 
@@ -538,7 +544,7 @@ def main():
                     "-target", platform.machine() + "-apple-macosx14.0", "-sdk", sdk,
                     "-j", full_swift_j,
                 ]
-                for framework in ("SwiftUI", "AppKit", "ServiceManagement", "QuartzCore", "AVFoundation", "ImageIO", "UserNotifications", "Security", "CryptoKit", "CoreAudio"):
+                for framework in ("SwiftUI", "AppKit", "CoreServices", "ServiceManagement", "QuartzCore", "AVFoundation", "ImageIO", "UserNotifications", "Security", "CryptoKit", "CoreAudio"):
                     full_command += ["-framework", framework]
 
                 # Start the two full Mac builds early so they overlap with Go/Python/Java/small tests.
@@ -573,7 +579,7 @@ def main():
                     "-target", platform.machine() + "-apple-macosx14.0", "-sdk", sdk,
                 ]
                 small_frameworks = [
-                    "-framework", "AppKit", "-framework", "CoreAudio", "-framework", "UserNotifications",
+                    "-framework", "AppKit", "-framework", "CoreServices", "-framework", "CoreAudio", "-framework", "UserNotifications",
                     "-framework", "Security", "-framework", "CryptoKit",
                 ]
 

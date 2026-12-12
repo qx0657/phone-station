@@ -1,6 +1,6 @@
 #!/bin/zsh
-# 用本目录的源码生成仓库 build/adb-keep.apk。
-# 说明见 ../../docs/adb-keep.md
+# 用本目录的源码生成仓库 build/phone-app.apk。
+# 说明见 ../../docs/android.md
 set -euo pipefail
 here=${0:A:h}
 repo=${here:h:h}
@@ -38,93 +38,102 @@ zxing_cp=${(j.:.)zxing_jars}
 
 print -r -- "检查打开时机…"
 javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
-  "$here/src/dev/phonestation/adbkeep/KeeperPolicy.java" \
-  "$here/src/dev/phonestation/adbkeep/WirelessControl.java" \
-  "$here/src/dev/phonestation/adbkeep/InstallRecovery.java" \
-  "$here/src/dev/phonestation/adbkeep/KeeperCopy.java" \
-  "$here/src/dev/phonestation/adbkeep/HostLink.java" \
-  "$here/src/dev/phonestation/adbkeep/RelayRetry.java" \
-  "$here/src/dev/phonestation/adbkeep/RelayConnection.java" \
-  "$here/src/dev/phonestation/adbkeep/RemoteChannel.java" \
-  "$here/src/dev/phonestation/adbkeep/RelayProfile.java" \
-  "$here/src/dev/phonestation/adbkeep/FeaturePolicy.java" \
-  "$here/src/dev/phonestation/adbkeep/RemotePolicy.java" \
-  "$here/src/dev/phonestation/adbkeep/RemotePermissionInfo.java" \
-  "$here/src/dev/phonestation/adbkeep/AlertNote.java" \
-  "$here/src/dev/phonestation/adbkeep/AlertSoundPlan.java" \
-  "$here/src/dev/phonestation/adbkeep/AlertSender.java" \
-  "$here/src/dev/phonestation/adbkeep/PermissionCopy.java" \
-  "$here/src/dev/phonestation/adbkeep/McpHelp.java" \
-  "$here/src/dev/phonestation/adbkeep/McpStatus.java" \
-  "$here/src/dev/phonestation/adbkeep/AboutCopy.java" \
-  "$here/src/dev/phonestation/adbkeep/StationNote.java" \
-  "$here/src/dev/phonestation/adbkeep/StationText.java" \
-  "$here/src/dev/phonestation/adbkeep/UsageCounters.java" \
-  "$here/src/dev/phonestation/adbkeep/HelperPins.java" \
-  "$here/src/dev/phonestation/adbkeep/FilePolicy.java" \
-  "$here/src/dev/phonestation/adbkeep/Json.java" \
-  "$here/src/dev/phonestation/adbkeep/StationPlaces.java" \
-  "$here/src/dev/phonestation/adbkeep/StayAwake.java" \
-  "$here/src/dev/phonestation/adbkeep/FileTypes.java" \
-  "$here/src/dev/phonestation/adbkeep/StationHost.java" \
-  "$here/src/dev/phonestation/adbkeep/LocalEventWait.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkFrame.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkAuth.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkInvite.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkSafety.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkSeal.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkSealPolicy.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkSealSession.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkFlow.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkEngine.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkMux.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkReceipts.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkEvents.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LinkRoute.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LocalWire.java" \
-  "$here/src/dev/phonestation/adbkeep/link/LocalLink.java" \
-  "$here/src/dev/phonestation/adbkeep/link/DirectAddress.java" \
-  "$here/src/dev/phonestation/adbkeep/link/RemoteLink.java" \
-  "$here/src/dev/phonestation/adbkeep/ClipboardState.java" \
-  "$here/src/dev/phonestation/adbkeep/ClipboardAvailability.java" \
-  "$here/src/dev/phonestation/adbkeep/HealthStatus.java" \
-  "$here/src/dev/phonestation/adbkeep/DeviceKeyReport.java" \
-  "$here/src/dev/phonestation/adbkeep/NotificationSyncState.java" \
-  "$here/src/dev/phonestation/adbkeep/MicrophoneLease.java" \
-  "$here/src/dev/phonestation/adbkeep/ClipboardMethods.java" \
-  "$here/src/dev/phonestation/adbkeep/ShellRequest.java" \
-  "$here/src/dev/phonestation/adbkeep/OperationJobs.java" \
-  "$here/src/dev/phonestation/adbkeep/TerminalJobs.java" \
-  "$here/src/dev/phonestation/adbkeep/ShellRunner.java" \
-  "$here/src/dev/phonestation/adbkeep/ScreenCapture.java" \
-  "$here/src/dev/phonestation/adbkeep/ScreenPackets.java" \
-  "$here/src/dev/phonestation/adbkeep/ScreenRoute.java" \
-  "$here/src/dev/phonestation/adbkeep/ProjectionHandoff.java" \
-  "$here/src/dev/phonestation/adbkeep/ProjectionSessions.java" \
-  "$here/src/dev/phonestation/adbkeep/AppMic.java" \
-  "$here/src/dev/phonestation/adbkeep/StorageScan.java" \
-  "$here/src/dev/phonestation/adbkeep/StorageClean.java" \
-  "$here/src/dev/phonestation/adbkeep/MediaLibrary.java" \
-  "$here/src/dev/phonestation/adbkeep/AppCatalog.java" \
-  "$here/src/dev/phonestation/adbkeep/ActivityLog.java" \
-  "$here/src/dev/phonestation/adbkeep/CameraCatalog.java" \
-  "$here/src/dev/phonestation/adbkeep/FileOps.java" \
-  "$here/src/dev/phonestation/adbkeep/SharePaths.java" \
-  "$here/src/dev/phonestation/adbkeep/McpProtocol.java" \
-  "$here/src/dev/phonestation/adbkeep/McpCatalog.java" \
-  "$here/src/dev/phonestation/adbkeep/LoopbackBoundary.java" \
-  "$here/src/dev/phonestation/adbkeep/McpHttp.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkTools.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkGrants.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkPairing.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkPairDesk.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkSealStore.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkPort.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkLiveEvents.java" \
-  "$here/src/dev/phonestation/adbkeep/InstallPath.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkSnapshots.java" \
-  "$here/src/dev/phonestation/adbkeep/LinkRemote.java" \
+  "$here/src/dev/phonestation/KeeperPolicy.java" \
+  "$here/src/dev/phonestation/WirelessBeacon.java" \
+  "$here/src/dev/phonestation/WirelessControl.java" \
+  "$here/src/dev/phonestation/InstallRecovery.java" \
+  "$here/src/dev/phonestation/KeeperCopy.java" \
+  "$here/src/dev/phonestation/HostLink.java" \
+  "$here/src/dev/phonestation/RelayRetry.java" \
+  "$here/src/dev/phonestation/RelayConnection.java" \
+  "$here/src/dev/phonestation/RemoteChannel.java" \
+  "$here/src/dev/phonestation/RelayProfile.java" \
+  "$here/src/dev/phonestation/FeaturePolicy.java" \
+  "$here/src/dev/phonestation/FindPhoneSession.java" \
+  "$here/src/dev/phonestation/FindPhoneVolume.java" \
+  "$here/src/dev/phonestation/RemotePolicy.java" \
+  "$here/src/dev/phonestation/RemotePermissionInfo.java" \
+  "$here/src/dev/phonestation/AlertNote.java" \
+  "$here/src/dev/phonestation/AlertSoundPlan.java" \
+  "$here/src/dev/phonestation/AlertSender.java" \
+  "$here/src/dev/phonestation/PermissionCopy.java" \
+  "$here/src/dev/phonestation/McpHelp.java" \
+  "$here/src/dev/phonestation/McpStatus.java" \
+  "$here/src/dev/phonestation/AboutCopy.java" \
+  "$here/src/dev/phonestation/StationNote.java" \
+  "$here/src/dev/phonestation/StationText.java" \
+  "$here/src/dev/phonestation/UsageCounters.java" \
+  "$here/src/dev/phonestation/HelperPins.java" \
+  "$here/src/dev/phonestation/FilePolicy.java" \
+  "$here/src/dev/phonestation/Json.java" \
+  "$here/src/dev/phonestation/StationPlaces.java" \
+  "$here/src/dev/phonestation/StayAwake.java" \
+  "$here/src/dev/phonestation/FileTypes.java" \
+  "$here/src/dev/phonestation/StationHost.java" \
+  "$here/src/dev/phonestation/LocalEventWait.java" \
+  "$here/src/dev/phonestation/link/LinkFrame.java" \
+  "$here/src/dev/phonestation/link/LinkAuth.java" \
+  "$here/src/dev/phonestation/link/LinkInvite.java" \
+  "$here/src/dev/phonestation/link/LinkSafety.java" \
+  "$here/src/dev/phonestation/link/LinkSeal.java" \
+  "$here/src/dev/phonestation/link/LinkSealPolicy.java" \
+  "$here/src/dev/phonestation/link/LinkSealSession.java" \
+  "$here/src/dev/phonestation/link/LinkFlow.java" \
+  "$here/src/dev/phonestation/link/LinkEngine.java" \
+  "$here/src/dev/phonestation/link/LinkMux.java" \
+  "$here/src/dev/phonestation/link/LinkReceipts.java" \
+  "$here/src/dev/phonestation/link/LinkEvents.java" \
+  "$here/src/dev/phonestation/link/LinkRoute.java" \
+  "$here/src/dev/phonestation/link/LocalWire.java" \
+  "$here/src/dev/phonestation/link/LocalLink.java" \
+  "$here/src/dev/phonestation/link/DirectAddress.java" \
+  "$here/src/dev/phonestation/link/RemoteLink.java" \
+  "$here/src/dev/phonestation/ClipboardState.java" \
+  "$here/src/dev/phonestation/ClipboardAvailability.java" \
+  "$here/src/dev/phonestation/HealthStatus.java" \
+  "$here/src/dev/phonestation/DeviceKeyReport.java" \
+  "$here/src/dev/phonestation/NotificationSyncState.java" \
+  "$here/src/dev/phonestation/MicrophoneLease.java" \
+  "$here/src/dev/phonestation/ClipboardMethods.java" \
+  "$here/src/dev/phonestation/ShellRequest.java" \
+  "$here/src/dev/phonestation/OperationJobs.java" \
+  "$here/src/dev/phonestation/TerminalJobs.java" \
+  "$here/src/dev/phonestation/ShellRunner.java" \
+  "$here/src/dev/phonestation/ScreenCapture.java" \
+  "$here/src/dev/phonestation/ScreenPackets.java" \
+  "$here/src/dev/phonestation/ScreenRoute.java" \
+  "$here/src/dev/phonestation/ProjectionHandoff.java" \
+  "$here/src/dev/phonestation/ProjectionSessions.java" \
+  "$here/src/dev/phonestation/AppMic.java" \
+  "$here/src/dev/phonestation/StorageScan.java" \
+  "$here/src/dev/phonestation/StorageClean.java" \
+  "$here/src/dev/phonestation/MediaLibrary.java" \
+  "$here/src/dev/phonestation/MediaPages.java" \
+  "$here/src/dev/phonestation/AppCatalog.java" \
+  "$here/src/dev/phonestation/ActivityLog.java" \
+  "$here/src/dev/phonestation/CameraCatalog.java" \
+  "$here/src/dev/phonestation/DirectoryListing.java" \
+  "$here/src/dev/phonestation/DirectorySpeed.java" \
+  "$here/src/dev/phonestation/FileOps.java" \
+  "$here/src/dev/phonestation/SharePaths.java" \
+  "$here/src/dev/phonestation/SharePull.java" \
+  "$here/src/dev/phonestation/SharePeer.java" \
+  "$here/src/dev/phonestation/McpProtocol.java" \
+  "$here/src/dev/phonestation/McpCatalog.java" \
+  "$here/src/dev/phonestation/LoopbackBoundary.java" \
+  "$here/src/dev/phonestation/McpHttp.java" \
+  "$here/src/dev/phonestation/LinkTools.java" \
+  "$here/src/dev/phonestation/LinkGrants.java" \
+  "$here/src/dev/phonestation/LinkPairing.java" \
+  "$here/src/dev/phonestation/LinkPairDesk.java" \
+  "$here/src/dev/phonestation/LinkSealStore.java" \
+  "$here/src/dev/phonestation/LinkPort.java" \
+  "$here/src/dev/phonestation/LinkLiveEvents.java" \
+  "$here/src/dev/phonestation/InstallPath.java" \
+  "$here/src/dev/phonestation/LinkSnapshots.java" \
+  "$here/src/dev/phonestation/LinkRemote.java" \
   "$here/test/KeeperPolicyTest.java" \
+  "$here/test/WirelessBeaconTest.java" \
   "$here/test/WirelessControlTest.java" \
   "$here/test/InstallRecoveryTest.java" \
   "$here/test/KeeperCopyTest.java" \
@@ -136,6 +145,8 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/RelayProfileTest.java" \
   "$here/test/RemotePolicyTest.java" \
   "$here/test/FeaturePolicyTest.java" \
+  "$here/test/FindPhoneSessionTest.java" \
+  "$here/test/FindPhoneVolumeTest.java" \
   "$here/test/AlertNoteTest.java" \
   "$here/test/AlertSoundPlanTest.java" \
   "$here/test/AlertSenderTest.java" \
@@ -160,6 +171,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/JsonTest.java" \
   "$here/test/FilePolicyTest.java" \
   "$here/test/FileOpsTest.java" \
+  "$here/test/DirectoryListingTest.java" \
   "$here/test/StorageScanTest.java" \
   "$here/test/MediaLibraryTest.java" \
   "$here/test/AppCatalogTest.java" \
@@ -182,64 +194,68 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/DeviceKeyReportTest.java" \
   "$here/test/NotificationSyncStateTest.java" \
   "$here/test/MicrophoneLeaseTest.java"
-java -cp "$work/policy" dev.phonestation.adbkeep.KeeperPolicyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.WirelessControlTest
-java -cp "$work/policy" dev.phonestation.adbkeep.InstallRecoveryTest
-java -cp "$work/policy" dev.phonestation.adbkeep.KeeperCopyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.HostLinkTest
-java -cp "$work/policy" dev.phonestation.adbkeep.RelayRetryTest
-java -cp "$work/policy" dev.phonestation.adbkeep.RelayConnectionTest
-java -cp "$work/policy" dev.phonestation.adbkeep.RemoteChannelTest
-java -cp "$work/policy" dev.phonestation.adbkeep.EventLeaseTest
-java -cp "$work/policy" dev.phonestation.adbkeep.RelayProfileTest
-java -cp "$work/policy" dev.phonestation.adbkeep.RemotePolicyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.FeaturePolicyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AlertNoteTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AlertSoundPlanTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AlertSenderTest
-java -cp "$work/policy" dev.phonestation.adbkeep.PermissionCopyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.McpHelpTest
-java -cp "$work/policy" dev.phonestation.adbkeep.McpStatusTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AboutCopyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.StationNoteTest
-(cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.StationTextTest)
-(cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.UsageCountersTest)
-java -cp "$work/policy" dev.phonestation.adbkeep.HelperPinsTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LocalEventWaitTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkVectorTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkFlowTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkEngineTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkReceiptTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LocalLinkTest
-java -cp "$work/policy" dev.phonestation.adbkeep.DirectAddressTest
-(cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.RemoteLinkTest)
-(cd "$repo" && java -cp "$work/policy" dev.phonestation.adbkeep.CrossLinkTest)
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkEventTest
-java -cp "$work/policy" dev.phonestation.adbkeep.JsonTest
-java -cp "$work/policy" dev.phonestation.adbkeep.FilePolicyTest
-java -cp "$work/policy" dev.phonestation.adbkeep.FileOpsTest
-java -cp "$work/policy" dev.phonestation.adbkeep.StorageScanTest
-java -cp "$work/policy" dev.phonestation.adbkeep.MediaLibraryTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AppCatalogTest
-java -cp "$work/policy" dev.phonestation.adbkeep.ActivityLogTest
-java -cp "$work/policy" dev.phonestation.adbkeep.CameraCatalogTest
-java -cp "$work/policy" dev.phonestation.adbkeep.StayAwakeTest
-java -cp "$work/policy" dev.phonestation.adbkeep.ScreenCaptureTest
-java -cp "$work/policy" dev.phonestation.adbkeep.ScreenRouteTest
-java -cp "$work/policy" dev.phonestation.adbkeep.AppMicTest
-java -cp "$work/policy" dev.phonestation.adbkeep.McpProtocolTest
-java -cp "$work/policy" dev.phonestation.adbkeep.McpHttpTest
-java -cp "$work/policy" dev.phonestation.adbkeep.LinkHttpTest
-java -cp "$work/policy:$websocket_cp" dev.phonestation.adbkeep.WebSocketServerCostTest
-java -cp "$work/policy" dev.phonestation.adbkeep.McpLoopbackTest
-java -cp "$work/policy" dev.phonestation.adbkeep.OperationJobsTest
-java -cp "$work/policy" dev.phonestation.adbkeep.TerminalJobsTest
-java -cp "$work/policy" dev.phonestation.adbkeep.ShellRunnerTest
-java -cp "$work/policy" dev.phonestation.adbkeep.ClipboardStateTest
-java -cp "$work/policy" dev.phonestation.adbkeep.HealthStatusTest
-java -cp "$work/policy" dev.phonestation.adbkeep.DeviceKeyReportTest
-java -cp "$work/policy" dev.phonestation.adbkeep.NotificationSyncStateTest
-java -cp "$work/policy" dev.phonestation.adbkeep.MicrophoneLeaseTest
+java -cp "$work/policy" dev.phonestation.KeeperPolicyTest
+java -cp "$work/policy" dev.phonestation.WirelessBeaconTest
+java -cp "$work/policy" dev.phonestation.WirelessControlTest
+java -cp "$work/policy" dev.phonestation.InstallRecoveryTest
+java -cp "$work/policy" dev.phonestation.KeeperCopyTest
+java -cp "$work/policy" dev.phonestation.HostLinkTest
+java -cp "$work/policy" dev.phonestation.RelayRetryTest
+java -cp "$work/policy" dev.phonestation.RelayConnectionTest
+java -cp "$work/policy" dev.phonestation.RemoteChannelTest
+java -cp "$work/policy" dev.phonestation.EventLeaseTest
+java -cp "$work/policy" dev.phonestation.RelayProfileTest
+java -cp "$work/policy" dev.phonestation.RemotePolicyTest
+java -cp "$work/policy" dev.phonestation.FeaturePolicyTest
+java -cp "$work/policy" dev.phonestation.FindPhoneSessionTest
+java -cp "$work/policy" dev.phonestation.FindPhoneVolumeTest
+java -cp "$work/policy" dev.phonestation.AlertNoteTest
+java -cp "$work/policy" dev.phonestation.AlertSoundPlanTest
+java -cp "$work/policy" dev.phonestation.AlertSenderTest
+java -cp "$work/policy" dev.phonestation.PermissionCopyTest
+java -cp "$work/policy" dev.phonestation.McpHelpTest
+java -cp "$work/policy" dev.phonestation.McpStatusTest
+java -cp "$work/policy" dev.phonestation.AboutCopyTest
+java -cp "$work/policy" dev.phonestation.StationNoteTest
+(cd "$repo" && java -cp "$work/policy" dev.phonestation.StationTextTest)
+(cd "$repo" && java -cp "$work/policy" dev.phonestation.UsageCountersTest)
+java -cp "$work/policy" dev.phonestation.HelperPinsTest
+java -cp "$work/policy" dev.phonestation.LocalEventWaitTest
+java -cp "$work/policy" dev.phonestation.LinkVectorTest
+java -cp "$work/policy" dev.phonestation.LinkFlowTest
+java -cp "$work/policy" dev.phonestation.LinkEngineTest
+java -cp "$work/policy" dev.phonestation.LinkReceiptTest
+java -cp "$work/policy" dev.phonestation.LocalLinkTest
+java -cp "$work/policy" dev.phonestation.DirectAddressTest
+(cd "$repo" && java -cp "$work/policy" dev.phonestation.RemoteLinkTest)
+(cd "$repo" && java -cp "$work/policy" dev.phonestation.CrossLinkTest)
+java -cp "$work/policy" dev.phonestation.LinkEventTest
+java -cp "$work/policy" dev.phonestation.JsonTest
+java -cp "$work/policy" dev.phonestation.FilePolicyTest
+java -cp "$work/policy" dev.phonestation.FileOpsTest
+java -cp "$work/policy" dev.phonestation.DirectoryListingTest
+java -cp "$work/policy" dev.phonestation.StorageScanTest
+java -cp "$work/policy" dev.phonestation.MediaLibraryTest
+java -cp "$work/policy" dev.phonestation.AppCatalogTest
+java -cp "$work/policy" dev.phonestation.ActivityLogTest
+java -cp "$work/policy" dev.phonestation.CameraCatalogTest
+java -cp "$work/policy" dev.phonestation.StayAwakeTest
+java -cp "$work/policy" dev.phonestation.ScreenCaptureTest
+java -cp "$work/policy" dev.phonestation.ScreenRouteTest
+java -cp "$work/policy" dev.phonestation.AppMicTest
+java -cp "$work/policy" dev.phonestation.McpProtocolTest
+java -cp "$work/policy" dev.phonestation.McpHttpTest
+java -cp "$work/policy" dev.phonestation.LinkHttpTest
+java -cp "$work/policy:$websocket_cp" dev.phonestation.WebSocketServerCostTest
+java -cp "$work/policy" dev.phonestation.McpLoopbackTest
+java -cp "$work/policy" dev.phonestation.OperationJobsTest
+java -cp "$work/policy" dev.phonestation.TerminalJobsTest
+java -cp "$work/policy" dev.phonestation.ShellRunnerTest
+java -cp "$work/policy" dev.phonestation.ClipboardStateTest
+java -cp "$work/policy" dev.phonestation.HealthStatusTest
+java -cp "$work/policy" dev.phonestation.DeviceKeyReportTest
+java -cp "$work/policy" dev.phonestation.NotificationSyncStateTest
+java -cp "$work/policy" dev.phonestation.MicrophoneLeaseTest
 
 print -r -- "打包资源…"
 "$bt/aapt2" compile --dir "$here/res" -o "$work/compiled.zip"
@@ -278,9 +294,9 @@ shizuku_cp=${(j.:.)shizuku_jars}
 
 print -r -- "编译…"
 javac --release 17 -classpath "$jar:$shizuku_cp:$websocket_cp:$zxing_cp" -d "$work/classes" \
-  "$work/gen/dev/phonestation/adbkeep/R.java" \
-  "$here"/src/dev/phonestation/adbkeep/*.java \
-  "$here"/src/dev/phonestation/adbkeep/link/*.java
+  "$work/gen/dev/phonestation/R.java" \
+  "$here"/src/dev/phonestation/*.java \
+  "$here"/src/dev/phonestation/link/*.java
 mkdir -p "$work/dex"
 class_files=("${(@f)$(find "$work/classes" -name '*.class')}")
 "$bt/d8" --min-api 29 --lib "$jar" --output "$work/dex" "${class_files[@]}" "${shizuku_jars[@]}" "${websocket_jars[@]}" "${zxing_jars[@]}"
@@ -318,9 +334,12 @@ cp "$repo/docs/licenses/zxing.txt" "$work/assets/zxing-license.txt"
 (cd "$work" && zip -q unsigned.apk assets/screen-arm64 assets/scrcpy-server assets/scrcpy-license.txt assets/coder-websocket-license.txt assets/java-websocket-license.txt assets/slf4j-license.txt assets/zxing-license.txt)
 
 mkdir -p "$repo/build"
-# 签过名的钥匙不放进 build/。删掉构建目录或换一台电脑时，把这一份拷到同一路径再编，才不用卸掉重装。
+# 签过名的钥匙不放进 build/。删掉构建目录或换一台电脑时，把 phone-station.keystore 拷到同一路径再编，才不用卸掉重装。
 ks_dir=${PHONE_STATION_KEY_DIR:-$HOME/.phonestation}
-legacy=$repo/build/adb-keep.keystore
+legacy=$repo/build/phone-station.keystore
+if [[ ! -f $legacy && -f $repo/build/adb-keep.keystore ]]; then
+  legacy=$repo/build/adb-keep.keystore
+fi
 if ! signing_output=$(python3 "$here/signing_key.py" "$ks_dir" "$legacy"); then
   exit 1
 fi
@@ -328,11 +347,11 @@ signing_paths=("${(@f)signing_output}")
 ks=${signing_paths[1]}
 ks_password=${signing_paths[2]}
 
-out=$repo/build/adb-keep.apk
+out=$repo/build/phone-app.apk
 "$bt/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 "$bt/apksigner" sign \
   --ks "$ks" \
-  --ks-key-alias adbkeep \
+  --ks-key-alias phonestation \
   --ks-pass "file:$ks_password" \
   --out "$out" \
   "$work/aligned.apk"

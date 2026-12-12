@@ -62,7 +62,7 @@ final class SetupSession: ObservableObject {
         feedback.activity = "正在打开手机权限页…"
         Task.detached(priority: .userInitiated) {
             let result = StationRunner.capture(adb, ["-s", serial, "shell", "am", "start", "-n",
-                "dev.phonestation.adbkeep/.MainActivity", "--es", "dev.phonestation.adbkeep.PAGE", "permissions"], timeout: 10)
+                "dev.phonestation/.MainActivity", "--es", "dev.phonestation.PAGE", "permissions"], timeout: 10)
             await MainActor.run {
                 self.feedback.activity = nil
                 self.feedback.notice = result.succeeded ? "已打开手机权限页，请在手机上按提示处理。"
@@ -78,7 +78,7 @@ final class SetupSession: ObservableObject {
         feedback.activity = "正在打开手机功能管理…"
         Task.detached(priority: .userInitiated) {
             let result = StationRunner.capture(adb, ["-s", serial, "shell", "am", "start", "-n",
-                "dev.phonestation.adbkeep/.MainActivity", "--es", "dev.phonestation.adbkeep.PAGE", "features"], timeout: 10)
+                "dev.phonestation/.MainActivity", "--es", "dev.phonestation.PAGE", "features"], timeout: 10)
             await MainActor.run {
                 self.feedback.activity = nil
                 self.feedback.notice = result.succeeded ? "已打开手机功能管理，请在手机上选择。" : "手机页面未能打开，请从手机「设置 → 功能管理」进入。"
@@ -94,12 +94,12 @@ final class SetupSession: ObservableObject {
         guard feedback.activity == nil else { return }
         feedback.activity = "正在打开手机远程访问范围页…"
         Task.detached(priority: .userInitiated) {
-            var args = modernPage ? ["--es", "dev.phonestation.adbkeep.PAGE", "remotePermissions"]
-                : ["--es", "dev.phonestation.adbkeep.PAGE", "permissions"]
+            var args = modernPage ? ["--es", "dev.phonestation.PAGE", "remotePermissions"]
+                : ["--es", "dev.phonestation.PAGE", "permissions"]
             if modernPage, let scope, !scope.isEmpty {
-                args += ["--es", "dev.phonestation.adbkeep.REMOTE_SCOPE", scope]
+                args += ["--es", "dev.phonestation.REMOTE_SCOPE", scope]
             }
-            let result = StationRunner.capture(adb, ["-s", serial, "shell", "am", "start", "-n", "dev.phonestation.adbkeep/.MainActivity"] + args, timeout: 10)
+            let result = StationRunner.capture(adb, ["-s", serial, "shell", "am", "start", "-n", "dev.phonestation/.MainActivity"] + args, timeout: 10)
             await MainActor.run {
                 self.feedback.activity = nil
                 self.feedback.notice = result.succeeded ? "已打开手机页面，请在手机上手动选择授权。" : "手机页面未能打开，请在手机上进入远程访问范围。"

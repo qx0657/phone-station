@@ -108,6 +108,101 @@ func (g *gateway) oneCaller(ctx context.Context, body []byte, call func(context.
 	return completeCall(ctx, request.ID, linkOperation(request.Method, request.Params), method, params, call)
 }
 
+func (g *gateway) shareDownload(w http.ResponseWriter, r *http.Request, value config) {
+	if !authorized(r, value.GatewayToken) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	phonePath := r.Header.Get("Phone-Station-Path")
+	if phonePath == "" || strings.Contains(phonePath, "..") {
+		http.Error(w, "share", http.StatusBadRequest)
+		return
+	}
+	body, err := g.originalBytes(r.Context(), phonePath)
+	if err != nil {
+		http.Error(w, "share", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// originalBytes prefers the LAN direct share stream. Otherwise both sides dial
+// outward and, if that fails, the same bytes finish on the relay share stream.
+func (g *gateway) originalBytes(ctx context.Context, phonePath string) ([]byte, error) {
+	if g.directOnline() {
+		if g.directShare != nil {
+			return g.directShare(ctx, phonePath)
+		}
+		g.directMu.Lock()
+		session := g.directSession
+		g.directMu.Unlock()
+		if session != nil && !session.Ended() {
+			return session.Pull(ctx, phonePath)
+		}
+	}
+	body, _, err := link.FetchOriginal(ctx, link.OriginalPlan{
+		Dial: func(ctx context.Context) ([]byte, error) {
+			if g.peerDial != nil {
+				return g.peerDial(ctx, phonePath)
+			}
+			return g.pullPeer(ctx, phonePath)
+		},
+		Relay: func(ctx context.Context) ([]byte, error) {
+			if g.relayShare != nil {
+				return g.relayShare(ctx, phonePath)
+			}
+			session := g.shareSession()
+			if session == nil {
+				return nil, errors.New("relay")
+			}
+			return session.Pull(ctx, phonePath)
+		},
+	})
+	return body, err
+}
+
+// pullPeer signals on the existing session, then dials outward and reads share frames.
+// An empty address or a refused dial returns an error so the caller uses the relay.
+func (g *gateway) pullPeer(ctx context.Context, phonePath string) ([]byte, error) {
+	session := g.shareSession()
+	if session == nil {
+		return nil, errors.New("peer")
+	}
+	local, err := link.PeerCandidate()
+	if err != nil {
+		return nil, err
+	}
+	defer local.Close()
+	address, err := session.PeerAddress(ctx, phonePath, local.Address)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := link.DialPeer(ctx, address, g.peerDialer)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return link.ReadShareFrames(conn)
+}
+
+func (g *gateway) shareSession() *link.LocalSession {
+	g.relayMu.Lock()
+	relay := g.relaySession
+	g.relayMu.Unlock()
+	if relay != nil && !relay.Ended() {
+		return relay
+	}
+	g.linkMu.Lock()
+	local := g.linkSession
+	g.linkMu.Unlock()
+	if local != nil && !local.Ended() {
+		return local
+	}
+	return nil
+}
+
 func (g *gateway) shareUpload(w http.ResponseWriter, r *http.Request, value config) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method", http.StatusMethodNotAllowed)

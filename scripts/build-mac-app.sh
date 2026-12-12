@@ -135,14 +135,14 @@ done
 # Wave 1: independent Go/Python/C/Android/Swift builds and non-timing-sensitive tests in parallel.
 spawn_job "$SWIFTC" -parse-as-library -swift-version 5 -j "$FULL_SWIFT_JOBS" \
   -target "$TARGET" -sdk "$SDK" \
-  -framework SwiftUI -framework AppKit -framework ServiceManagement -framework QuartzCore \
+  -framework SwiftUI -framework AppKit -framework CoreServices -framework ServiceManagement -framework QuartzCore \
   -framework AVFoundation -framework ImageIO -framework UserNotifications -framework CoreAudio \
   "${test_sources[@]}" "$ROOT/app/mac/ConnectionStatusTest.swift" \
   -o "$CONNECTION_TEST"
 
 spawn_job "$SWIFTC" -parse-as-library -swift-version 5 -O -j "$FULL_SWIFT_JOBS" \
   -target "$TARGET" -sdk "$SDK" \
-  -framework SwiftUI -framework AppKit -framework ServiceManagement -framework QuartzCore \
+  -framework SwiftUI -framework AppKit -framework CoreServices -framework ServiceManagement -framework QuartzCore \
   -framework AVFoundation -framework ImageIO -framework UserNotifications -framework CoreAudio \
   "${sources[@]}" \
   -o "$CONTENTS/MacOS/PhoneStation"
@@ -182,6 +182,9 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/station-runner-test" \
   "$ROOT/app/mac/StationRunnerTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/adb-device-stream-test" \
   "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/AdbDeviceStreamTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/camera-session-test" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/UsageCounters.swift" \
+  "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/CameraSession.swift" "$ROOT/app/mac/CameraSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-sync-policy-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSyncPolicyTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-session-test" \
@@ -203,9 +206,10 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/notification-banner-test" \
 spawn_job run_swift_test "$ROOT/build/.phone-station/install-task-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/InstallTask.swift" "$ROOT/app/mac/InstallTaskTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/command-session-test" \
+  -framework CoreServices \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationState.swift" "$ROOT/app/mac/StationRunner.swift" \
   "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/AdbCommandLine.swift" \
-  "$ROOT/app/mac/CommandSession.swift" "$ROOT/app/mac/CommandSessionTest.swift"
+  "$ROOT/app/mac/TerminalLaunch.swift" "$ROOT/app/mac/CommandSession.swift" "$ROOT/app/mac/CommandSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/localization-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationLocalizationTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \
@@ -238,13 +242,15 @@ cp "$ROOT/app/i18n/en.json" "$CONTENTS/Resources/ui-en.json"
 cp -R "$ROOT/app/mac/en.lproj" "$ROOT/app/mac/zh-Hans.lproj" "$CONTENTS/Resources/"
 cp "$ROOT/README.md" "$RESOURCES/README.md"
 cp "$ROOT/docs/licenses/"*.txt "$RESOURCES/licenses/"
-for name in connect.sh disconnect.sh status.sh mirror.sh record.sh screenshot.sh stay-awake.sh torch.sh mcp.sh pair-code.sh android.sh notify.sh shell.sh terminal.sh install-apk.sh uninstall-microphone-driver.sh; do
+for name in connect.sh disconnect.sh status.sh mirror.sh camera.sh record.sh screenshot.sh stay-awake.sh torch.sh mcp.sh pair-code.sh android.sh notify.sh shell.sh terminal.sh install-apk.sh uninstall-microphone-driver.sh; do
   cp "$ROOT/scripts/$name" "$RESOURCES/scripts/$name"
 done
-cp "$ROOT/build/adb-keep.apk" "$RESOURCES/phone-app.apk"
+cp "$ROOT/build/phone-app.apk" "$RESOURCES/phone-app.apk"
 cp "$ROOT/build/.phone-station/PhoneStationMicrophone.pkg" "$RESOURCES/"
 cp "$ROOT/build/.phone-station/mic-agent.dex" "$RESOURCES/lib/microphone/mic-agent.dex"
 cp "$ROOT/lib/common.sh" "$ROOT/lib/adb_mdns.py" "$ROOT/lib/torch.dex" "$ROOT/lib/torch_beat.py" "$RESOURCES/lib/"
+mkdir -p "$RESOURCES/lib/obs"
+cp "$ROOT/lib/obs/camera.lua" "$RESOURCES/lib/obs/camera.lua"
 cp "$ROOT/lib/notify_mcp.py" "$ROOT/lib/remote_ops.py" "$ROOT/lib/remote_terminal.py" "$ROOT/lib/pair_qr.py" "$ROOT/lib/notify-sound.dex" "$RESOURCES/lib/"
 cp "$ROOT/build/.phone-station/phone-relay-gateway" "$RESOURCES/lib/phone-relay-gateway"
 cp "$ROOT/build/.phone-station/phone-relay-keychain" "$RESOURCES/lib/phone-relay-keychain"
@@ -273,6 +279,6 @@ plutil -lint "$CONTENTS/Library/LaunchAgents/dev.phonestation.stationd.plist"
 codesign --force --deep --sign - "$STAGING"
 rm -rf "$APP"
 mv "$STAGING" "$APP"
-python3 "$ROOT/lib/release_manifest.py" android "$ROOT/build/adb-keep.apk" "$ROOT/build/.phone-station/android-manifest.json"
+python3 "$ROOT/lib/release_manifest.py" android "$ROOT/build/phone-app.apk" "$ROOT/build/.phone-station/android-manifest.json"
 python3 "$ROOT/lib/release_manifest.py" mac "$APP" "$ROOT/build/.phone-station/mac-manifest.json"
 print -r -- "已生成 $APP"

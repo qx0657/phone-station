@@ -2,6 +2,116 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-12 Mac 81 运行中切换镜头
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）把 `CFBundleVersion` 从 80 改为 81，执行 `scripts/install-mac-app.sh`，退出码为 0。打包包含 `CameraSessionTest` 与 Mac 应用编译。完整 `scripts/check.sh` 这次没有跑完。没有改 Android，没有动中继。麦克风包生成时仍有签名写入被拒绝，安装包仍然写出。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-外设页运行中切换镜头)
+
+Mac 0.1.0 (81) 安装包大小 42,006,644 字节，整包摘要 `6f4fe79bdb576e7da348fdba558fa14259a076806b6096b91961970d9820274c`。旧包归档为 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-142544-a18e0e76.zip`。新进程来自 `/Applications/手机工位.app`。替换后无线 adb 仍是 `192.168.0.100:43495` 的 PGT-AN20。外设页在共享中从后摄切到前摄，OBS 虚拟摄像头没有退出；停止后镜头客户端为空。
+
+## 2026-12-12 Mac 80 与 Android 83 无线恢复
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）把 Android 构建号与版本名从 82 改为 83，通过已有无线 adb `192.168.0.100:43495` 执行 `./scripts/android.sh --adb`。随后把 `CFBundleVersion` 从 79 改为 80，执行 `scripts/install-mac-app.sh`，退出码为 0。安装前 `scripts/check.sh --scope docs` 通过。完整 `scripts/check.sh` 这次没有跑。打包包含 Swift 测试、网关测试、Android 测试和 Mac 全量编译，`ReconnectPolicyTest`、`ConnectionStatusTest` 与 `WirelessBeaconTest` 通过。没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`，没有连接广播里的 `(2)` 端口。中继 6 未改。音频组件没有重装。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-80-与-android-83-无线恢复)
+
+Mac 0.1.0 (80) 安装包大小 41,771,387 字节，整包摘要 `0e303a34112c348f08bf788e3658e1740e4bae81e8e617463c8dc3ab131872a3`。安装脚本核对了深层严格签名，安装后再核对一次仍通过。旧 Mac 79 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-132159-d1aefa08.zip`，压缩包大小 22,161,749 字节，SHA-256 `7eb46d7c86c0bc7c09faaee6c22ec749beb3d0e932925b67f052048e7168191f`。归档内的版本号是 0.1.0 (79)。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。替换后 `adb devices -l` 仍是 `192.168.0.100:43495` 的 PGT-AN20。网关 ready，模式 remote，本地在线，往返约 196 毫秒；远程在线且已验证，往返约 186 毫秒。局域网在听 `192.168.0.102:49211` 与 `192.168.0.103:49211`，直连还没有在线。麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。钥匙串辅助程序按未变化复用。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-80/`。
+
+Android 83 增量安装成功，保留数据。首次安装时间仍是 2026-12-12 15:26:39，设备记录的更新时间是 2026-12-13 02:20:45。手机 `base.apk` 大小 5,784,166 字节，SHA-256 `a92e11cfd536abb1112019878cf2805ec6eb51b0773c72b5519f12bfcebca15a`，与当时的 `build/phone-app.apk` 字节相同。Mac 打包随后写出的 APK 与包内副本都是 SHA-256 `98d3b9965ff051dbdc797586a02c1b726d9006beb6210662569f347ec8bdc99b`，同样 5,784,166 字节。59 个条目的内容和手机包一致，整包摘要不同只来自 zip 时间戳，没有再装一次。`KeeperService` 与 `FileMcpService` 均在前台，进程 14056。助手进程以 shell 身份在跑，进程 14282。`MANAGE_EXTERNAL_STORAGE` 为 allow。`CHANGE_WIFI_MULTICAST_STATE` 与 `WRITE_SECURE_SETTINGS` 已授予。横幅通知已经是高重要程度，安装脚本没有打开系统设置。回执位于 `build/.phone-station/deployments/android-83/`。
+
+## 2026-12-12 Mac 79 默认终端
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (79)。`CFBundleVersion` 已从 78 改为 79，再执行 `scripts/install-mac-app.sh`，退出码为 0。安装前 `scripts/check.sh --scope docs` 通过。完整 `scripts/check.sh` 这次没有跑。打包包含 Swift 测试、网关测试、Android 测试和 Mac 全量编译，`CommandSessionTest` 通过。安装包大小 41,768,220 字节，整包摘要 `0fcaeb0cdcaae863ddaeacb22d09ea29d01431f118f28556cee45edf07c8c742`。安装脚本核对了深层严格签名。旧 Mac 78 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-124928-91ca6b84.zip`，压缩包大小 22,150,701 字节，SHA-256 `4591148f6c8c22edbf0ede622d5ec4531d30516d56c2d8e8cadc2e069a87525a`。归档内的版本号是 0.1.0 (78)。
+
+新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。替换后设备列表是空的，菜单栏自动连接失败了三次；当时局域网广播是 `192.168.0.100:38217`。随后用已安装的 `connect.sh` 连上 `192.168.0.100:43495` 的 PGT-AN20。没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`，也没有再连广播里的那条。网关一度本地在线，随后本地掉线，接着又回到本地在线。核对结束时本地仍在线，往返约 290 毫秒，本地重连 2 次。远程仍在确认，还没有验证。局域网直连在听，还没有在线。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。钥匙串辅助程序按未变化复用。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。Android 82 与中继 6 没有重装、没有改。包内 APK 摘要 `307f75216348f03fefd9336bbc36310a9cef0b0c56517b95a32880232f9936e2`，大小 5,784,166 字节，与 `build/phone-app.apk` 相同；这次没有和手机上的安装包对照。
+
+Shell 按 Launch Services 里 `public.unix-executable` 的 Shell 角色打开。这台 Mac 上该角色是 iTerm。打开后的面板读到投屏、截图、录屏、找手机、亮屏、Shell 和快捷命令。Shell 的悬停是：在「iTerm」里打开，序列号已经绑上。没有点按 Shell，没有打开右键菜单。VoiceOver 和硬件 Esc 没有验收。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-79/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-79-默认终端)
+
+## 2026-12-12 Mac 78 控制中心 Shell
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (78)。`CFBundleVersion` 已从 77 改为 78，再执行 `scripts/install-mac-app.sh`，退出码为 0。安装前 `scripts/check.sh --scope docs` 通过。完整 `scripts/check.sh` 这次没有跑。打包包含 Swift 测试、网关测试、Android 测试和 Mac 全量编译，`CommandSessionTest` 通过。安装包大小 41,656,517 字节，整包摘要 `79e2d0226a871e4942279ef67ea214a7c1576eac03dde503c7a174112cc14397`。安装脚本核对了深层严格签名。旧 Mac 77 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-123424-f4892ba7.zip`，压缩包大小 22,134,507 字节，SHA-256 `47b565dabfd4a74a137c75ff7d9847b9701bf97803d2e8f65d1e71970fcad95b`。归档内的版本号是 0.1.0 (77)。
+
+新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。网关 ready，模式 local，本地在线，往返约 130 毫秒；远程在线且已验证，往返约 195 毫秒。局域网直连已在线。替换后设备列表曾短暂为空，随后仍是 `192.168.0.100:43495` 的 PGT-AN20。没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。钥匙串辅助程序按未变化复用。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。Android 82 与中继 6 没有重装、没有改。包内 APK 摘要 `425ac0b0e91cf32bc8b5645d18b5b3b0676449ce30449b86464c567b1b8b85fe`，大小 5,784,166 字节，与 `build/phone-app.apk` 相同；这次没有和手机上的安装包对照。
+
+控制中心第六格是 Shell，面板不再单列「在终端中打开 shell」。打开后的面板读到投屏、截图、录屏、找手机、亮屏、Shell 和快捷命令。没有点按 Shell，没有打开右键菜单。VoiceOver 和硬件 Esc 没有验收。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-78/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-78-控制中心-shell)
+
+## 2026-12-12 Mac 77 目录列表
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (77)。`CFBundleVersion` 已从 76 改为 77，再执行 `scripts/install-mac-app.sh`。第一次打包读到正在变化的 `McpSession.swift`，在替换应用之前停止，当时安装目录仍是 Mac 76。重跑后退出码为 0。安装包大小 41,647,959 字节，整包摘要 `7d60e73b1dde5304542e1275c80c6802596e9b3cf709969440d4edc788da8f97` 与安装后的目录树摘要一致，严格深层签名验证通过。旧 Mac 76 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-122332-6d15b50c.zip`，压缩包大小 22,128,826 字节，SHA-256 `08cfb4287bf87f281f9ec9afcbf93e6f6b5934996259edc52e5a3f887101f293`。归档内的版本号是 0.1.0 (76)。
+
+重跑的打包包含 Swift 测试、网关测试、Android 测试和 Mac 全量编译，`DirectoryListingTest`、`FileOpsTest`、`MediaLibraryTest` 与 `AdbDeviceStreamTest` 通过。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。手机再次安装之后，网关 ready，模式 local，本地在线，往返约 147 毫秒；远程在线且已验证，往返约 299 毫秒。局域网监听开着，直连已在线。只读 `device_status` 返回型号 PGT-AN20、`appVersion` 82、`verified` 为 true。
+
+替换后 `adb devices -l` 仍列出 `192.168.0.100:43495` 的 PGT-AN20，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。钥匙串辅助程序按未变化复用。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。同一轮已把 Android 82 装到手机，见下一节。Mac 包内 APK 摘要 `e949d4fd6273818d60308f862d2bdf9c406dcf1acd98592cde351b98386460b5`，大小 5,784,166 字节。它和最终装到手机上的 `base.apk` 条目内容一致，有 14 个 zip 条目时间戳不同，整包摘要因此不同。中继 6 未改。文件页没有在安装后打开，也没有在这版上重新计时列目录。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-77/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-77-与-android-82-目录列表)
+
+## 2026-12-12 Android 82 目录列表
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）将 Android 构建号与版本名从 81 改为 82，通过已有无线 adb `192.168.0.100:43495` 执行 `./scripts/android.sh --adb`。没有新建第二条连接，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。完整 Android 构建和打包内测试通过，包含 `DirectoryListingTest`、`FileOpsTest` 与 `MediaLibraryTest`。增量安装成功。首次安装时间仍是 2026-12-12 15:26:39，设备当时记录的更新时间是 2026-12-13 01:21:08。那一份 `base.apk` 大小 5,784,166 字节，SHA-256 `387494793c611b7cd8d6449cf8c09c06b0d91d459433abb89869b5b2817188cc`。`KeeperService` 与 `FileMcpService` 当时都在前台，进程 25949。
+
+Mac 打包随后写出的 APK 在 `assets/ui-en.json` 上与这份手机包不同：手机包仍是旧的局域网英文，Mac 包与当前 `app/i18n/en.json` 一致。因此用同一条无线 adb 又执行了一次 `./scripts/android.sh --adb`。第二次增量安装成功，设备记录的更新时间是 2026-12-13 01:27:32，首次安装时间不变。手机上的 `versionCode` 与版本名仍是 82。最终 `base.apk` 与当时的 `build/phone-app.apk` 字节相同，SHA-256 `0c6e129b27ff6af898afb0ece12e701640aa0cdfe73f49cb607746237e0cbbf3`，大小 5,784,166 字节。`KeeperService` 与 `FileMcpService` 均在前台，进程 27898。助手进程以 shell 身份在跑，进程 28152。`MANAGE_EXTERNAL_STORAGE` 为 allow。横幅通知已经是高重要程度，安装脚本没有打开系统设置。
+
+`files_list` 在 Shizuku 13+ 已经以 shell 或 root 运行并完成授权时，由助手进程列出一层目录，不执行 sh，也不执行 ls。这次没有调用 LIST，也没有计时。本机 adb 在线时，已安装的 Mac 77 文件页仍走 sync。局域网直连在线，本地与已验证的远程通道都在线。只读 `device_status` 确认为 PGT-AN20、`appVersion` 82、`verified` 为 true。这次没有打开文件页。源码未提交或推送。回执位于 `build/.phone-station/deployments/android-82/`。[验证记录](history/validation.md#2026-12-12-mac-77-与-android-82-目录列表)
+
+## 2026-12-12 Mac 76 目录列表
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (76)。`CFBundleVersion` 已从 75 改为 76，再执行 `scripts/install-mac-app.sh`。安装包大小 41,622,765 字节，整包摘要 `f7859510dcc499843dab0ad496ca3951051b2ccfda9267dc9ece7cde26fb4ef3` 与构建清单一致，严格深层签名验证通过。旧 Mac 75 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-112050-2fc98c29.zip`，压缩包大小 22,112,899 字节，SHA-256 `4a69ad3b7136bc00f81ad3d2fe28ffbf25144d4e577a461ec5291ebc08ff8a88`。归档内的版本号是 0.1.0 (75)。
+
+安装脚本退出码为 0。打包包含 Swift 测试、网关测试、Android 测试和 Mac 全量编译，`FileOpsTest` 与 `MediaLibraryTest` 通过。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。网关 ready，模式 remote，本地在线，往返约 475 毫秒；远程在线且已验证，往返约 853 毫秒。局域网监听开着，直连已在线。只读 `device_status` 返回型号 PGT-AN20、`appVersion` 81、`verified` 为 true。
+
+替换后 `adb devices -l` 仍列出 `192.168.0.100:43495` 的 PGT-AN20，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。同一轮已把 Android 81 装到手机，见下一节。Mac 打包随后又写出一份 APK，摘要 `3e7e7790640029f8b5401e461ce1dcf998c210576ce0b45b4fd7ce1df7b0d093`，大小仍是 5,780,070 字节，放进安装包和 `build/phone-app.apk`。它和手机上的 `base.apk` 条目内容一致，有 14 个 zip 条目时间戳不同，整包摘要因此不同，没有再次安装。中继 6 未改。文件页没有在安装后打开。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-76/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-76-与-android-81-目录列表)
+
+## 2026-12-12 Android 81 目录列表
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）将 Android 构建号与版本名从 80 改为 81，通过已有无线 adb `192.168.0.100:43495` 执行 `./scripts/android.sh --adb`。没有新建第二条连接，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。完整 Android 构建和打包内测试通过，包含 `FileOpsTest` 与 `MediaLibraryTest`。增量安装成功。首次安装时间仍是 2026-12-12 15:26:39，设备记录的更新时间是 2026-12-13 00:18:44。手机上的 `versionCode` 与版本名均为 81。已安装 `base.apk` 大小 5,780,070 字节，SHA-256 `ae60c03d7290e0bea33e5d3395ee5a30942068d78f021cabd46b5740b93455b7`。`KeeperService` 与 `FileMcpService` 均在前台，进程 12462。`MANAGE_EXTERNAL_STORAGE` 为 allow。
+
+手机只 stat 请求的那一页。Mac 浏览器请求 400 条；省略 limit 的调用仍是 48 条。局域网直连在线时，已安装的 Mac 76 网关把 `file.list` 送到直连，调用前不再 ping adb 转发。这次没有打开文件页，也没有计时列目录。源码未提交或推送。回执位于 `build/.phone-station/deployments/android-81/`。[验证记录](history/validation.md#2026-12-12-mac-76-与-android-81-目录列表)
+
+## 2026-12-12 Android 80 找手机停铃卡片
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）将 Android 构建号与版本名从 79 改为 80，通过已有无线 adb 执行 `./scripts/android.sh --adb`。完整 Android 构建、打包内测试和 APK 签名校验通过，包含 `FindPhoneSessionTest`、`FindPhoneVolumeTest` 与 `StationTextTest`。覆盖安装成功，首次安装时间保持一致。手机上的 `versionCode` 与版本名均为 80，已安装的 APK 与本机摘要一致。包大小 5,780,070 字节，SHA-256 `1c2ab4e87b0a436d37b6463ef97eeb39f380a85752b4f786eabf69374d2961f0`。本机构建清单为 `build/.phone-station/android-manifest.json`。
+
+安装后 `KeeperService` 与 `FileMcpService` 均在前台。网关 ready，本地和已验证的远程通道在线，局域网直连恢复。只读 `device_status` 确认为 PGT-AN20、`appVersion` 80、`verified` 为 true，`findPhone.available` 为 true，`ringing` 为 false。跨应用浮窗权限仍由用户在手机设置中选择，本次是系统默认状态。真机响铃与浮窗交互待验收。源码未提交或推送。[模拟器验证](history/validation.md#2026-12-12-android-找手机停铃卡片)
+
+## 2026-12-12 Mac 75 菜单栏命令
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (75)。当时 `/Applications` 里的 Mac 74 已是另一份构建，所以先把 `CFBundleVersion` 从 74 改为 75，再执行 `scripts/install-mac-app.sh`。安装包大小 41,598,764 字节，整包摘要 `232600da2a9dcbd48962e5be9be09126a0ed38432ed84ec84f657c6be5853fef` 与构建清单一致，严格深层签名验证通过。旧 Mac 74 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-074540-d0d533b0.zip`，压缩包大小 22,086,672 字节，SHA-256 `4f6f51e576c9694b2634df139ffd84fdbab249b6331a73a96be4ad9e3ec57662`。归档内的版本号是 0.1.0 (74)。
+
+安装前 `scripts/check.sh --scope mac,docs` 已通过。构建号变更后的安装脚本退出码为 0，其中的打包包含 Swift 测试和 Mac 全量编译，`CommandSessionTest` 通过。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。07:47 的只读状态是网关 ready，模式 local，本地在线，往返约 154 毫秒；远程仍在确认，尚未在线、也未验证。局域网监听开着，直连已在线。只读 `station_controls_status` 返回型号 PGT-AN20、`appVersion` 79、`verified` 为 true。`findPhone.available` 为 true，`ringing` 为 false，`reason` 为空。没有发起响铃。
+
+替换后 `adb devices -l` 仍列出 `192.168.0.100:43495` 的 PGT-AN20，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。构建清单里的 Android 包摘要是 `7280a4e007971084f0cf2a46fc08c49f3e1f5018a1ab72ad1e9cf797b6cac63f`，大小 5,771,802 字节，`deployed` 为 false，没有装到手机。中继 6 未改。控制中心命令行、右键菜单和命令页没有在安装后点击。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-75/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-75-菜单栏命令)
+
+## 2026-12-12 Mac 74 活动记录页
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (74)。当时 `/Applications` 里的 Mac 73 已是另一份构建，所以先把 `CFBundleVersion` 从 73 改为 74，再执行 `scripts/install-mac-app.sh`。安装包大小 41,538,655 字节，整包摘要 `9fd5c47251fc439921c4f73ee3aba489dacc1b54ef6351b4362e8d535cc8d2bd` 与构建清单一致，严格深层签名验证通过。旧 Mac 73 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-051058-c07f6875.zip`，压缩包大小 22,087,709 字节，SHA-256 `4dfcde9c6b2d0768a1ad72cc88f66eb6aca79b0de922c26eca6d2c390ea4e70e`。归档内的版本号是 0.1.0 (73)。
+
+安装前 `scripts/check.sh --scope mac,docs` 已通过。构建号变更后的安装脚本退出码为 0，其中的打包包含 Swift 测试和 Mac 全量编译。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。网关 ready，模式 remote，本地不在线，远程在线且已验证；局域网监听开着，直连未在线。只读 `device_status` 返回型号 PGT-AN20、`appVersion` 79、`verified` 为 true。`findPhone.available` 为 true，`ringing` 为 false。没有发起响铃。
+
+替换后 `adb devices -l` 为空。已安装的 `connect.sh` 没有发现无线调试，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。构建清单里的 Android 包摘要是 `d95344e641b4f58b497f3e3db5fee897b5bc4e07904956e5f7e25a73e4c5570a`，大小 5,771,802 字节，`deployed` 为 false，没有装到手机。中继 6 未改。侧栏「活动记录」、概览和 AI 接入没有在安装后点击。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-74/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-74-活动记录页)
+
+## 2026-12-12 Mac 73 快捷命令
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (73)。当时 `/Applications` 里的 Mac 72 已是另一份构建，所以先把 `CFBundleVersion` 从 72 改为 73，再执行 `scripts/install-mac-app.sh`。安装包大小 41,562,207 字节，整包摘要 `56c6be2e6ae5870aaeefd713c9ddc92c319c567937ade1a83813a2df6d352779` 与构建清单一致，严格深层签名验证通过。旧 Mac 72 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-045741-486255c4.zip`，压缩包大小 22,023,016 字节，SHA-256 `b0691852afd5f1172d4c965e8f504a6aa0f775db15d28b53475f5c13c673822b`。归档内的版本号是 0.1.0 (72)。
+
+安装脚本里的 Swift 测试、Mac 全量编译和这次打包带上的检查退出码为 0，其中 `CommandSessionTest` 与 `ConnectionStatusTest` 通过。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关进程都从 `/Applications/手机工位.app` 运行。网关 ready，模式 remote，本地不在线，远程在线且已验证。只读 `device_status` 返回型号 PGT-AN20、`appVersion` 79、`verified` 为 true；`findPhone.available` 为 true，`ringing` 为 false。没有发起响铃。
+
+替换后原先的 adb 服务仍在，但设备列表为空。已安装的 `connect.sh` 没有发现无线调试。直接浏览时曾出现一次 `adb-ARMR023216000024-FinwQC`，随后只剩浏览开始行。`192.168.0.100` 没有 ping 通。因为列表为空，执行了一次 `adb kill-server`，再用已安装的 `connect.sh` 重试，仍然没有发现无线调试。新的 adb 服务已启动，设备列表仍为空，没有改 `adb_wifi_enabled`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。原 Core Audio 驱动进程仍是 2026-12-09 08:56 启动的。构建清单里的 Android 包摘要是 `c0c6bce329f2966ac911e1146477dab3b63d9d9e72d227f7538f8807ca9c9402`，大小 5,771,802 字节，`deployed` 为 false，没有装到手机。中继 6 未改。命令页、控制中心快捷命令和右键菜单没有在安装后点击。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-73/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-73-快捷命令)
+
+## 2026-12-12 Android 79 找手机
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并保留数据安装 Android 79。安装前这台 PGT-AN20 的找手机不可用，原因是「电脑提醒 → 手机」处于关闭；「手机通知 → Mac」同样关闭。`./scripts/android.sh --adb` 使用已有无线连接 `192.168.0.100:38217`，没有新建第二条连接，没有执行 `adb kill-server`，没有改 `adb_wifi_enabled`。
+
+安装包大小 5,771,802 字节，SHA-256 `fb7045f84126194441feeb94d2026b2d9b3545900fea11794073bd23dea3c3fb`。设备 `versionCode` 与版本名都是 79。`lib/android/build.sh` 在安装前和安装脚本里各通过一次，含 `FeaturePolicyTest` 与 `FindPhoneVolumeTest`。这次没有跑完整 `scripts/check.sh`。
+
+安装后 `FileMcpService` 与 `KeeperService` 都在前台，进程 19119。网关 ready，模式 local，本地与远程都在线。只读 `device_status` 返回型号 PGT-AN20、`verified` 为 true、`appVersion` 79。`findPhone.available` 为 true，`ringing` 为 false，`reason` 为空。`alerts` 与 `notifications` 仍是 false，原因都是「已关闭」。没有发起响铃。Mac 仍是已安装的 0.1.0 (72)，没有重打包。中继 6 未改。概览和控制中心里的找手机按钮没有点击。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-android-79-找手机)
+
+## 2026-12-12 Mac 72 亮屏
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (72)。当时 `/Applications` 里的 Mac 71 仍是旧的 `station shell`，所以先把 `CFBundleVersion` 从 71 改为 72，再执行 `scripts/install-mac-app.sh`。安装包大小 41,222,215 字节，整包摘要 `6e16a7ca707484b932ae1ad88b22192022684d7f08c7dd54c977822215997f3c` 与构建清单一致，严格深层签名验证通过。旧 Mac 71 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-041320-ce2d6581.zip`，压缩包大小 22,004,816 字节，SHA-256 `728744573aa2b6192d6f3140da290cf67792ac094b8b742568109df2de12a6ee`。
+
+`lib/stationd` 的 `go test -race` 通过。安装脚本里的 Swift 测试、Mac 全量编译和这次打包带上的检查退出码为 0。这次没有跑完整 `scripts/check.sh`。新 App 与随包网关进程都从 `/Applications/手机工位.app` 运行。替换后无线 adb 仍列出 `192.168.0.100:38217` 的 PGT-AN20，没有执行 `adb kill-server`。音频组件没有重装；麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。构建清单里的 Android 包摘要是 `b91ad392693cb41ca99e900454856dff42065a743a306a214fb1576b45f931e8`，大小 5,771,802 字节，`deployed` 为 false，没有装到手机。中继 6 未改。屏幕页按钮没有在安装后点击。构建清单保持 `deployed: false`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-72-亮屏)
+
+## 2026-12-12 Mac 71 页面结果保留
+
+从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）构建并安装 Mac 0.1.0 (71)。当时 `/Applications` 里的 Mac 70 已是另一份构建，所以先把 `CFBundleVersion` 从 70 改为 71，再执行 `scripts/install-mac-app.sh`。安装包大小 40,811,377 字节，整包摘要 `45afe25e9f18e6a3564bf80f2f9baf729c02f33bab649dd8bbf423d59186578d` 与构建清单一致，严格深层签名验证通过。旧 Mac 70 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261212-004158-3ad4fae6.zip`。归档还原后的整包摘要是 `2aae4284447af9d7fdb5d746b3ec5f1d7c0583321c71893ac7672c075e81b38f`，大小 40,648,319 字节。
+
+页面缓存写完后，`scripts/check.sh --scope docs,mac` 与随后的 `--scope mac` 已通过。构建号变更后的完整打包含在这次安装里，退出码为 0。这次没有跑完整 `scripts/check.sh`。新 App 与两个随包网关都从 `/Applications/手机工位.app` 运行。网关为 ready，模式 local，本地在线，远程已验证。替换后无线 adb 仍列出 PGT-AN20，没有执行 `adb kill-server`。音频组件没有重装，原 Core Audio 驱动进程仍是 2026-12-09 启动的。构建清单里的 Android 78 安装包摘要是 `6446d45fb636e5dccb868cacd122ec407b3ef07d65f40199cec88e316186a858`，大小 5,767,704 字节，`deployed` 为 false，没有装到手机。中继 6 未改。文件、照片、应用和清理页没有在这次安装中点击验收。构建清单保持 `deployed: false`，本机安装记于 `build/.phone-station/deployments/mac-71/`。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-mac-71-页面结果保留)
+
 ## 2026-12-11 Mac 68 屏幕页
 
 从 `main` 工作区（基线 `427145e`，含未提交修改）构建并安装 Mac 0.1.0 (68)。当时 `/Applications` 里的 Mac 67 已是另一份构建，所以先把 `CFBundleVersion` 从 67 改为 68，再执行 `scripts/build-mac-app.sh`。安装包大小 36,924,297 字节，整包摘要 `e7cd18b9ccfceffe622f5e5f5d57c06c467baf275201f77af4348a78a54c74fa` 与构建清单一致，严格深层签名验证通过。旧 Mac 67 归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261211-124611-03d8cdef.zip`，归档前整包摘要与 Mac 67 的发布记录一致。
@@ -96,7 +206,7 @@ Mac 0.1.0 (49) 已从 main 未提交工作区构建并替换安装，最低系�
 
 Mac 0.1.0 (48) 已从 main 未提交工作区构建并替换安装，最低系统版本是 14.0。旧 Mac 47 已校验归档到 `~/Library/Application Support/Phone Station/Backups/手机工位-20261211-020810-8a17f2fd.zip`。安装目录整包摘要 `06568f6aefb70e5793d658fb0c049efb7c3f67df2cb115a37e6910cdf336e9c4` 与构建清单一致，深层严格签名通过。构建清单保持 `deployed: false`，部署回执单独记录。App 与网关都从 `/Applications/手机工位.app` 运行。第一次启动没有窗口；再次打开后，系统事件看到一个标题为「手机工位」的窗口。
 
-替换后原无线 adb 会话呈 offline。执行 `adb kill-server`，再运行已安装包的 `connect.sh`，无线连接恢复为 PGT-AN20。网关只读状态为 ready，本地与远程都在线，远程已验证。只读 `device_status` 返回型号 PGT-AN20、应用 76。手机 `base.apk` 摘要仍是 `32806741a2cd91e35fde39be4cfffb5040a80c3c176ba2a9f3a76b626d9a41d0`。这次构建放进 Mac 包和 `build/adb-keep.apk` 的 APK 摘要是 `006d1ecc4f9e3dec9e15d3876288fffe1241aee01dad29fb66c3a4d72c5ae4a7`，没有安装到手机。音频组件没有重装，原 Core Audio 驱动进程仍在。公网中继未改。源码提交 `bf5658a2b775e3e21612e4098c9d351ac79199b2`，工作区仍有未提交修改，未推送。这次没有跑完整 `scripts/check.sh`；`scripts/build-mac-app.sh` 退出码为 0。菜单栏鼠标点击、页面点击、VoiceOver 与硬件 Esc 尚未验收。回执位于 `build/.phone-station/deployments/mac-48/`。边界见 [Mac 48 安装](history/validation.md#2026-12-11-mac-48-工作台外壳)。
+替换后原无线 adb 会话呈 offline。执行 `adb kill-server`，再运行已安装包的 `connect.sh`，无线连接恢复为 PGT-AN20。网关只读状态为 ready，本地与远程都在线，远程已验证。只读 `device_status` 返回型号 PGT-AN20、应用 76。手机 `base.apk` 摘要仍是 `32806741a2cd91e35fde39be4cfffb5040a80c3c176ba2a9f3a76b626d9a41d0`。这次构建放进 Mac 包和 `build/phone-app.apk` 的 APK 摘要是 `006d1ecc4f9e3dec9e15d3876288fffe1241aee01dad29fb66c3a4d72c5ae4a7`，没有安装到手机。音频组件没有重装，原 Core Audio 驱动进程仍在。公网中继未改。源码提交 `bf5658a2b775e3e21612e4098c9d351ac79199b2`，工作区仍有未提交修改，未推送。这次没有跑完整 `scripts/check.sh`；`scripts/build-mac-app.sh` 退出码为 0。菜单栏鼠标点击、页面点击、VoiceOver 与硬件 Esc 尚未验收。回执位于 `build/.phone-station/deployments/mac-48/`。边界见 [Mac 48 安装](history/validation.md#2026-12-11-mac-48-工作台外壳)。
 
 ## 2026-12-08 手机麦克风完善（Mac 47 / Android 76 / 组件 2）
 
@@ -159,11 +269,11 @@ Android 72 与 Mac 0.1.0 (37) 从 main 未提交工作区重新构建并已保�
 
 | 组件 | 当前源码目标 | 状态与证据 |
 |---|---|---|
-| Android | 72 | 2026-10-18 保留数据装上的仍是摘要 `b0c76783650ce7efd850c26a4439cd5ce02f77c924c4b6315c72b0bc094fc93c`，5632392 字节。版本名仍是 72。Mac 包里的 `phone-app.apk` 仍是这一份。后来的电脑构建改写了 `build/adb-keep.apk`，没有安装。见[健康事件与本机验收](history/validation.md#2026-10-18-健康事件设置入口与本机验收) |
+| Android | 72 | 2026-10-18 保留数据装上的仍是摘要 `b0c76783650ce7efd850c26a4439cd5ce02f77c924c4b6315c72b0bc094fc93c`，5632392 字节。版本名仍是 72。Mac 包里的 `phone-app.apk` 仍是这一份。后来的电脑构建改写了 `build/phone-app.apk`，没有安装。见[健康事件与本机验收](history/validation.md#2026-10-18-健康事件设置入口与本机验收) |
 | Mac / 本机网关 | 0.1.0 (37) | 2026-10-17 已换成这次构建，版本名仍是 0.1.0 (37)，临时签名。18765 上的进程是应用包里的 `phone-relay-gateway`，摘要 `a0d75d57fd3322d4f484c536206ac08b23a44ee7af9c54e6d060639e310cc495`。2026-10-18 再次备份并替换后，包里的 `phone-app.apk` 摘要是 `b0c76783650ce7efd850c26a4439cd5ce02f77c924c4b6315c72b0bc094fc93c`，与手机一致。此前包内摘要是 `80cfb9b92905d5799f72dd4e148d03c474060a23a5114846772284b7b945656c`。这台 Mac 已在中继 6 注册。见[对齐手机包](history/validation.md#2026-10-18-菜单栏包与手机包对齐) |
 | 公网中继 | 6 | 2026-10-17 已切换。新状态目录只有注册表，旧目录已归档且没有删除。程序 SHA-256 `5d2685e00fd710aae5da6c6d74b5cff0ba6284462967f947e13823a3689b8849`。源码仍在 `ee4efaa` 之上，没有提交 |
 
-上一轮部署记录为 Android 68、Mac 30、中继 4，本轮切换前实测已安装 Mac 31，并保留其完整备份。Android 安装与自动恢复结果见 [68 版记录](history/adb-keep.md#68-版常驻通知分层)，新版通知视觉与点击仍待验收；Mac 当时已核对签名、安装目录摘要与运行进程，两条连接保留；中继 4 当时已核对运行摘要、持久目录、TLS 和请求隔离。
+上一轮部署记录为 Android 68、Mac 30、中继 4，本轮切换前实测已安装 Mac 31，并保留其完整备份。Android 安装与自动恢复结果见 [68 版记录](history/android.md#68-版常驻通知分层)，新版通知视觉与点击仍待验收；Mac 当时已核对签名、安装目录摘要与运行进程，两条连接保留；中继 4 当时已核对运行摘要、持久目录、TLS 和请求隔离。
 
 上一轮功能开关、界面与安全改动在 main 集中维护；实际安装来自当时的工作区构建，保留原回执中的 dirtyWorkingTree 事实。总开关与功能选择的规则见 [功能开关](features.md)，实际部署与验证边界见 [功能开关验收](history/features.md)；已有安全边界的验收见 [安全验证记录](history/security.md)。上一轮中继 4 构建与当时现网字节相同。最新 Android 首页与 MCP 页面整理、安装摘要和自动恢复结果见 [界面验收](history/design.md)。本轮三端更新与随包 APK 核对见下方部署验收；早期版本记录不代替本轮验证。
 
@@ -307,7 +417,7 @@ lib/android/build.sh
 中继发布包在 `build/.phone-station/relay/linux-amd64/`，包含程序与 `manifest.json`。完整 Mac 构建也自动生成 `build/.phone-station/android-manifest.json` 和 `mac-manifest.json`。回执标明源码提交、工作区是否有未提交改动、三端源码版本、产物大小和摘要，默认 `deployed: false`。按用户授权部署未提交工作区时，清单如实保留 `dirtyWorkingTree: true`，Git 提交与推送需另有明确要求。只构建 Android 或需要重新核对本地产物时也可用下面的内部工具生成回执，不会连接设备：
 
 ```sh
-python3 lib/release_manifest.py android build/adb-keep.apk build/.phone-station/android-manifest.json
+python3 lib/release_manifest.py android build/phone-app.apk build/.phone-station/android-manifest.json
 python3 lib/release_manifest.py mac 'build/.phone-station/手机工位.app' build/.phone-station/mac-manifest.json
 ```
 

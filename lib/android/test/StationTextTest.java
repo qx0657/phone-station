@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +18,7 @@ final class StationTextTest {
         boolean[] english = {true};
         StationText.install(catalog, () -> english[0]);
         check("Settings".equals(StationText.translate("设置")), "English settings");
+        check("Stops in 24 s".equals(StationText.translate("24 秒后自动停止")), "find phone countdown uses the selected language");
         check("Selected 2 apps".equals(StationText.translate("已选 2 个应用")), "dynamic app count");
         check("Remote Connecting".equals(StationText.translate("远程连接中")), "overlapping phrases require complete coverage and spaces");
         check("Remote disconnected".equals(StationText.translate("远程未连接")), "compound statuses are readable");

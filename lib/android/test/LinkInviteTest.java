@@ -1,13 +1,13 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
-import dev.phonestation.adbkeep.link.LinkAuth;
-import dev.phonestation.adbkeep.link.LinkInvite;
-import dev.phonestation.adbkeep.link.LinkQr;
-import dev.phonestation.adbkeep.link.LinkSafety;
-import dev.phonestation.adbkeep.link.LocalLink;
+import dev.phonestation.link.LinkAuth;
+import dev.phonestation.link.LinkInvite;
+import dev.phonestation.link.LinkQr;
+import dev.phonestation.link.LinkSafety;
+import dev.phonestation.link.LocalLink;
 
 import java.net.HttpURLConnection;
 import java.net.URL;

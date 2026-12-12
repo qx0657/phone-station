@@ -1,7 +1,7 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
-import dev.phonestation.adbkeep.link.LinkReceipts;
-import dev.phonestation.adbkeep.link.LocalLink;
+import dev.phonestation.link.LinkReceipts;
+import dev.phonestation.link.LocalLink;
 
 import java.lang.reflect.Proxy;
 import java.net.Socket;

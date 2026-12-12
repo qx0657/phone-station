@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,7 +45,7 @@ final class McpProtocolTest {
         expect("complete".equals(listResult.get("resultType").string()));
         expect(listResult.get("ttlMs").longValue() == 300000);
         expect("private".equals(listResult.get("cacheScope").string()));
-        expect(listResult.get("tools").array().size() == 34);
+        expect(listResult.get("tools").array().size() == 35);
         for (Json tool : listResult.get("tools").array()) {
             String name = tool.get("name").string();
             expect(!name.startsWith("station_"));

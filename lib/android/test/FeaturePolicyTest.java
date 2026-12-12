@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -19,6 +19,8 @@ public final class FeaturePolicyTest {
             check(!FeaturePolicy.allows(true, disabled, tool), "child must deny " + tool);
         }
         selections.put("alerts", false);
+        check(FeaturePolicy.allows(true, selections, "station_find_phone"), "find phone ignores the computer-alert switch");
+        check(!FeaturePolicy.allows(false, selections, "station_find_phone"), "master still blocks find phone");
         check(FeaturePolicy.allows(true, selections, "station_notification_poll"), "directions are independent");
         selections.put("notifications", false);
         selections.put("alerts", true);

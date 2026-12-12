@@ -296,13 +296,13 @@ esac
                     "sleep": "exit 0",
                     "timeout": 'shift; exec "$@"',
                     "pidof": f"echo {pid}",
-                    "dumpsys": ("case $2 in services) echo '* ServiceRecord{1 u0 dev.phonestation.adbkeep/.FileMcpService c:com.android.shell}'; "
+                    "dumpsys": ("case $2 in services) echo '* ServiceRecord{1 u0 dev.phonestation/.FileMcpService c:com.android.shell}'; "
                                 "echo 'isForeground=true';; *) " + f"echo 'installRecoveryPid={pid}'; "
                                 f"echo 'installRecoveryService={str(not rejected).lower()}'; "
                                 f"echo 'installRecoveryActivity={str(open_app and not rejected).lower()}';; esac"),
                     "am": (f'echo "$*" >> "{root}/am-calls"\n' +
                            ("echo 'Error: denied'; exit 1" if rejected else
-                            "case $1 in start) echo 'Status: ok'; echo 'Activity: dev.phonestation.adbkeep/.MainActivity';; *) echo 'Starting service';; esac")),
+                            "case $1 in start) echo 'Status: ok'; echo 'Activity: dev.phonestation/.MainActivity';; *) echo 'Starting service';; esac")),
                 }
                 for name, body in tools.items():
                     file = root / name

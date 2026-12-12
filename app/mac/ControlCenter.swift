@@ -3,6 +3,7 @@ import SwiftUI
 /// One layer of menu-bar controls. Deeper work opens the main window.
 struct ControlCenter: View {
     @ObservedObject var station: Station
+    @ObservedObject var quickCommands: QuickCommandPopover
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,11 +30,12 @@ struct ControlCenter: View {
                 ControlTile(title: "亮屏", symbol: "sun.max", active: station.stayAwakeOn, enabled: station.canStayAwake) {
                     station.setStayAwake(!station.stayAwakeOn)
                 }
-                ControlTile(title: "麦克风", symbol: station.microphone.status == .receiving ? "mic.fill" : "mic",
-                            active: station.microphone.status == .receiving) {
-                    station.showWorkspace(.peripherals)
+                ControlTile(title: "Shell", symbol: "terminal", enabled: station.commands.canOpenShell,
+                            help: station.commands.shellDetail, helpArgument: station.commands.shellTerminalName) {
+                    station.commands.openDeviceShell()
                 }
             }
+            commandStrip
             OngoingTaskList(station: station, queue: station.transfers)
             if !station.files.recentFiles.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -48,11 +50,11 @@ struct ControlCenter: View {
             Text(StationL10n.text("拖文件到这里发送到手机"))
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Button(StationL10n.text("打开手机工位")) { station.showWorkspace(.overview) }.buttonStyle(.borderless)
-                Spacer()
-                Button(StationL10n.text("设置")) { station.showSettings(.settingsGeneral) }.buttonStyle(.borderless)
-                Button(StationL10n.text("退出")) { station.quit() }.buttonStyle(.borderless)
+            HStack(spacing: 4) {
+                ControlTextButton(title: "打开手机工位") { station.showWorkspace(.overview) }
+                Spacer(minLength: 12)
+                ControlTextButton(title: "设置") { station.showSettings(.settingsGeneral) }
+                ControlTextButton(title: "退出") { station.quit() }
             }
             if let text = station.feedbackText {
                 StationRows.feedbackBanner(text, busy: station.feedback.activity != nil)
@@ -85,6 +87,52 @@ struct ControlCenter: View {
         }
     }
 
+    private var commandStrip: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            StationRows.groupDivider
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
+            ControlCenterCommandRow(title: StationL10n.text("快捷命令"), trailing: "chevron.right",
+                                    active: quickCommands.isShown, busy: station.commands.runningCommandID != nil) {
+                quickCommands.show(station: station)
+            }
+            .background { QuickCommandAnchor(menu: quickCommands).allowsHitTesting(false) }
+            .onHover { inside in
+                if inside { quickCommands.show(station: station) }
+                else { quickCommands.scheduleDismissal() }
+            }
+            if let output = station.commands.commandOutput {
+                quickOutput(output)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func quickOutput(_ output: CommandOutput) -> some View {
+        let lines = output.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(output.name).font(.caption).lineLimit(1)
+                Spacer(minLength: 8)
+                Button(StationL10n.text("复制")) { station.commands.copyOutput() }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
+            Text(lines.prefix(3).joined(separator: "\n"))
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if lines.count > 3 {
+                Button(StationL10n.text("在窗口中查看")) { station.showWorkspace(.commands) }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
     private func recentThumb(_ file: URL) -> some View {
         let image = station.files.recentThumbnails[file.path]
         return ZStack {
@@ -105,7 +153,201 @@ struct ControlCenter: View {
     }
 }
 
-/// Menu-bar ongoing rows stay limited to recording, microphone capture, and transfers.
+private struct ControlCenterCommandRow: View {
+    var title: String
+    var trailing: String? = nil
+    var active = false
+    var busy = false
+    var enabled = true
+    var action: () -> Void
+    @StationViewState private var hovering = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .stationFont(size: 13, weight: .medium)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if busy {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+                if let trailing {
+                    Image(systemName: trailing)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(StationPalette.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeStyle())
+        .focused($focused)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(active || (enabled && hovering) ? StationChrome.controlHoverAlpha : 0))
+                .animation(.easeOut(duration: 0.12), value: active || (enabled && hovering))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
+        .onHover { hovering = $0 }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.55)
+    }
+}
+
+private struct QuickCommandList: View {
+    @ObservedObject var station: Station
+    var onRun: (SavedAdbCommand) -> Void
+
+    var body: some View {
+        let maxHeight: CGFloat = 280
+        let width = min(360, 208 * max(1, station.appearance.textFactor))
+        ViewThatFits(in: .vertical) {
+            rows.fixedSize(horizontal: false, vertical: true)
+            ScrollView { rows }.frame(height: maxHeight)
+        }
+        .frame(width: width)
+        .frame(maxHeight: maxHeight)
+        .background(StationPalette.background)
+        .environment(\.stationTextFactor, station.appearance.textFactor)
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if station.commands.commands.isEmpty {
+                Text(StationL10n.text("还没有保存的命令。"))
+                    .stationFont(size: 13)
+                    .foregroundStyle(StationPalette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            } else {
+                ForEach(station.commands.commands) { command in
+                    let reason = station.commands.disabledReason(for: command)
+                    ControlCenterCommandRow(title: command.name, enabled: reason == nil) { onRun(command) }
+                        .help(reason.map { StationL10n.text($0) } ?? command.arguments)
+                }
+            }
+        }
+        .padding(6)
+    }
+}
+
+private struct ControlTextButton: View {
+    var title: String
+    var action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Text(StationL10n.text(title))
+                .stationFont(size: 13)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeStyle())
+        .focused($focused)
+        .background {
+            HoverWash(radius: 8, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct QuickCommandAnchor: NSViewRepresentable {
+    var menu: QuickCommandPopover
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        menu.anchor = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+@MainActor
+final class QuickCommandPopover: NSObject, ObservableObject, NSPopoverDelegate {
+    @Published private(set) var isShown = false
+    fileprivate weak var anchor: NSView?
+    private let popover = NSPopover()
+    private var dismissal: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        popover.animates = false
+        popover.behavior = .applicationDefined
+        popover.delegate = self
+    }
+
+    func show(station: Station) {
+        dismissal?.cancel()
+        guard !isShown, let anchor, anchor.window?.isVisible == true else { return }
+        let list = QuickCommandList(station: station) { [weak self] command in
+            self?.dismiss()
+            station.commands.run(command)
+        }
+        .onHover { [weak self] inside in
+            if inside { self?.dismissal?.cancel() }
+            else { self?.scheduleDismissal() }
+        }
+        let host = NSHostingController(rootView: list)
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+        isShown = popover.isShown
+    }
+
+    func scheduleDismissal() {
+        dismissal?.cancel()
+        guard isShown else { return }
+        // Leave time to cross from the row to the submenu.
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            let pointer = NSEvent.mouseLocation
+            if !self.contains(pointer), !self.anchorContains(pointer) { self.dismiss() }
+        }
+    }
+
+    func contains(_ point: NSPoint) -> Bool {
+        isShown && popover.contentViewController?.view.window?.frame.contains(point) == true
+    }
+
+    func anchorContains(_ point: NSPoint) -> Bool {
+        guard let anchor, let window = anchor.window else { return false }
+        return window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).contains(point)
+    }
+
+    @discardableResult
+    func dismiss() -> Bool {
+        guard isShown else { return false }
+        popover.performClose(nil)
+        return true
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        dismissal?.cancel()
+        dismissal = nil
+        isShown = false
+    }
+}
+
+/// The same stop actions remain available while the user is on another page.
 struct OngoingTaskList: View {
     @ObservedObject var station: Station
     @ObservedObject var queue: TransferQueue
@@ -121,7 +363,7 @@ struct OngoingTaskList: View {
     }
 
     var body: some View {
-        if station.screen.isRecording || station.microphone.status == .receiving || !activeTransfers.isEmpty || (includesRinging && station.remoteControls.findingPhone) || embeddedAway {
+        if station.screen.isRecording || station.microphone.status == .receiving || station.camera.state != .idle || !activeTransfers.isEmpty || (includesRinging && station.remoteControls.findingPhone) || embeddedAway {
             VStack(alignment: .leading, spacing: 6) {
                 Text(StationL10n.text("正在进行")).font(.headline).accessibilityAddTraits(.isHeader)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -144,6 +386,10 @@ struct OngoingTaskList: View {
                         }
                         if station.microphone.status == .receiving {
                             labeledRow("麦克风正在使用", symbol: "mic.fill") { station.microphone.stop() }
+                        }
+                        if station.camera.state != .idle {
+                            labeledRow("摄像头正在使用", symbol: "web.camera.fill") { station.camera.stop() }
+                                .disabled(station.camera.state == .stopping)
                         }
                         if includesRinging && station.remoteControls.findingPhone {
                             labeledRow("正在响铃", symbol: "bell.fill") { station.remoteControls.setFindPhone(false) }

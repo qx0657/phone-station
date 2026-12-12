@@ -156,8 +156,8 @@ title=$1
 text=$2
 agent=${3-}
 sound=${4-}
-set -- am broadcast -f 0x10000000 -n dev.phonestation.adbkeep/.AlertReceiver \
-  -a dev.phonestation.adbkeep.ALERT \
+set -- am broadcast -f 0x10000000 -n dev.phonestation/.AlertReceiver \
+  -a dev.phonestation.ALERT \
   --es title "$title" --es text "$text" --es agent "$agent"
 if [ -n "$sound" ]; then
   set -- "$@" --es sound "$sound"
@@ -264,8 +264,8 @@ post_notice() {
     fi
     return 0
   fi
-  result=$(am broadcast -n dev.phonestation.adbkeep/.AlertReceiver \
-    -a dev.phonestation.adbkeep.ALERT \
+  result=$(am broadcast -n dev.phonestation/.AlertReceiver \
+    -a dev.phonestation.ALERT \
     --es title "$title" --es text "$text" --es mode "$mode" --es agent "$agent" 2>&1 | tr -d "\r") || true
   case $result in
     *"Broadcast completed: result=1"*)
@@ -333,8 +333,8 @@ post_notice() {
     fi
     return 0
   fi
-  result=$(am broadcast -n dev.phonestation.adbkeep/.AlertReceiver \
-    -a dev.phonestation.adbkeep.ALERT \
+  result=$(am broadcast -n dev.phonestation/.AlertReceiver \
+    -a dev.phonestation.ALERT \
     --es title "$title" --es text "$text" --es mode "$mode" --es agent "$agent" 2>&1 | tr -d "\r") || true
   case $result in
     *"Broadcast completed: result=1"*)

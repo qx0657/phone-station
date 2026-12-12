@@ -35,7 +35,7 @@ struct WorkstationConnection {
     }
 }
 
-struct WorkstationReadRoute: Equatable {
+struct WorkstationReadRoute: Hashable {
     let available: Bool
     let endpoint: String
     let token: String

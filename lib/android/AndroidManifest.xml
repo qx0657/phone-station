@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.phonestation.adbkeep"
-    android:versionCode="77"
-    android:versionName="77">
+    package="dev.phonestation"
+    android:versionCode="83"
+    android:versionName="83">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -18,12 +18,17 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
 
     <queries>
         <intent>
@@ -67,6 +72,7 @@
             android:exported="false"
             android:theme="@style/Theme.PhoneStation" />
 
+        <activity android:name=".AppGroupActivity" android:exported="true" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".FeaturesActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".SettingsActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".ConnectionActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
@@ -195,25 +201,25 @@
 
         <provider
             android:name=".SharedFileProvider"
-            android:authorities="dev.phonestation.adbkeep.file"
+            android:authorities="dev.phonestation.file"
             android:exported="false"
             android:grantUriPermissions="true" />
 
         <provider
             android:name=".PairPhotoProvider"
-            android:authorities="dev.phonestation.adbkeep.pairphoto"
+            android:authorities="dev.phonestation.pairphoto"
             android:exported="false"
             android:grantUriPermissions="true" />
 
         <provider
             android:name=".MicrophoneProvider"
-            android:authorities="dev.phonestation.adbkeep.microphone"
+            android:authorities="dev.phonestation.microphone"
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="dev.phonestation.adbkeep.shizuku"
+            android:authorities="dev.phonestation.shizuku"
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
@@ -223,7 +229,7 @@
             android:permission="android.permission.DUMP"
             android:exported="true">
             <intent-filter>
-                <action android:name="dev.phonestation.adbkeep.ALERT" />
+                <action android:name="dev.phonestation.ALERT" />
             </intent-filter>
         </receiver>
 
@@ -232,7 +238,7 @@
             android:permission="android.permission.DUMP"
             android:exported="true">
             <intent-filter>
-                <action android:name="dev.phonestation.adbkeep.MCP" />
+                <action android:name="dev.phonestation.MCP" />
             </intent-filter>
         </receiver>
 
@@ -241,7 +247,7 @@
             android:permission="android.permission.DUMP"
             android:exported="true">
             <intent-filter>
-                <action android:name="dev.phonestation.adbkeep.STAY_AWAKE" />
+                <action android:name="dev.phonestation.STAY_AWAKE" />
             </intent-filter>
         </receiver>
 
@@ -250,7 +256,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="dev.phonestation.adbkeep.PHONE_RELAY" />
+                <action android:name="dev.phonestation.PHONE_RELAY" />
             </intent-filter>
         </receiver>
     </application>

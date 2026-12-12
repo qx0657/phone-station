@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 final class McpStatusTest {
     private static void expect(boolean value, String message) {

@@ -8,7 +8,7 @@ source "$DIR/../lib/common.sh"
 GATEWAY_PORT=18765
 LOCAL_PORT=18766
 REMOTE_PORT=8765
-PKG=dev.phonestation.adbkeep
+PKG=dev.phonestation
 GATEWAY_BIN=""
 
 # A wireless transport can remain listed while shell commands stop responding.

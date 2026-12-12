@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 final class ClipboardStateTest {
     private static final class Access implements ClipboardState.Access {

@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 final class AlertSenderTest {
     public static void main(String[] args) {

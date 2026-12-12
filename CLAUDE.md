@@ -16,7 +16,7 @@
 | 安装/卸下全局会话提醒 | [.agents/skills/agent-notify/SKILL.md](.agents/skills/agent-notify/SKILL.md)，事件见 [docs/notify.md](docs/notify.md) |
 | 图库截图的信息价值与去重 | [.agents/skills/screenshot-cleanup/SKILL.md](.agents/skills/screenshot-cleanup/SKILL.md) |
 | 界面、页面组织、交互与文案 | [DESIGN.md 开发约束](DESIGN.md#开发约束)、[功能语义](docs/features.md)、[界面改动验收](docs/validation.md#界面改动验收) |
-| Mac 构建与进程、Android 权限与无线调试保持 | [docs/mac-app.md](docs/mac-app.md)、[docs/adb-keep.md](docs/adb-keep.md) |
+| Mac 构建与进程、Android 权限与无线调试保持 | [docs/mac-app.md](docs/mac-app.md)、[docs/android.md](docs/android.md) |
 | 中继服务端、协议与持久恢复 | [server/relay/README.md](server/relay/README.md)、[docs/history/relay-contract.md](docs/history/relay-contract.md) |
 | 状态异常、任务中断、版本与发布 | [docs/troubleshooting.md](docs/troubleshooting.md)、[docs/releases.md](docs/releases.md) |
 | 统一本机检查与验证边界 | [docs/validation.md](docs/validation.md) |

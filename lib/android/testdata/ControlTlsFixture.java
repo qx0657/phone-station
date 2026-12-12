@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 /** Launched only against the Python test's loopback TLS relay and generated test certificate. */
 public final class ControlTlsFixture {

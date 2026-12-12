@@ -1,4 +1,4 @@
-package dev.phonestation.adbkeep;
+package dev.phonestation;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,16 +17,24 @@ final class AppCatalogTest {
             List<String> requested = new ArrayList<>();
             List<String> removed = new ArrayList<>();
             List<String> enabled = new ArrayList<>();
+            List<String> pinned = new ArrayList<>();
             AppCatalog.source = new AppCatalog.Source() {
-                public List<AppCatalog.Row> list() {
+                public List<AppCatalog.Row> list(boolean icons, List<String> packages) {
                     return List.of(
-                            new AppCatalog.Row("com.example.app", "示例", false, 12, -1, null),
-                            new AppCatalog.Row("android", "系统", true, 40, 1_700_000_000_000L, "aWNvbg=="));
+                            new AppCatalog.Row("com.example.app", "示例", false, 12, -1, null, true),
+                            new AppCatalog.Row("android", "系统", true, 40, 1_700_000_000_000L, "aWNvbg==", true));
+                }
+                public String pin(String title, List<String> packages) {
+                    pinned.add(title + ":" + packages.size());
+                    return pinned.size() == 1 ? "requested" : "updated";
                 }
                 public void requestUninstall(String packageName) { requested.add(packageName); }
                 public void uninstall(String packageName) { removed.add(packageName); }
                 public void setEnabled(String packageName, boolean on) { enabled.add(packageName + ":" + on); }
             };
+            Json page = AppCatalog.list("none", List.of(), 0, 1);
+            expect(page.get("hasMore").boolValue() && page.get("apps").array().size() == 1, "paged list");
+            expect(AppCatalog.list("all", List.of("com.example.app"), 0, 5).get("count").longValue() == 1, "only requested icon");
             Json listed = AppCatalog.list();
             expect(listed.get("apps").array().size() == 2, "two apps");
             Json user = listed.get("apps").array().get(0);
@@ -51,6 +59,13 @@ final class AppCatalogTest {
             expect(enabled.get(0).equals("com.example.app:false") && disabled.get("id").string().matches("[0-9a-f]{32}"), "disable receipt");
             mustThrow(() -> AppCatalog.setEnabled("android", false, "enhanced", true), "系统应用只读");
             mustThrow(() -> AppCatalog.uninstall("com.missing.app", "standard", true), "没有这个应用");
+            mustThrow(() -> AppCatalog.pin("  ", List.of("com.example.app")), "分组需要名称");
+            mustThrow(() -> AppCatalog.pin("工具", List.of()), "分组需要名称");
+            mustThrow(() -> AppCatalog.pin("工具", List.of("bad package")), "应用名无效");
+            Json pinFirst = AppCatalog.pin(" 常用工具 ", List.of("com.example.app"));
+            expect("requested".equals(pinFirst.get("state").string()) && pinned.get(0).equals("常用工具:1"), "first pin requested");
+            Json pinSecond = AppCatalog.pin("常用工具", List.of("com.example.app"));
+            expect("updated".equals(pinSecond.get("state").string()), "second pin updated");
             System.out.println("AppCatalogTest ok");
         } finally {
             AppCatalog.source = previous;
