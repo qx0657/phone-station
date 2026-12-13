@@ -18,8 +18,8 @@ extension Station {
         return object
     }
 
-    func libraryStat(_ route: WorkstationReadRoute, path: String) async throws -> (version: String, size: Int64, modified: Int64) {
-        let reply = try await libraryCall(route, "files_stat", ["path": path])
+    func libraryStat(_ route: WorkstationReadRoute, path: String, timeout: TimeInterval = 45) async throws -> (version: String, size: Int64, modified: Int64) {
+        let reply = try await libraryCall(route, "files_stat", ["path": path], timeout: timeout)
         guard reply["path"] as? String == path, let version = reply["targetVersion"] as? String, !version.isEmpty,
               let size = reply["size"] as? NSNumber, let time = reply["mtime"] as? NSNumber else {
             throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。")

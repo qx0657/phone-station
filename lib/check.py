@@ -56,11 +56,15 @@ MAC_TESTS = {
     "PhotoThumbCache": ["PhotoThumbCache"],
     "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
+    "FolderOpen": ["LibraryStore", "FolderOpen"],
+    "FolderCache": ["FolderCache"],
+    "FileDrop": ["FileShare", "FileDrop"],
+    "PhoneVolume": ["FileShare", "FileDrop", "PhoneVolume"],
     "MtAccess": ["MtAccess"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
-QUIET_MAC_TESTS = {"MicrophoneSession"}
+QUIET_MAC_TESTS = {"MicrophoneSession", "PhoneVolume", "FolderOpen"}
 
 
 class CheckFailure(RuntimeError):

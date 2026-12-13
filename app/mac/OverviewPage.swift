@@ -245,7 +245,7 @@ struct TransferList: View {
                 ForEach(queue.items) { item in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).lineLimit(1).truncationMode(.middle)
+                            Text(item.displayName).lineLimit(1).truncationMode(.middle)
                             Text(detail(item))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)

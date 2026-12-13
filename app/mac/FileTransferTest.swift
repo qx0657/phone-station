@@ -3,13 +3,15 @@ import Foundation
 private final class SharePullStub: URLProtocol {
     static var request: URLRequest?
     static var body = Data()
+    static var status = 200
+    static var contentLength: String?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.request = request
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-            "Content-Type": "application/octet-stream"
-        ])!
+        var headers = ["Content-Type": "application/octet-stream"]
+        if let contentLength = Self.contentLength { headers["Content-Length"] = contentLength }
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.body)
         client?.urlProtocolDidFinishLoading(self)
@@ -56,6 +58,25 @@ enum FileTransferTest {
         precondition(SharePullStub.request?.value(forHTTPHeaderField: "Phone-Station-Path") == path)
         let photo = try await PhotoOriginal.pull(path: path, size: Int64(wide), endpoint: endpoint, token: "t", session: session)
         precondition(photo == file)
+
+        // A stale directory size is not a failed read when the body is complete.
+        SharePullStub.body = Data("jpeg".utf8)
+        SharePullStub.contentLength = "4"
+        let stale = try await FileTransfer.pull(path: path, size: 99, endpoint: endpoint, token: "t", session: session)
+        precondition(stale == Data("jpeg".utf8))
+
+        // A body shorter than the stated length is still incomplete.
+        SharePullStub.body = Data("no".utf8)
+        SharePullStub.contentLength = "4"
+        do {
+            _ = try await FileTransfer.pull(path: path, size: 4, endpoint: endpoint, token: "t", session: session)
+            fatalError("short read was accepted")
+        } catch let error as FileTransfer.Failure {
+            precondition(error == .incomplete)
+            precondition(error.localizedDescription == "文件已变化或读取不完整，请刷新后再试。")
+        }
+        SharePullStub.contentLength = nil
+        SharePullStub.body = Data()
 
         var offsets: [Int] = []
         var seen: [Int] = []

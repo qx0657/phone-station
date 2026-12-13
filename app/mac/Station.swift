@@ -15,6 +15,7 @@ final class Station: ObservableObject {
     let files: RecentFilesSession
     let transfers = TransferQueue()
     let phoneFiles = PhoneFilesModel()
+    let phoneVolume = PhoneVolumeController()
     let appGroups = AppGroups()
     lazy var aiProvider = AIProviderStore()
     @Published var aiSection: AISection = .model
@@ -208,6 +209,8 @@ final class Station: ObservableObject {
         remoteControls = RemoteControlsSession(feedback: feedback)
         wire()
         bindPage()
+        phoneVolume.attach(self)
+        transfers.onFinished = { [weak self] item in self?.placeUploaded(item) }
     }
 
     func startLocalEvents() { localEvents.start() }
@@ -244,7 +247,7 @@ final class Station: ObservableObject {
             case .screen:
                 observe(screen); observe(files); observe(remoteControls); observe(microphone)
             case .files:
-                observe(files); observe(transfers)
+                observe(files); observe(transfers); observe(phoneVolume)
             case .apps:
                 observe(transfers)
             case .photos, .cleanup:
@@ -352,6 +355,54 @@ final class Station: ObservableObject {
         let id = transfers.enqueue(name: name, file: url, total: Int64(size), endpoint: endpoint, token: token)
         feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", dest)
         return id
+    }
+
+    /// A drag into the current folder uploads under an ASCII name, then moves to the real path.
+    func placeUploaded(_ item: TransferQueue.Item) {
+        guard item.state == .done, let destination = item.destination, item.name.hasPrefix("ps"),
+              let inbox = FileShare.phoneDownload(item.name) else { return }
+        Task { @MainActor in
+            let route = workstationReadRoute
+            guard route.available else { return }
+            do {
+                if (try? await libraryStat(route, path: destination)) != nil {
+                    await discardInbox(inbox, route: route)
+                    feedback.notice = StationL10n.format("“{0}”已在这个文件夹里，没有覆盖。", item.displayName)
+                    return
+                }
+                let stat = try await libraryStat(route, path: inbox, timeout: FolderOpen.mutationTimeout)
+                _ = try await libraryCall(route, "files_manage", [
+                    "action": "move", "path": inbox, "to": destination, "targetVersion": stat.version
+                ], timeout: FolderOpen.mutationTimeout)
+                library.phoneFilesChanged(route.cacheKey)
+                phoneFiles.noteChange()
+            } catch {
+                await discardInbox(inbox, route: route)
+                feedback.notice = StationL10n.text("没有送进这个文件夹，临时文件已移入回收站。")
+            }
+        }
+    }
+
+    /// Finder asks for the dropped file. The copy is checked against a fresh stat, not the list's size.
+    func exportDragged(_ item: PhoneDragItem) async throws -> URL {
+        let route = workstationReadRoute
+        guard route.available, !item.directory else { throw FileTransfer.Failure.refused }
+        let stat = try await libraryStat(route, path: item.path)
+        guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
+        let data = try await FileTransfer.pull(path: item.path, size: stat.size, endpoint: route.endpoint, token: route.token)
+        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("phonestation-drag-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(item.name)
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    private func discardInbox(_ path: String, route: WorkstationReadRoute) async {
+        guard (path as NSString).lastPathComponent.hasPrefix("ps") else { return }
+        guard let stat = try? await libraryStat(route, path: path, timeout: FolderOpen.mutationTimeout) else { return }
+        _ = try? await libraryCall(route, "trash_put", ["path": path, "targetVersion": stat.version], timeout: FolderOpen.mutationTimeout)
+        library.phoneFilesChanged(route.cacheKey)
     }
     func setStayAwake(_ on: Bool) { link.serial != nil ? link.setStayAwake(on) : remoteControls.setStayAwake(on) }
     func setTorch(_ on: Bool) { link.serial != nil || torch.isBeating ? torch.setTorch(on) : remoteControls.setTorch(on) }

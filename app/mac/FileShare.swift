@@ -52,9 +52,55 @@ enum FileShare {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue(path, forHTTPHeaderField: "Phone-Station-Path")
+        // URLSession drops non-ASCII header bytes, so a raw path stops at the first
+        // character such as 「来」 and the phone is asked to open a directory.
+        request.setValue(pathHeader(path), forHTTPHeaderField: "Phone-Station-Path")
         request.timeoutInterval = 30 * 60
         return request
+    }
+
+    /// Percent-encode every byte outside the ASCII set URLSession will transmit.
+    /// Slashes stay so the gateway can unescape a real path. `%` becomes `%25`.
+    static func pathHeader(_ path: String) -> String {
+        var encoded = ""
+        encoded.reserveCapacity(path.utf8.count)
+        for byte in path.utf8 {
+            if pathHeaderAllowed(byte) {
+                encoded.append(Character(UnicodeScalar(byte)))
+            } else {
+                encoded.append(String(format: "%%%02X", byte))
+            }
+        }
+        return encoded
+    }
+
+    static func pathFromHeader(_ header: String) -> String? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(header.utf8.count)
+        var index = header.startIndex
+        while index < header.endIndex {
+            if header[index] == "%" {
+                guard let start = header.index(index, offsetBy: 1, limitedBy: header.endIndex),
+                      let end = header.index(start, offsetBy: 2, limitedBy: header.endIndex),
+                      end <= header.endIndex, start < end,
+                      let value = UInt8(header[start..<end], radix: 16) else { return nil }
+                bytes.append(value)
+                index = end
+            } else {
+                guard let ascii = header[index].asciiValue else { return nil }
+                bytes.append(ascii)
+                index = header.index(after: index)
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    private static func pathHeaderAllowed(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "/") || byte == UInt8(ascii: "-") || byte == UInt8(ascii: ".")
+            || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "~")
+            || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
+            || (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
+            || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
     }
 
     static func shareText(_ name: String) -> Bool {

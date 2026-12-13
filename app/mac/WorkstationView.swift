@@ -42,7 +42,7 @@ struct WorkstationView: View {
         case .screen:
             ScreenWorkspace(station: station)
         case .files:
-            FilesWorkspace(station: station).id(station.workstationReadRoute)
+            FilesWorkspace(station: station)
         case .photos:
             PhotosPage(station: station).id(station.workstationReadRoute)
         case .apps:

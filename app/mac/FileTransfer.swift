@@ -2,7 +2,7 @@ import Foundation
 
 /// Phone-to-Mac file body. One GET on the existing share stream, including files larger than 8 MiB.
 enum FileTransfer {
-    enum Failure: Error, LocalizedError {
+    enum Failure: Error, Equatable, LocalizedError {
         case refused
         case incomplete
         var errorDescription: String? {
@@ -18,8 +18,13 @@ enum FileTransfer {
             throw Failure.refused
         }
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, Int64(data.count) == size else {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw Failure.incomplete
+        }
+        // The directory listing's size is only a hint. A complete body matches the
+        // response length even when that hint is stale. A short body still fails.
+        if let raw = http.value(forHTTPHeaderField: "Content-Length"), let expected = Int64(raw) {
+            guard Int64(data.count) == expected else { throw Failure.incomplete }
         }
         return data
     }

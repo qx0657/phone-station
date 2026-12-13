@@ -395,7 +395,7 @@ struct OngoingTaskList: View {
                             labeledRow("正在响铃", symbol: "bell.fill") { station.remoteControls.setFindPhone(false) }
                         }
                         ForEach(activeTransfers) { item in
-                            namedRow(item.name, symbol: "arrow.up.doc") { queue.cancel(item.id) }
+                            namedRow(item.displayName, symbol: "arrow.up.doc") { queue.cancel(item.id) }
                         }
                     }
                 }

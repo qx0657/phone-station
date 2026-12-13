@@ -103,6 +103,11 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         if statusItem != nil { syncWorkspace(true) }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        station.phoneVolume.prepareToQuit { sender.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         station.camera.stop()
         station.microphone.stop(synchronous: true)
