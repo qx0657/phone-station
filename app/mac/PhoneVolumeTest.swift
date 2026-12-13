@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 private final class MemoryVolume: PhoneVolumeStore {
@@ -49,7 +50,7 @@ private final class MemoryVolume: PhoneVolumeStore {
 
 @main
 enum PhoneVolumeTest {
-    static func main() async {
+    static func main() async throws {
         let store = MemoryVolume()
         let camera = "/storage/emulated/0/DCIM/Camera"
         store.dirs.insert("/storage/emulated/0/DCIM")
@@ -92,6 +93,70 @@ enum PhoneVolumeTest {
         precondition(options.headers["DAV"] == "1, 2")
         precondition(PhoneVolumeHandler.phonePath(web: "/Android/data") == nil)
         precondition(PhoneVolumeHandler.phonePath(web: "/") == "/storage/emulated/0")
+
+        let silent = SilentVolume()
+        let server = try PhoneVolumeServer(store: silent, timeout: 0.4)
+        defer { server.stop() }
+        let lockReply = exchange(port: server.port, method: "LOCK", path: "/DCIM/Camera/note.txt", timeout: 2)
+        precondition(lockReply.status == 200, "lock status \(lockReply.status)")
+        let started = Date()
+        let propfind = exchange(port: server.port, method: "PROPFIND", path: "/DCIM/Camera", timeout: 2)
+        let elapsed = Date().timeIntervalSince(started)
+        precondition(propfind.status == 503, "propfind status \(propfind.status) body \(propfind.text)")
+        precondition(propfind.text.contains("Content-Length"), "propfind was not a finished response")
+        precondition(elapsed < 1.5, "propfind waited \(elapsed)s")
+        let headReply = exchange(port: server.port, method: "HEAD", path: "/DCIM/Camera/wide.jpg", timeout: 2)
+        precondition(headReply.status == 503, "head status \(headReply.status)")
         print("PhoneVolumeTest ok")
     }
+
+    /// A raw socket. This test never mounts a volume and never calls FileManager.
+    private static func exchange(port: UInt16, method: String, path: String, timeout: TimeInterval) -> (status: Int, text: String) {
+        let done = DispatchSemaphore(value: 0)
+        var status = 0
+        var text = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            precondition(fd >= 0)
+            defer { close(fd) }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = port.bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            var wait = timeval(tv_sec: Int(timeout), tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            precondition(connected == 0)
+            let request = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nDepth: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            let sent = request.withCString { Darwin.send(fd, $0, strlen($0), 0) }
+            precondition(sent > 0)
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let count = recv(fd, &buffer, buffer.count, 0)
+            text = count > 0 ? String(bytes: buffer.prefix(count), encoding: .isoLatin1) ?? "" : ""
+            status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
+            done.signal()
+        }
+        precondition(done.wait(timeout: .now() + timeout + 0.5) == .success, "\(method) blocked the caller")
+        return (status, text)
+    }
+}
+
+/// The phone never answers. The server must still finish the HTTP response.
+private final class SilentVolume: PhoneVolumeStore {
+    private func stall() async throws -> Never {
+        try await Task.sleep(nanoseconds: 60_000_000_000)
+        throw CancellationError()
+    }
+    func children(of phonePath: String) async throws -> [PhoneVolumeEntry] { try await stall() }
+    func info(at phonePath: String) async throws -> PhoneVolumeEntry? { try await stall() }
+    func read(at phonePath: String, offset: Int64, length: Int) async throws -> Data { try await stall() }
+    func write(at phonePath: String, data: Data) async throws { try await stall() }
+    func remove(at phonePath: String) async throws { try await stall() }
+    func move(from: String, to: String) async throws { try await stall() }
+    func mkdir(at phonePath: String) async throws { try await stall() }
 }

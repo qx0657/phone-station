@@ -101,6 +101,7 @@ struct PhoneBrowser: View {
     @StationViewState private var sort = [KeyPathComparator(\PhoneEntry.name, comparator: .localizedStandard)]
     @StationViewState private var notice = ""
     @StationViewState private var busy = false
+    @StationViewState private var mutation: Task<Void, Never>?
     @StationViewState private var pending: PendingFile?
     @StationViewState private var trashTargets: [PhoneEntry] = []
     @StationViewState private var showQueue = false
@@ -215,7 +216,7 @@ struct PhoneBrowser: View {
             Button(StationL10n.text("移入回收站"), role: .destructive) {
                 let entries = trashTargets
                 trashTargets = []
-                perform { try await trash(entries) }
+                perform({ try await trash(entries) }, deadline: FolderOpen.mutationTimeout)
             }
         } message: {
             if trashTargets.count == 1, let name = trashTargets.first?.name {
@@ -422,7 +423,12 @@ struct PhoneBrowser: View {
                 Text(StationL10n.format("未完成：{0}", failed.joined(separator: "、")))
                     .font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
             } else if busy || slot.refreshing {
-                ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
+                    if busy {
+                        Button(StationL10n.text("取消")) { cancelMutation() }.controlSize(.small)
+                    }
+                }
             }
         }
         .font(.caption)
@@ -525,32 +531,42 @@ struct PhoneBrowser: View {
         let reader = station
         let endpoint = AdbDeviceStream.Endpoint.configured(ProcessInfo.processInfo.environment)
         let directory = FolderCache.supportDirectory
+        let budget = hasCache ? FolderOpen.shownCheckTimeout : 45
         let fetch: @MainActor () async throws -> [PhoneEntry] = {
-            let listed = try await PhoneDirectory.list(folder: folder, serial: session.device, endpoint: endpoint, page: { offset in
-                try await reader.libraryCall(session, "files_list", [
-                    "path": folder, "offset": offset, "limit": FileShare.browserPage
-                ], timeout: 120)
-            }, reveal: { shown in
-                Task { @MainActor in folders.reveal(folder, owner: owner, shown) }
-            })
-            try? FolderCache.save(directory: directory, device: device, path: folder, rows: listed.map(\.snapshot))
-            FolderCache.rememberDevice(device)
-            return listed
+            try await FolderOpen.within(budget) {
+                let listed = try await PhoneDirectory.list(folder: folder, serial: session.device, endpoint: endpoint, page: { offset in
+                    try await reader.libraryCall(session, "files_list", [
+                        "path": folder, "offset": offset, "limit": FileShare.browserPage
+                    ], timeout: budget)
+                }, reveal: { shown in
+                    Task { @MainActor in folders.reveal(folder, owner: owner, shown) }
+                })
+                try? FolderCache.save(directory: directory, device: device, path: folder, rows: listed.map(\.snapshot))
+                FolderCache.rememberDevice(device)
+                return listed
+            }
         }
         if force { folders.reload(folder, owner: owner, session: session, fetch: fetch) }
         else { folders.ensure(folder, owner: owner, session: session, fetch: fetch) }
     }
 
-    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+    private func perform(_ work: @escaping @MainActor () async throws -> Void, deadline: TimeInterval? = nil) {
         guard !busy, route.available else { return }
         busy = true
         notice = ""
-        Task { @MainActor in
-            defer { busy = false }
-            do { try await work() }
-            catch is CancellationError {}
+        let task = Task { @MainActor in
+            defer { busy = false; mutation = nil }
+            do {
+                if let deadline { try await FolderOpen.within(deadline) { try await work() } }
+                else { try await work() }
+            } catch is CancellationError {}
             catch { notice = StationL10n.text(error.localizedDescription) }
         }
+        mutation = task
+    }
+
+    private func cancelMutation() {
+        mutation?.cancel()
     }
 
     private func installExporter() {
@@ -584,7 +600,7 @@ struct PhoneBrowser: View {
             claimed.subtract(fresh)
             return
         }
-        perform {
+        perform({
             var failed: [String] = []
             for path in fresh {
                 let name = (path as NSString).lastPathComponent
@@ -592,10 +608,10 @@ struct PhoneBrowser: View {
                 if dest == path { continue }
                 if dest.hasPrefix(path + "/") { failed.append(name); continue }
                 do {
-                    let version = try await station.libraryStat(route, path: path).version
+                    let version = try await station.libraryStat(route, path: path, timeout: FolderOpen.mutationTimeout).version
                     _ = try await station.libraryCall(route, "files_manage", [
                         "action": "move", "path": path, "to": dest, "targetVersion": version
-                    ])
+                    ], timeout: FolderOpen.mutationTimeout)
                 } catch {
                     failed.append(name)
                 }
@@ -603,7 +619,7 @@ struct PhoneBrowser: View {
             claimed.subtract(fresh)
             changedFiles()
             if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
-        }
+        }, deadline: FolderOpen.mutationTimeout)
     }
 
     private func acceptURLs(_ urls: [URL], row: PhoneEntry?) -> Bool {
@@ -655,23 +671,12 @@ struct PhoneBrowser: View {
             previewImage(entry)
             return
         }
-        if let url = volumeURL(entry.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-            return
-        }
+        // Opening the volume URL faccessat's this process's own WebDAV server. Save a local copy instead.
         download([entry], openAfter: true)
     }
 
     private func openVolume() {
-        guard let root = station.phoneVolume.root else { return }
-        NSWorkspace.shared.open(root)
-    }
-
-    private func volumeURL(_ path: String) -> URL? {
-        guard let root = station.phoneVolume.root, path.hasPrefix(FileShare.phoneHome) else { return nil }
-        let relative = path.dropFirst(FileShare.phoneHome.count).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if relative.isEmpty { return root }
-        return relative.split(separator: "/").reduce(root) { $0.appendingPathComponent(String($1)) }
+        notice = StationL10n.text("请在访达侧栏点开这个手机的存储卷。")
     }
 
     private func previewImage(_ entry: PhoneEntry) {
@@ -698,15 +703,15 @@ struct PhoneBrowser: View {
         renaming = nil
         guard name != entry.name else { return }
         let folder = model.phonePath
-        perform {
+        perform({
             guard let dest = Self.child(name, in: folder) else { throw ClipboardRPC.Failure(message: "这个名字不能用") }
-            let version = try await station.libraryStat(route, path: entry.path).version
+            let version = try await station.libraryStat(route, path: entry.path, timeout: FolderOpen.mutationTimeout).version
             _ = try await station.libraryCall(route, "files_manage", [
                 "action": "move", "path": entry.path, "to": dest, "targetVersion": version
-            ])
+            ], timeout: FolderOpen.mutationTimeout)
             selected = [dest]
             changedFiles()
-        }
+        }, deadline: FolderOpen.mutationTimeout)
     }
 
     private func commitFolder() {
@@ -715,21 +720,21 @@ struct PhoneBrowser: View {
         folderName = ""
         guard !name.isEmpty else { return }
         let folder = model.phonePath
-        perform {
+        perform({
             guard let dest = Self.child(name, in: folder) else { throw ClipboardRPC.Failure(message: "这个名字不能用") }
-            _ = try await station.libraryCall(route, "files_manage", ["action": "mkdir", "path": dest])
+            _ = try await station.libraryCall(route, "files_manage", ["action": "mkdir", "path": dest], timeout: FolderOpen.mutationTimeout)
             selected = [dest]
             changedFiles()
-        }
+        }, deadline: FolderOpen.mutationTimeout)
     }
 
     private func stage(_ entry: PhoneEntry, copy: Bool) {
         guard !entry.isParent else { return }
-        perform {
-            let stat = try await station.libraryStat(route, path: entry.path)
+        perform({
+            let stat = try await station.libraryStat(route, path: entry.path, timeout: FolderOpen.mutationTimeout)
             pending = PendingFile(entry: entry, copy: copy, version: stat.version)
             notice = StationL10n.text("打开目标文件夹，然后在列表下方确认。")
-        }
+        }, deadline: FolderOpen.mutationTimeout)
     }
 
     private func paste(_ file: PendingFile) {
@@ -740,23 +745,23 @@ struct PhoneBrowser: View {
             notice = StationL10n.format("“{0}”已在这个文件夹里，没有覆盖。", file.entry.name)
             return
         }
-        perform {
+        perform({
             _ = try await station.libraryCall(route, "files_manage", [
                 "action": file.copy ? "copy" : "move", "path": file.entry.path, "to": dest, "targetVersion": file.version
-            ])
+            ], timeout: FolderOpen.mutationTimeout)
             pending = nil
             selected = [dest]
             changedFiles()
             notice = StationL10n.text("完成")
-        }
+        }, deadline: FolderOpen.mutationTimeout)
     }
 
     private func trash(_ entries: [PhoneEntry]) async throws {
         var failed: [String] = []
         for entry in entries where !entry.isParent {
             do {
-                let version = try await station.libraryStat(route, path: entry.path).version
-                _ = try await station.libraryCall(route, "trash_put", ["path": entry.path, "targetVersion": version])
+                let version = try await station.libraryStat(route, path: entry.path, timeout: FolderOpen.mutationTimeout).version
+                _ = try await station.libraryCall(route, "trash_put", ["path": entry.path, "targetVersion": version], timeout: FolderOpen.mutationTimeout)
                 selected.remove(entry.id)
             } catch {
                 failed.append(entry.name)

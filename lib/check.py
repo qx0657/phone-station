@@ -64,7 +64,7 @@ MAC_TESTS = {
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
-QUIET_MAC_TESTS = {"MicrophoneSession"}
+QUIET_MAC_TESTS = {"MicrophoneSession", "PhoneVolume", "FolderOpen"}
 
 
 class CheckFailure(RuntimeError):

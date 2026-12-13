@@ -370,10 +370,10 @@ final class Station: ObservableObject {
                     feedback.notice = StationL10n.format("“{0}”已在这个文件夹里，没有覆盖。", item.displayName)
                     return
                 }
-                let stat = try await libraryStat(route, path: inbox)
+                let stat = try await libraryStat(route, path: inbox, timeout: FolderOpen.mutationTimeout)
                 _ = try await libraryCall(route, "files_manage", [
                     "action": "move", "path": inbox, "to": destination, "targetVersion": stat.version
-                ])
+                ], timeout: FolderOpen.mutationTimeout)
                 library.phoneFilesChanged(route.cacheKey)
                 phoneFiles.noteChange()
             } catch {
@@ -400,8 +400,8 @@ final class Station: ObservableObject {
 
     private func discardInbox(_ path: String, route: WorkstationReadRoute) async {
         guard (path as NSString).lastPathComponent.hasPrefix("ps") else { return }
-        guard let stat = try? await libraryStat(route, path: path) else { return }
-        _ = try? await libraryCall(route, "trash_put", ["path": path, "targetVersion": stat.version])
+        guard let stat = try? await libraryStat(route, path: path, timeout: FolderOpen.mutationTimeout) else { return }
+        _ = try? await libraryCall(route, "trash_put", ["path": path, "targetVersion": stat.version], timeout: FolderOpen.mutationTimeout)
         library.phoneFilesChanged(route.cacheKey)
     }
     func setStayAwake(_ on: Bool) { link.serial != nil ? link.setStayAwake(on) : remoteControls.setStayAwake(on) }
