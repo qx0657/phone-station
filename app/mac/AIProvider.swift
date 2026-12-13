@@ -7,14 +7,24 @@ struct AIProvider: Equatable {
     let baseURL: URL
     let model: String
     var endpoint: URL { baseURL.appendingPathComponent("chat/completions") }
+    var modelsURL: URL { baseURL.appendingPathComponent("models") }
     var destination: String { baseURL.host ?? baseURL.absoluteString }
     var recipient: String { name == destination ? name : "\(name) (\(destination))" }
     var requiresKey: Bool { ["api.openai.com", "api.deepseek.com"].contains(destination.lowercased()) }
 
     init?(address: String, model: String, name: String = "") {
-        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty, var parts = URLComponents(string: address),
+        guard !model.isEmpty, let base = Self.normalizedBaseURL(from: address) else { return nil }
+        self.baseURL = base
+        self.model = model
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = label.isEmpty ? (base.host?.lowercased() ?? "") : label
+    }
+
+    /// Accepts https, or http on localhost, 127.0.0.1 and ::1. A pasted chat URL loses its `/chat/completions` suffix.
+    static func normalizedBaseURL(from address: String) -> URL? {
+        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: address),
               let host = parts.host?.lowercased(), !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host))
@@ -22,11 +32,7 @@ struct AIProvider: Equatable {
         // Older photo settings stored the full endpoint, including /chat/completions.
         while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
         if parts.percentEncodedPath.hasSuffix("/chat/completions") { parts.percentEncodedPath.removeLast("/chat/completions".count) }
-        guard let base = parts.url else { return nil }
-        self.baseURL = base
-        self.model = model
-        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.name = label.isEmpty ? host : label
+        return parts.url
     }
 }
 
@@ -120,10 +126,21 @@ final class AIProviderStore: ObservableObject {
     }
 
     func client(for provider: AIProvider, replacement: String = "") throws -> AIChatClient {
-        var key = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.isEmpty, saved?.endpoint == provider.endpoint { key = try keys.key(for: provider.endpoint) ?? "" }
+        let key = try resolvedKey(for: provider, replacement: replacement)
         guard !provider.requiresKey || !key.isEmpty else { throw AIError("请先填写这个服务的 API 密钥。") }
         return AIChatClient(provider: provider, key: key)
+    }
+
+    /// Listing does not require a key. An empty replacement keeps the saved key only when the endpoint matches.
+    func listingClient(address: String, replacement: String) throws -> AIChatClient? {
+        guard let provider = AIProvider(address: address, model: "list") else { return nil }
+        return AIChatClient(provider: provider, key: try resolvedKey(for: provider, replacement: replacement), timeout: 20)
+    }
+
+    private func resolvedKey(for provider: AIProvider, replacement: String) throws -> String {
+        var key = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty, saved?.endpoint == provider.endpoint { key = try keys.key(for: provider.endpoint) ?? "" }
+        return key
     }
 
     func save(_ provider: AIProvider, replacement: String) throws {
@@ -180,6 +197,23 @@ enum AIHTTP {
     }
 }
 
+enum AIModelCatalog {
+    /// OpenAI-compatible `{ "data": [ { "id": "..." } ] }`. Drops blanks and duplicates, keeps the service order.
+    static func ids(in data: Data) -> [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = object["data"] as? [Any] else { return [] }
+        var seen = Set<String>()
+        var ids: [String] = []
+        for row in rows {
+            guard let item = row as? [String: Any], let raw = item["id"] as? String else { continue }
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            ids.append(id)
+        }
+        return ids
+    }
+}
+
 struct AIThumbnail {
     let id: String
     let data: Data
@@ -223,30 +257,40 @@ struct AIChatClient {
         return request
     }
 
+    func modelsRequest() -> URLRequest {
+        var request = URLRequest(url: provider.modelsURL, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    func listModels() async throws -> [String] {
+        try Task.checkCancellation()
+        let session = openSession()
+        defer { session.invalidateAndCancel() }
+        do {
+            let (stream, response) = try await session.bytes(for: modelsRequest())
+            guard let code = (response as? HTTPURLResponse)?.statusCode else { throw AIError("AI 服务没有返回 HTTP 响应。") }
+            if !(200..<300).contains(code) {
+                throw Self.rejected(code: code, body: try await Self.read(stream, limit: 512))
+            }
+            let body = try await Self.read(stream, limit: 1_048_576)
+            guard body.count <= 1_048_576 else { throw AIError("AI 响应过大") }
+            try Task.checkCancellation()
+            return AIModelCatalog.ids(in: body)
+        } catch let error as URLError where error.code == .timedOut { throw AIError("连接超时，请检查服务后重试。") }
+    }
+
     func complete(system: String? = nil, text: String, images: [AIThumbnail] = []) async throws -> String {
         try Task.checkCancellation()
         let request = try request(system: system, text: text, images: images)
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: config, delegate: StationHTTPDelegate(), delegateQueue: nil)
+        let session = openSession()
         defer { session.invalidateAndCancel() }
         do {
             let (stream, response) = try await session.bytes(for: request)
             guard let code = (response as? HTTPURLResponse)?.statusCode else { throw AIError("AI 服务没有返回 HTTP 响应。") }
             guard (200..<300).contains(code) else {
-                var extra = Data()
-                for try await byte in stream {
-                    extra.append(byte)
-                    if extra.count >= 512 { break }
-                }
-                let reason = AIHTTP.reason(extra)
-                if reason.isEmpty {
-                    throw AIError(StationL10n.format("AI 服务返回 HTTP {0}，请检查地址、模型与密钥。", String(code)))
-                }
-                throw AIError(StationL10n.format("AI 服务返回 HTTP {0}：{1}", String(code), reason))
+                throw Self.rejected(code: code, body: try await Self.read(stream, limit: 512))
             }
             var body = Data()
             for try await byte in stream {
@@ -269,6 +313,32 @@ struct AIChatClient {
     }
 
     func testConnection() async throws { _ = try await complete(text: "OK?") }
+
+    private func openSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = timeout
+        return URLSession(configuration: config, delegate: StationHTTPDelegate(), delegateQueue: nil)
+    }
+
+    private static func rejected(code: Int, body: Data) -> AIError {
+        let reason = AIHTTP.reason(body)
+        if reason.isEmpty {
+            return AIError(StationL10n.format("AI 服务返回 HTTP {0}，请检查地址、模型与密钥。", String(code)))
+        }
+        return AIError(StationL10n.format("AI 服务返回 HTTP {0}：{1}", String(code), reason))
+    }
+
+    private static func read(_ stream: URLSession.AsyncBytes, limit: Int) async throws -> Data {
+        var body = Data()
+        for try await byte in stream {
+            body.append(byte)
+            if body.count > limit { break }
+        }
+        return body
+    }
 
     func analyze(_ image: AIThumbnail) async throws -> String {
         let prompt = StationL10n.english()

@@ -490,6 +490,9 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         let quit = NSMenuItem(title: StationL10n.text("退出手机工位"), action: #selector(quitFromMenu), keyEquivalent: "q")
         quit.target = self
         appMenu.addItem(quit)
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        editItem.submenu = StationEditMenu.make()
         let windowItem = NSMenuItem()
         main.addItem(windowItem)
         let windowMenu = NSMenu(title: StationL10n.text("窗口"))

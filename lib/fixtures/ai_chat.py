@@ -9,6 +9,44 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        if self.path != "/v1/models":
+            self.send_error(404)
+            return
+        auth = self.headers.get("Authorization")
+        if auth == "Bearer reject-models":
+            payload = json.dumps({"error": {"message": "invalid api key", "type": "authentication_error"}}).encode()
+            self.send_json(401, payload)
+            return
+        if auth == "Bearer redirect-models":
+            self.send_response(307)
+            self.send_header("Location", "/unexpected")
+            self.end_headers()
+            return
+        if auth == "Bearer empty-models":
+            self.send_json(200, b'{"data":[]}')
+            return
+        rows = [
+            {"id": " gemma "},
+            {"id": ""},
+            {"id": "gemma"},
+            {"id": "llama"},
+            {"name": "skip"},
+        ]
+        if auth == "Bearer fixture-key":
+            rows.append({"id": "authed"})
+        self.send_json(200, json.dumps({"object": "list", "data": rows}).encode())
+
+    def send_json(self, status, payload):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.path == "/v1/chat/completions" and set(body) == {"model", "messages"}

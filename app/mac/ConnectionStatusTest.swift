@@ -368,6 +368,19 @@ struct ConnectionStatusTest {
         precondition(closes == 0, "other shortcuts do not close the detail window")
         precondition(window.performKeyEquivalent(with: key(.command)))
         precondition(closes == 1, "Command-W uses the native close lifecycle")
+        let menu = StationEditMenu.make()
+        func entry(_ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem? {
+            menu.items.first { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == modifiers }
+        }
+        precondition(entry("z", .command)?.action == Selector(("undo:")))
+        precondition(entry("z", [.command, .shift])?.action == Selector(("redo:")))
+        precondition(entry("x", .command)?.action == #selector(NSText.cut(_:)))
+        precondition(entry("c", .command)?.action == #selector(NSText.copy(_:)))
+        precondition(entry("v", .command)?.action == #selector(NSText.paste(_:)))
+        precondition(entry("a", .command)?.action == #selector(NSText.selectAll(_:)))
+        precondition(menu.items.allSatisfy { $0.target == nil })
+        let reserved: Set<String> = ["w", "q", ",", "1"]
+        precondition(menu.items.allSatisfy { !reserved.contains($0.keyEquivalent.lowercased()) })
     }
 
     @MainActor static func reconnectWithoutDeviceChangesTest() async {
