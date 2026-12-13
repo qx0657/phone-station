@@ -23,19 +23,27 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
-        if name == 'station_test_redirect_count' or self.path == '/redirected':
-            value = {'redirected': Handler.redirected}
+        is_error = False
+        if name == 'station_test_plain_error':
+            text, is_error = '没有这个文件', True
+        elif name == 'station_test_json_error':
+            text, is_error = json.dumps({'error': '文件已变化'}), True
+        elif name == 'station_test_redirect_count' or self.path == '/redirected':
+            text = json.dumps({'redirected': Handler.redirected})
         elif name == 'station_device_status':
             time.sleep(0.75)
-            value = {'health': {'issues': []}}
+            text = json.dumps({'health': {'issues': []}})
         else:
             if name == 'clipboard.exchange': Handler.exchanges += 1
             newer = Handler.exchanges >= 2
             value = {'shared': True, 'automatic': True, 'macOnline': True,
                      'phoneVersion': 'p2' if newer else 'p1', 'sessionId': 'fixture',
                      'phone': {'kind': 'text', 'text': 'fixture-new' if newer else 'fixture-old'}}
-        reply = json.dumps({'jsonrpc': '2.0', 'id': request['id'],
-                            'result': {'content': [{'type': 'text', 'text': json.dumps(value)}]}}).encode()
+            text = json.dumps(value)
+        result = {'content': [{'type': 'text', 'text': text}]}
+        if is_error:
+            result['isError'] = True
+        reply = json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(reply)))
@@ -58,6 +66,18 @@ server.serve_forever()
         let count = try await ClipboardRPC.call(endpoint: endpoint, token: "fixture", name: "station_test_redirect_count", arguments: [:])
         let redirectInfo = try JSONSerialization.jsonObject(with: count) as! [String: Int]
         precondition(redirectInfo["redirected"] == 0, "redirect must not leak the bearer or replay a mutation")
+        do {
+            _ = try await ClipboardRPC.call(endpoint: endpoint, token: "fixture", name: "station_test_plain_error", arguments: [:])
+            preconditionFailure("plain tool error accepted")
+        } catch {
+            precondition(error.localizedDescription == "没有这个文件", "plain tool error lost: \(error.localizedDescription)")
+        }
+        do {
+            _ = try await ClipboardRPC.call(endpoint: endpoint, token: "fixture", name: "station_test_json_error", arguments: [:])
+            preconditionFailure("json tool error accepted")
+        } catch {
+            precondition(error.localizedDescription == "文件已变化", "json tool error lost: \(error.localizedDescription)")
+        }
         for bad in [endpoint + "?token=fixture", endpoint + "#fragment", endpoint.replacingOccurrences(of: "http://", with: "http://user@"),
                     endpoint.replacingOccurrences(of: "http://", with: "https://")] {
             do {
