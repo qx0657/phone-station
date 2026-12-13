@@ -118,6 +118,9 @@ struct PhoneBrowser: View {
     @StationViewState private var inboxRevision = 0
     @StationViewState private var preview: PreviewImage?
     @FocusState private var focusedField: Field?
+    @FocusState private var searchFocused: Bool
+    /// 文件页内容区宽度。窄于这个值时「发送到手机」只留图标。
+    private static let sendTitleMinWidth: CGFloat = 860
 
     private enum Field: Hashable { case rename, newFolder }
     struct PendingFile {
@@ -168,6 +171,13 @@ struct PhoneBrowser: View {
     private var inboxRoot: String { Self.receivedFolder.path }
 
     var body: some View {
+        GeometryReader { geo in
+            browser(showSendTitle: geo.size.width >= Self.sendTitleMinWidth)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+    }
+
+    private func browser(showSendTitle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Picker(StationL10n.text("文件位置"), selection: $model.pane) {
@@ -202,7 +212,7 @@ struct PhoneBrowser: View {
                 }
             }
             switch model.pane {
-            case .phone: phonePane
+            case .phone: phonePane(showSendTitle: showSendTitle)
             case .received: ReceivedFiles(folder: Self.receivedFolder, revision: inboxRevision,
                                            highlighted: $highlighted, inboxRoot: inboxRoot,
                                            notice: $notice, dragNote: $dragNote, dragSent: $dragSent, dragTotal: $dragTotal,
@@ -251,28 +261,36 @@ struct PhoneBrowser: View {
         }
     }
 
-    private var phonePane: some View {
+    private func phonePane(showSendTitle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                breadcrumbTrail
-                LibrarySearch(prompt: "搜索当前文件夹", text: $query).frame(maxWidth: 200)
+                breadcrumbTrail.frame(maxWidth: .infinity, alignment: .leading)
+                LibrarySearch(prompt: "搜索当前文件夹", text: $query, searchFocused: $searchFocused)
+                    .frame(maxWidth: 200)
+                LibraryButton(title: "发送到手机", symbol: "square.and.arrow.up", iconOnly: !showSendTitle) {
+                    chooseUploads()
+                }
+                .disabled(!route.available)
+                .help(StationL10n.text("发送到手机 Download/手机工位"))
+                .background(PhoneToolbarMarkView(title: "发送到手机"))
                 LibraryButton(title: "新建文件夹", symbol: "folder.badge.plus", iconOnly: true) {
                     makingFolder = true
                     folderName = ""
                     focusedField = .newFolder
-                }.disabled(!route.available || busy)
-                Menu {
-                    Button(StationL10n.text("发送到手机")) { chooseUploads() }
-                    Button(StationL10n.text("在访达中打开手机存储")) { openVolume() }
-                        .disabled(station.phoneVolume.root == nil)
-                    Toggle(StationL10n.text("显示隐藏项目"), isOn: $showHidden)
-                    Button(StationL10n.text("刷新")) { refresh() }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(StationL10n.text("显示与位置"))
-                    .accessibilityLabel(StationL10n.text("显示与位置"))
-            }.padding(.horizontal, 12).padding(.vertical, 10)
+                }
+                .disabled(!route.available || busy)
+                .background(PhoneToolbarMarkView(title: "新建文件夹"))
+                LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) { refresh() }
+                    .background(PhoneToolbarMarkView(title: "刷新"))
+                LibraryButton(title: showHidden ? "当前显示隐藏项目" : "当前不显示隐藏项目",
+                              symbol: showHidden ? "eye.slash" : "eye", iconOnly: true) { showHidden.toggle() }
+                    .background(PhoneToolbarMarkView(title: showHidden ? "当前显示隐藏项目" : "当前不显示隐藏项目"))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .overlay(alignment: .topLeading) {
+                RefreshShortcut(enabled: !searchFocused && focusedField == nil, action: refresh)
+                    .frame(width: 1, height: 1)
+            }
             if makingFolder {
                 HStack(spacing: 8) {
                     Image(systemName: "folder.badge.plus").foregroundStyle(.secondary)
@@ -970,10 +988,6 @@ struct PhoneBrowser: View {
         download([entry], openAfter: true)
     }
 
-    private func openVolume() {
-        notice = StationL10n.text("请在访达侧栏点开这个手机的存储卷。")
-    }
-
     private func previewImage(_ entry: PhoneEntry) {
         perform {
             let stat = try await station.libraryStat(route, path: entry.path)
@@ -1313,4 +1327,76 @@ private struct ReceivedFiles: View {
 
 private extension URL {
     var abbreviatedPath: String { (path as NSString).abbreviatingWithTildeInPath }
+}
+
+/// Carries the toolbar button's name into the AppKit view. SwiftUI draws the title instead of
+/// setting `NSButton.title`, so a layout test reads this mark.
+final class PhoneToolbarMark: NSView {
+    var title = ""
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct PhoneToolbarMarkView: NSViewRepresentable {
+    var title: String
+    func makeNSView(context: Context) -> PhoneToolbarMark { PhoneToolbarMark(frame: .zero) }
+    func updateNSView(_ view: PhoneToolbarMark, context: Context) {
+        view.title = title
+        var current: NSView? = view
+        while let node = current {
+            if let button = node as? NSButton {
+                if (button.accessibilityLabel() ?? "").isEmpty { button.setAccessibilityLabel(title) }
+                return
+            }
+            current = node.superview
+        }
+    }
+}
+
+private final class RefreshShortcutView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Command-R refreshes phone storage only while this pane is on screen and no text field is focused.
+private struct RefreshShortcut: NSViewRepresentable {
+    var enabled: Bool
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(enabled: enabled, action: action) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = RefreshShortcutView(frame: .zero)
+        context.coordinator.install(on: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.action = action
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.remove() }
+
+    final class Coordinator {
+        var enabled: Bool
+        var action: () -> Void
+        private var monitor: Any?
+        init(enabled: Bool, action: @escaping () -> Void) {
+            self.enabled = enabled
+            self.action = action
+        }
+        func install(on view: NSView) {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak view] event in
+                guard let self, let view, self.enabled, event.window === view.window else { return event }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "r" else { return event }
+                self.action()
+                return nil
+            }
+        }
+        func remove() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
 }

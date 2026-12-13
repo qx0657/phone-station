@@ -31,10 +31,13 @@ extension Station {
 struct LibrarySearch: View {
     let prompt: String
     @Binding var text: String
+    var searchFocused: FocusState<Bool>.Binding?
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(StationL10n.text(prompt), text: $text).textFieldStyle(.plain).font(.system(size: 13))
+            TextField(StationL10n.text(prompt), text: $text)
+                .textFieldStyle(.plain).font(.system(size: 13))
+                .modifier(SearchFieldFocus(searchFocused: searchFocused))
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(StationL10n.text("清除搜索"))
@@ -44,6 +47,13 @@ struct LibrarySearch: View {
         .frame(minHeight: 24)
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12)) }
+    }
+}
+
+private struct SearchFieldFocus: ViewModifier {
+    var searchFocused: FocusState<Bool>.Binding?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let searchFocused { content.focused(searchFocused) } else { content }
     }
 }
 

@@ -28,6 +28,7 @@ struct ConnectionStatusTest {
         activityReceiptsTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
+        phoneStorageToolbarTest()
         await photoCleanupTest()
         aiSurfaceTest()
         var workspaceNavigation = StationNavigation(home: .overview)
@@ -1121,5 +1122,89 @@ struct ConnectionStatusTest {
             "png": pngData.base64EncodedString(),
         ], for: "/storage/emulated/0/DCIM/a.png") == nil, "mismatched path rejected")
         print("LibraryWorkspace tests ok")
+    }
+
+    /// 手机存储工具栏把发送和刷新放在明面，不再提供打不开访达的菜单项。
+    @MainActor private static func phoneStorageToolbarTest() {
+        _ = NSApplication.shared
+        let station = Station()
+        precondition(!station.workstationReadRoute.available, "toolbar test stays offline so it does not touch the phone")
+        let wide = toolbarMarks(station: station, width: 980)
+        precondition(wide.titles.contains("发送到手机"), "phone storage toolbar shows 发送到手机: \(wide.titles) debug \(wide.debug)")
+        precondition(wide.titles.contains("刷新"), "phone storage toolbar shows 刷新: \(wide.titles)")
+        precondition(!wide.titles.contains("在访达中打开手机存储"), "phone storage has no Finder menu item: \(wide.titles) text \(wide.text)")
+        precondition(!wide.text.contains { $0.contains("在访达中打开手机存储") || $0.contains("访达侧栏") || $0 == "显示与位置" },
+                     "the Finder prompt and ellipsis menu are gone: \(wide.text)")
+        let hidden = wide.titles.first { $0 == "当前显示隐藏项目" || $0 == "当前不显示隐藏项目" }
+        precondition(wide.titles == ["发送到手机", "新建文件夹", "刷新", hidden ?? ""],
+                     "toolbar order is send, new folder, refresh, hidden: \(wide.titles)")
+        precondition(wide.sendWidth > 80 && !wide.sendEnabled, "wide send button shows its title and is unavailable while disconnected: \(wide.sendWidth)")
+        let narrow = toolbarMarks(station: station, width: 720)
+        precondition(narrow.titles.contains("发送到手机") && narrow.titles.contains("刷新") && !narrow.titles.contains("在访达中打开手机存储"),
+                     "narrow toolbar keeps send and refresh without the Finder item: \(narrow.titles)")
+        precondition(narrow.sendWidth < 60, "narrow send button keeps only the icon: \(narrow.sendWidth)")
+        print("Phone storage toolbar ok")
+    }
+
+    private struct ToolbarMarks {
+        var titles: [String]
+        var text: [String]
+        var sendWidth: CGFloat
+        var sendEnabled: Bool
+        var debug: String
+    }
+
+    @MainActor private static func toolbarMarks(station: Station, width: CGFloat) -> ToolbarMarks {
+        let host = NSHostingView(rootView: PhoneBrowser(station: station, model: station.phoneFiles, route: station.workstationReadRoute))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -8000, y: -8000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.close() }
+        let deadline = Date().addingTimeInterval(1.2)
+        var found = toolbarControls(in: host)
+        while Date() < deadline && found.titles != ["发送到手机", "新建文件夹", "刷新", "当前显示隐藏项目"]
+                && found.titles != ["发送到手机", "新建文件夹", "刷新", "当前不显示隐藏项目"] {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            found = toolbarControls(in: host)
+        }
+        return found
+    }
+
+    @MainActor private static func toolbarControls(in root: NSView) -> ToolbarMarks {
+        var controls: [(title: String, x: CGFloat, width: CGFloat, enabled: Bool)] = []
+        var text: [String] = []
+        var notes: [String] = []
+        func walk(_ view: NSView) {
+            if let field = view as? NSTextField, !field.stringValue.isEmpty { text.append(field.stringValue) }
+            if let mark = view as? PhoneToolbarMark {
+                let button = enclosingButton(mark)
+                let target = button ?? mark
+                let frame = target.convert(target.bounds, to: root)
+                notes.append("\(mark.title) y=\(Int(frame.minY)) w=\(Int(frame.width)) button=\(button != nil)")
+                if frame.minY < 160 {
+                    controls.append((mark.title, frame.minX, frame.width, button?.isEnabled ?? false))
+                }
+            }
+            for child in view.subviews { walk(child) }
+        }
+        walk(root)
+        let ordered = controls.sorted { $0.x < $1.x }
+        return ToolbarMarks(titles: ordered.map(\.title), text: text,
+                            sendWidth: ordered.first?.width ?? 0, sendEnabled: ordered.first?.enabled ?? true,
+                            debug: notes.joined(separator: " | "))
+    }
+
+    private static func enclosingButton(_ view: NSView) -> NSButton? {
+        var current: NSView? = view
+        while let node = current {
+            if let button = node as? NSButton { return button }
+            current = node.superview
+        }
+        return nil
     }
 }
