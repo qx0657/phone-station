@@ -44,6 +44,8 @@ protocol PhoneVolumeStore: AnyObject {
 /// Loopback WebDAV for one phone. Finder metadata never downloads a file body.
 final class PhoneVolumeHandler {
     private var locks: [String: String] = [:]
+    /// Names already returned by a directory list. Later property reads use this instead of another phone stat.
+    private var known: [String: PhoneVolumeEntry] = [:]
     private let chunk = 65536
 
     func respond(_ request: PhoneVolumeRequest, store: PhoneVolumeStore) async -> PhoneVolumeResponse {
@@ -63,20 +65,25 @@ final class PhoneVolumeHandler {
             case "PUT":
                 if junk { return status(204) }
                 try await store.write(at: phone, data: request.body)
+                noteMutation(phone)
                 return status(201)
             case "DELETE":
                 if junk { return status(204) }
                 try await store.remove(at: phone)
+                noteMutation(phone)
                 return status(204)
             case "MKCOL":
                 if junk { return status(201) }
                 try await store.mkdir(at: phone)
+                noteMutation(phone)
                 return status(201)
             case "MOVE":
                 if junk { return status(204) }
                 guard let destWeb = request.destination, let dest = Self.phonePath(web: destWeb) else { return status(400) }
                 if FinderJunk.ignored((dest as NSString).lastPathComponent) { return status(204) }
                 try await store.move(from: phone, to: dest)
+                noteMutation(phone)
+                noteMutation(dest)
                 return status(204)
             case "LOCK":
                 let token = "opaquelocktoken:\(UUID().uuidString)"
@@ -128,21 +135,53 @@ final class PhoneVolumeHandler {
         ], body: Data())
     }
 
-    private func propfind(_ request: PhoneVolumeRequest, phone: String, store: PhoneVolumeStore) async throws -> PhoneVolumeResponse {
-        let item: PhoneVolumeEntry
-        if phone == FileShare.phoneHome {
-            item = PhoneVolumeEntry(name: "手机存储", directory: true, size: 0, modified: 0)
-        } else if let found = try await store.info(at: phone) {
-            item = found
-        } else {
-            return status(404)
+    /// A quota probe is not a listing. webdavfs sends it before readdir, and it must not walk the children.
+    private static func quotaOnly(_ body: Data) -> Bool {
+        guard !body.isEmpty, let text = String(data: body, encoding: .utf8)?.lowercased(), text.contains("quota") else { return false }
+        for word in ["resourcetype", "getcontentlength", "displayname", "appledoubleheader", "creationdate"] {
+            if text.contains(word) { return false }
         }
+        return true
+    }
+
+    private func entry(at phone: String, store: PhoneVolumeStore) async throws -> PhoneVolumeEntry? {
+        if phone == FileShare.phoneHome {
+            return PhoneVolumeEntry(name: "手机存储", directory: true, size: 0, modified: 0)
+        }
+        if let cached = known[phone] { return cached }
+        guard let found = try await store.info(at: phone) else { return nil }
+        known[phone] = found
+        return found
+    }
+
+    private func noteMutation(_ phone: String) {
+        known.removeValue(forKey: phone)
+        let parent = (phone as NSString).deletingLastPathComponent
+        let prefix = (parent == "/" ? "" : parent) + "/"
+        if parent != phone {
+            for key in Array(known.keys) where key.hasPrefix(prefix) && !key.dropFirst(prefix.count).contains("/") {
+                known.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private func propfind(_ request: PhoneVolumeRequest, phone: String, store: PhoneVolumeStore) async throws -> PhoneVolumeResponse {
+        guard let item = try await entry(at: phone, store: store) else { return status(404) }
         let web = request.path.hasPrefix("/") ? request.path : "/" + request.path
         var rows: [(String, PhoneVolumeEntry)] = [(Self.href(web, directory: item.directory), item)]
         let depth = request.depth.trimmingCharacters(in: .whitespaces).lowercased()
+        if Self.quotaOnly(request.body) {
+            return xml(207, Self.multistatus(rows, quota: true))
+        }
         if item.directory && depth != "0" {
-            let children = try await store.children(of: phone)
+            let children: [PhoneVolumeEntry]
+            do { children = try await store.children(of: phone) }
+            catch {
+                // An empty 207 is a finished directory. webdavfs would cache that and the volume stays blank.
+                return PhoneVolumeResponse(status: 503, headers: ["Content-Length": "0", "Retry-After": "1"], body: Data())
+            }
             for child in children where !FinderJunk.ignored(child.name) && child.name != "." && child.name != ".." {
+                known[phone + "/" + child.name] = child
                 let href = Self.href(Self.child(web, child.name), directory: child.directory)
                 rows.append((href, child))
             }
@@ -151,7 +190,7 @@ final class PhoneVolumeHandler {
     }
 
     private func get(_ request: PhoneVolumeRequest, phone: String, store: PhoneVolumeStore, head: Bool) async throws -> PhoneVolumeResponse {
-        guard let item = try await store.info(at: phone), !item.directory else { return status(404) }
+        guard let item = try await entry(at: phone, store: store), !item.directory else { return status(404) }
         let span: (Int64, Int64)
         let partial: Bool
         if let range = request.range, let slice = Self.slice(range, size: item.size) {
@@ -217,12 +256,17 @@ final class PhoneVolumeHandler {
         return href
     }
 
-    private static func multistatus(_ rows: [(String, PhoneVolumeEntry)]) -> String {
+    private static func multistatus(_ rows: [(String, PhoneVolumeEntry)], quota: Bool = false) -> String {
         var xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">"
         for (href, item) in rows {
             let kind = item.directory ? "<D:collection/>" : ""
             xml += "<D:response><D:href>\(escape(href))</D:href><D:propstat><D:prop>"
             xml += "<D:displayname>\(escape(item.name))</D:displayname>"
+            if quota {
+                xml += "<D:quota-available-bytes>0</D:quota-available-bytes>"
+                xml += "<D:quota-used-bytes>0</D:quota-used-bytes>"
+                xml += "<D:quota>0</D:quota><D:quotaused>0</D:quotaused>"
+            }
             xml += "<D:resourcetype>\(kind)</D:resourcetype>"
             if !item.directory { xml += "<D:getcontentlength>\(item.size)</D:getcontentlength>" }
             if item.modified > 0 { xml += "<D:getlastmodified>\(httpDate(item.modified))</D:getlastmodified>" }
@@ -253,6 +297,7 @@ final class PhoneVolumeHandler {
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
         return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
+
 }
 
 /// Loopback HTTP/1.1. Finder calls are answered on `calls`. The socket thread waits at most `timeout`

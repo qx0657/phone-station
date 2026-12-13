@@ -24,6 +24,9 @@ struct VolumeChannel: Sendable {
 final class StationPhoneStore: PhoneVolumeStore {
     private let channelLock = NSLock()
     private var channel: VolumeChannel?
+    private let cacheLock = NSLock()
+    private var listed: [String: [PhoneVolumeEntry]] = [:]
+    private var items: [String: PhoneVolumeEntry] = [:]
     private let chunk = 32 * 1024
 
     func adopt(_ route: WorkstationReadRoute?) {
@@ -37,15 +40,31 @@ final class StationPhoneStore: PhoneVolumeStore {
     }
 
     func children(of phonePath: String) async throws -> [PhoneVolumeEntry] {
+        if let cached = loadCached(phonePath) {
+            remember(phonePath, cached)
+            return cached
+        }
         let channel = try channelNow()
         let endpoint = AdbDeviceStream.Endpoint.configured(ProcessInfo.processInfo.environment)
-        let entries = try await PhoneDirectory.list(folder: phonePath, serial: channel.device, endpoint: endpoint) { offset in
-            try await self.rpc(channel, "files_list", [
-                "path": phonePath, "offset": offset, "limit": FileShare.browserPage
-            ], timeout: PhoneVolumeTiming.rpc)
-        }
-        return entries.map {
-            PhoneVolumeEntry(name: $0.name, directory: $0.directory, size: $0.size, modified: $0.modified)
+        do {
+            let entries = try await PhoneDirectory.list(folder: phonePath, serial: channel.device, endpoint: endpoint) { offset in
+                try await self.rpc(channel, "files_list", [
+                    "path": phonePath, "offset": offset, "limit": FileShare.browserPage
+                ], timeout: PhoneVolumeTiming.rpc)
+            }
+            let mapped = entries.compactMap { entry -> PhoneVolumeEntry? in
+                if FinderJunk.ignored(entry.name) || entry.name == "." || entry.name == ".." { return nil }
+                return PhoneVolumeEntry(name: entry.name, directory: entry.directory, size: entry.size, modified: entry.modified)
+            }
+            remember(phonePath, mapped)
+            storeCached(phonePath, mapped)
+            return mapped
+        } catch {
+            if let cached = loadCached(phonePath) {
+                remember(phonePath, cached)
+                return cached
+            }
+            throw error
         }
     }
 
@@ -53,14 +72,23 @@ final class StationPhoneStore: PhoneVolumeStore {
         if phonePath == FileShare.phoneHome {
             return PhoneVolumeEntry(name: "手机存储", directory: true, size: 0, modified: 0)
         }
+        if let cached = remembered(phonePath) { return cached }
+        let parent = (phonePath as NSString).deletingLastPathComponent
+        let name = (phonePath as NSString).lastPathComponent
+        if parent != phonePath, let rows = rememberedList(parent) ?? loadCached(parent) {
+            guard let found = rows.first(where: { $0.name == name }) else { return nil }
+            rememberItem(phonePath, found)
+            return found
+        }
         let channel = try channelNow()
         do {
             let reply = try await rpc(channel, "files_stat", ["path": phonePath], timeout: PhoneVolumeTiming.rpc)
             guard reply["path"] as? String == phonePath, let type = reply["type"] as? String else { return nil }
             let size = (reply["size"] as? NSNumber)?.int64Value ?? 0
             let modified = (reply["mtime"] as? NSNumber)?.int64Value ?? 0
-            return PhoneVolumeEntry(name: (phonePath as NSString).lastPathComponent,
-                                     directory: type == "directory", size: size, modified: modified)
+            let found = PhoneVolumeEntry(name: name, directory: type == "directory", size: size, modified: modified)
+            rememberItem(phonePath, found)
+            return found
         } catch {
             if error.localizedDescription.contains("没有这个文件") { return nil }
             throw error
@@ -88,6 +116,7 @@ final class StationPhoneStore: PhoneVolumeStore {
         }
         if data.isEmpty {
             _ = try await writeChunk(channel, phonePath, Data(), action: "bytes", version: version)
+            invalidate(around: phonePath)
             return
         }
         var offset = 0
@@ -98,6 +127,7 @@ final class StationPhoneStore: PhoneVolumeStore {
             action = "append-bytes"
             offset = end
         }
+        invalidate(around: phonePath)
     }
 
     func remove(at phonePath: String) async throws {
@@ -113,6 +143,7 @@ final class StationPhoneStore: PhoneVolumeStore {
             throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。")
         }
         _ = try await rpc(channel, "trash_put", ["path": phonePath, "targetVersion": version], timeout: PhoneVolumeTiming.rpc)
+        invalidate(around: phonePath)
     }
 
     func move(from: String, to: String) async throws {
@@ -124,11 +155,101 @@ final class StationPhoneStore: PhoneVolumeStore {
         _ = try await rpc(channel, "files_manage", [
             "action": "move", "path": from, "to": to, "targetVersion": version
         ], timeout: PhoneVolumeTiming.rpc)
+        invalidate(around: from)
+        invalidate(around: to)
     }
 
     func mkdir(at phonePath: String) async throws {
         let channel = try channelNow()
         _ = try await rpc(channel, "files_manage", ["action": "mkdir", "path": phonePath], timeout: PhoneVolumeTiming.rpc)
+        invalidate(around: phonePath)
+    }
+
+    /// The file page already saved this folder. A hit is the whole answer, so Finder does not stat each child.
+    private func loadCached(_ phonePath: String) -> [PhoneVolumeEntry]? {
+        for device in cacheKeys() {
+            guard let rows = FolderCache.load(directory: FolderCache.supportDirectory, device: device, path: phonePath) else { continue }
+            return rows.compactMap { row in
+                if FinderJunk.ignored(row.name) || row.name == "." || row.name == ".." { return nil }
+                return PhoneVolumeEntry(name: row.name, directory: row.directory, size: row.size, modified: row.modified)
+            }
+        }
+        return nil
+    }
+
+    private func storeCached(_ phonePath: String, _ entries: [PhoneVolumeEntry]) {
+        guard let device = cacheKeys().first else { return }
+        let rows = entries.map { FolderSnapshot(name: $0.name, directory: $0.directory, size: $0.size, modified: $0.modified) }
+        try? FolderCache.save(directory: FolderCache.supportDirectory, device: device, path: phonePath, rows: rows)
+        FolderCache.rememberDevice(device)
+    }
+
+    /// The file page may have keyed this list by serial or by the gateway endpoint. Try both.
+    private func cacheKeys() -> [String] {
+        channelLock.lock()
+        let device = channel?.device
+        let endpoint = channel?.endpoint ?? ""
+        channelLock.unlock()
+        var keys: [String] = []
+        func add(_ key: String) {
+            if !key.isEmpty && !keys.contains(key) { keys.append(key) }
+        }
+        add(FolderCache.resolvedDevice(device: device, endpoint: endpoint))
+        add(FolderCache.deviceKey(device: nil, endpoint: endpoint))
+        if let saved = UserDefaults.standard.string(forKey: FolderCache.deviceDefaultsKey) { add(saved) }
+        return keys
+    }
+
+    private func remember(_ folder: String, _ entries: [PhoneVolumeEntry]) {
+        cacheLock.lock()
+        listed[folder] = entries
+        let prefix = folder + "/"
+        let live = Set(entries.map { prefix + $0.name })
+        for key in Array(items.keys) where key.hasPrefix(prefix) && !key.dropFirst(prefix.count).contains("/") && !live.contains(key) {
+            items.removeValue(forKey: key)
+        }
+        for entry in entries {
+            items[prefix + entry.name] = entry
+        }
+        cacheLock.unlock()
+    }
+
+    private func rememberItem(_ phonePath: String, _ entry: PhoneVolumeEntry) {
+        cacheLock.lock()
+        items[phonePath] = entry
+        cacheLock.unlock()
+    }
+
+    private func remembered(_ phonePath: String) -> PhoneVolumeEntry? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return items[phonePath]
+    }
+
+    private func rememberedList(_ folder: String) -> [PhoneVolumeEntry]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return listed[folder]
+    }
+
+    private func invalidate(around phonePath: String) {
+        let parent = (phonePath as NSString).deletingLastPathComponent
+        if parent != phonePath { dropCache(parent) }
+        dropCache(phonePath)
+    }
+
+    private func dropCache(_ folder: String) {
+        for device in cacheKeys() {
+            let file = FolderCache.fileURL(directory: FolderCache.supportDirectory, device: device, path: folder)
+            try? FileManager.default.removeItem(at: file)
+        }
+        cacheLock.lock()
+        listed.removeValue(forKey: folder)
+        let prefix = folder + "/"
+        for key in Array(items.keys) where key == folder || key.hasPrefix(prefix) {
+            items.removeValue(forKey: key)
+        }
+        cacheLock.unlock()
     }
 
     private func channelNow() throws -> VolumeChannel {

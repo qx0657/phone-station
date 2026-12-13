@@ -64,7 +64,39 @@ enum PhoneVolumeTest {
         precondition(listed.status == 207)
         precondition(xml.contains("wide.jpg"))
         precondition(!xml.contains(".DS_Store"))
+        precondition(xml.contains("<D:getcontentlength>100</D:getcontentlength>"))
+        precondition(xml.contains("getlastmodified"))
+        precondition(!xml.contains("appledoubleheader"))
         precondition(store.reads.isEmpty)
+
+        let counted = CountingVolume(inner: store)
+        let cached = PhoneVolumeHandler()
+        let again = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/DCIM/Camera", depth: "1"), store: counted)
+        precondition(again.status == 207)
+        precondition(counted.childPaths == [camera])
+        precondition(counted.infoPaths == [camera])
+        let child = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/DCIM/Camera/wide.jpg", depth: "0"), store: counted)
+        precondition(child.status == 207)
+        precondition(String(decoding: child.body, as: UTF8.self).contains("wide.jpg"))
+        precondition(counted.infoPaths == [camera], "child property read called \(counted.infoPaths)")
+        let cachedHead = await cached.respond(PhoneVolumeRequest(method: "HEAD", path: "/DCIM/Camera/wide.jpg"), store: counted)
+        precondition(cachedHead.status == 200 && cachedHead.headers["Content-Length"] == "100")
+        precondition(counted.infoPaths == [camera])
+        let appleFind = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/DCIM/Camera/._wide.jpg", depth: "0"), store: counted)
+        precondition(appleFind.status == 404)
+        precondition(counted.infoPaths == [camera])
+        let quotaBody = Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:propfind xmlns:D=\"DAV:\"><D:prop><D:quota-available-bytes/><D:quota-used-bytes/><D:quota/><D:quotaused/></D:prop></D:propfind>".utf8)
+        let beforeChildren = counted.childPaths.count
+        let quota = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/", depth: "1", body: quotaBody), store: counted)
+        precondition(quota.status == 207)
+        precondition(String(decoding: quota.body, as: UTF8.self).contains("quota-available-bytes"))
+        precondition(counted.childPaths.count == beforeChildren, "quota probe listed children")
+
+        let closed = ClosedVolume()
+        let failed = await PhoneVolumeHandler().respond(PhoneVolumeRequest(method: "PROPFIND", path: "/DCIM", depth: "1"), store: closed)
+        precondition(failed.status == 503, "timed out listing status \(failed.status)")
+        precondition(failed.headers["Content-Length"] == "0")
+        precondition(!String(decoding: failed.body, as: UTF8.self).contains("wide.jpg"))
 
         let ranged = await handler.respond(PhoneVolumeRequest(method: "GET", path: "/DCIM/Camera/wide.jpg", range: "bytes=10-19"), store: store)
         precondition(ranged.status == 206)
@@ -144,6 +176,44 @@ enum PhoneVolumeTest {
         precondition(done.wait(timeout: .now() + timeout + 0.5) == .success, "\(method) blocked the caller")
         return (status, text)
     }
+}
+
+/// A directory list is remembered. A later property read of a child must not stat the phone.
+private final class CountingVolume: PhoneVolumeStore {
+    let inner: MemoryVolume
+    var infoPaths: [String] = []
+    var childPaths: [String] = []
+    init(inner: MemoryVolume) { self.inner = inner }
+    func children(of phonePath: String) async throws -> [PhoneVolumeEntry] {
+        childPaths.append(phonePath)
+        return try await inner.children(of: phonePath)
+    }
+    func info(at phonePath: String) async throws -> PhoneVolumeEntry? {
+        infoPaths.append(phonePath)
+        if phonePath.hasSuffix("/wide.jpg") { throw CancellationError() }
+        return try await inner.info(at: phonePath)
+    }
+    func read(at phonePath: String, offset: Int64, length: Int) async throws -> Data {
+        try await inner.read(at: phonePath, offset: offset, length: length)
+    }
+    func write(at phonePath: String, data: Data) async throws { try await inner.write(at: phonePath, data: data) }
+    func remove(at phonePath: String) async throws { try await inner.remove(at: phonePath) }
+    func move(from: String, to: String) async throws { try await inner.move(from: from, to: to) }
+    func mkdir(at phonePath: String) async throws { try await inner.mkdir(at: phonePath) }
+}
+
+/// The directory is known and the child list never arrives. The listing response still finishes.
+private final class ClosedVolume: PhoneVolumeStore {
+    func children(of phonePath: String) async throws -> [PhoneVolumeEntry] { throw CancellationError() }
+    func info(at phonePath: String) async throws -> PhoneVolumeEntry? {
+        guard phonePath.hasSuffix("/DCIM") else { return nil }
+        return PhoneVolumeEntry(name: "DCIM", directory: true, size: 0, modified: 0)
+    }
+    func read(at phonePath: String, offset: Int64, length: Int) async throws -> Data { Data() }
+    func write(at phonePath: String, data: Data) async throws {}
+    func remove(at phonePath: String) async throws {}
+    func move(from: String, to: String) async throws {}
+    func mkdir(at phonePath: String) async throws {}
 }
 
 /// The phone never answers. The server must still finish the HTTP response.
