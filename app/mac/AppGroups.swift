@@ -10,7 +10,7 @@ final class AppGroups: ObservableObject {
 
     private struct Layout: Codable, Equatable {
         var members: [String: [String]] = [:]
-        // A manual move takes ownership. Only automatic placements can be revised on a later run.
+        // A manual move takes ownership. Automatic placements, and built-in AI apps, can be revised.
         var automatic: Set<String> = []
         // Apps the user moved to 未分组 stay there. Dissolving a group does not park its members.
         var claimed: Set<String> = []
@@ -153,8 +153,13 @@ final class AppGroups: ObservableObject {
         guard !userApps.isEmpty, isCurrent() else { return nil }
         var next = saved
         next.undo = saved.layout
-        let manual = Set(members.values.joined()).subtracting(saved.layout.automatic).union(saved.layout.claimed)
-        let eligible = userApps.filter { !manual.contains($0.package) }
+        // Custom groups and apps parked in 未分组 stay. Built-in AI apps move even without provenance.
+        let custom = Set(saved.layout.members.filter { AppCategory(rawValue: $0.key) == nil }.values.joined())
+        let owned = Set(saved.layout.members.values.joined()).subtracting(saved.layout.automatic)
+        let eligible = userApps.filter { app in
+            if custom.contains(app.package) || saved.layout.claimed.contains(app.package) { return false }
+            return !owned.contains(app.package) || AppCategory.local(app) == .ai
+        }
         var known: [String: AppCategory] = [:]
         var pending: [AIAppInfo] = []
         for app in eligible {

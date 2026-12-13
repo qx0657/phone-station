@@ -98,6 +98,16 @@ class Handler(BaseHTTPRequestHandler):
                     {"name": "音乐音频", "packages": [apps[3]["package"]]},
                 ])
             content = json.dumps({"groups": rows}, ensure_ascii=False)
+        if model == "ai-group":
+            system = messages[0]["content"]
+            assert messages[0]["role"] == "system"
+            assert "社交通讯、人工智能、购物" in system
+            assert "修图、剪辑、支付和系统助手不是人工智能。" in system
+            apps = json.loads(messages[-1]["content"])
+            content = json.dumps({"groups": [
+                {"name": "人工智能", "packages": [apps[0]["package"]]},
+                {"name": "云端模型", "packages": [apps[1]["package"]]},
+            ]}, ensure_ascii=False)
         if model == "photos":
             parts = messages[-1]["content"]
             ids = [p["text"] for p in parts[1::2]]
