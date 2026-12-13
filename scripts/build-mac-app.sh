@@ -210,6 +210,9 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/command-session-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationState.swift" "$ROOT/app/mac/StationRunner.swift" \
   "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/AdbCommandLine.swift" \
   "$ROOT/app/mac/TerminalLaunch.swift" "$ROOT/app/mac/CommandSession.swift" "$ROOT/app/mac/CommandSessionTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/ai-provider-test" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
+  "$ROOT/app/mac/AIProvider.swift" "$ROOT/app/mac/AISuggestions.swift" "$ROOT/app/mac/AIProviderTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/localization-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationLocalizationTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \

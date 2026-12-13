@@ -16,6 +16,8 @@ final class Station: ObservableObject {
     let transfers = TransferQueue()
     let phoneFiles = PhoneFilesModel()
     let appGroups = AppGroups()
+    lazy var aiProvider = AIProviderStore()
+    @Published var aiSection: AISection = .model
     let library = LibraryCache()
     var pendingPhotoReview = false
     @Published var pendingAPK: UUID?
@@ -122,6 +124,17 @@ final class Station: ObservableObject {
         workspaceOpen = true
         if page != next { page = next }
     }
+    func showAI(_ section: AISection) {
+        aiSection = section
+        showWorkspace(.ai)
+    }
+
+    /// A feature tap can open settings, but saving there never replays the tap.
+    func configuredAI() -> AIProvider? {
+        guard let provider = aiProvider.active else { showAI(.model); return nil }
+        return provider
+    }
+
     /// 设置窗口已经开着时 `settingsOpen` 不再变化。App 用这个回调把它提到最前。
     var onPresentSettings: (() -> Void)?
     func showSettings(_ next: StationPage) {
@@ -166,7 +179,7 @@ final class Station: ObservableObject {
         case "remoteRelay": showSettings(.remoteRelay)
         case "remotePermissions": openRemotePermissions(["personal"])
         case "mcp": showSettings(.connection)
-        default: showWorkspace(.ai)
+        default: showAI(.clients)
         }
     }
     func remoteBlocker(_ features: [RemoteFeature]) -> RemotePermissionBlocker? {

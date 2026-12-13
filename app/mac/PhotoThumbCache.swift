@@ -9,10 +9,12 @@ enum PhotoThumbCache {
         var bytes: Int64
     }
 
-    static var folder: URL {
+    static func folder(endpoint: String, device: String?) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("PhoneStation/thumbnails", isDirectory: true)
+        let owner = SHA256.hash(data: Data((endpoint + "\u{0}" + (device ?? "")).utf8))
+        let name = owner.map { String(format: "%02x", $0) }.joined()
+        return base.appendingPathComponent("PhoneStation/thumbnails", isDirectory: true).appendingPathComponent(name, isDirectory: true)
     }
 
     static func fileName(for key: Key) -> String {

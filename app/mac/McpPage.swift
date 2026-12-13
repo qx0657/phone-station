@@ -1,6 +1,31 @@
 import SwiftUI
 
+enum AISection { case model, clients }
+
 struct McpPage: View {
+    @ObservedObject var station: Station
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker(StationL10n.text("AI 接入"), selection: $station.aiSection) {
+                Text(StationL10n.text("模型服务")).tag(AISection.model)
+                Text(StationL10n.text("MCP 接入")).tag(AISection.clients)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 28)
+            if station.aiSection == .model {
+                ScrollView {
+                    AIProviderSettings(store: station.aiProvider)
+                        .padding(.horizontal, 28).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                McpClientsPage(station: station)
+            }
+        }
+    }
+}
+
+private struct McpClientsPage: View {
     @ObservedObject var station: Station
     @Environment(\.stationTextFactor) private var textFactor
 

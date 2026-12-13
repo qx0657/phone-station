@@ -69,6 +69,23 @@ final class AppGroups: ObservableObject {
         members[name] = packages.sorted()
         defaults.set(members, forKey: "phoneAppGroups")
     }
+    @discardableResult
+    func apply(_ suggestions: [AIAppGroup], checked: Set<String>, installed: Set<String>) -> Int {
+        var updated = members
+        var changed = 0
+        for suggestion in suggestions where checked.contains(suggestion.name) {
+            let existing = Set(updated[suggestion.name] ?? [])
+            let additions = installed.intersection(suggestion.packages).subtracting(existing)
+            guard !additions.isEmpty else { continue }
+            updated[suggestion.name] = existing.union(additions).sorted()
+            changed += 1
+        }
+        if changed > 0 {
+            members = updated
+            defaults.set(updated, forKey: "phoneAppGroups")
+        }
+        return changed
+    }
     func toggle(_ package: String, in name: String) {
         var set = Set(members[name] ?? [])
         if set.contains(package) { set.remove(package) } else { set.insert(package) }
@@ -94,6 +111,7 @@ struct AppsPage: View {
     @StationViewState private var notice = ""
     @StationViewState private var detail: PhoneApp?
     @StationViewState private var editor: GroupDraft?
+    @StationViewState private var grouping: SmartGroupInput?
     @StationViewState private var command: AppCommand?
     @StationViewState private var working: Set<String> = []
     @StationViewState private var removeGroup = false
@@ -217,6 +235,15 @@ struct AppsPage: View {
                 HStack {
                     if route.available && !loading && error.isEmpty { Text(StationL10n.format("{0} 个应用", String(visible.count))).foregroundStyle(.secondary) }
                     Spacer()
+                    if scope == "user" {
+                        LibraryButton(title: "智能分组", symbol: "sparkles") {
+                            guard let provider = station.configuredAI() else { return }
+                            grouping = SmartGroupInput(provider: provider, apps: apps.filter { !$0.system }.map {
+                                AIAppInfo(label: $0.label, package: $0.package, system: $0.system)
+                            })
+                        }
+                        .disabled(station.aiProvider.active != nil && (!route.available || !apps.contains { !$0.system }))
+                    }
                     LibraryButton(title: "新建分组", symbol: "folder.badge.plus") { editor = GroupDraft(name: nil) }
                         .disabled(!route.available || apps.isEmpty)
                     LibraryButton(title: "安装 APK", symbol: "plus") { chooseAPK() }.disabled(!route.available)
@@ -248,6 +275,13 @@ struct AppsPage: View {
             return true
         }
         .sheet(item: $detail) { app in appDetail(app) }
+        .sheet(item: $grouping) { input in
+            SmartGroupSheet(input: input, store: station.aiProvider, groups: groups) { suggestions, checked in
+                guard station.workstationReadRoute == route else { return }
+                let count = groups.apply(suggestions, checked: checked, installed: Set(apps.map(\.package)))
+                notice = StationL10n.format("已更新 {0} 个分组。", String(count))
+            }
+        }
         .sheet(item: $editor) { draft in
             AppGroupEditor(apps: apps, groups: groups, existing: draft.name, seed: draft.seed) {
                 scope = "group/" + $0
