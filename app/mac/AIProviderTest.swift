@@ -29,6 +29,15 @@ enum AIProviderTest {
 
         try await client("ok", key: "fixture-key").testConnection()
         try await client("keyless").testConnection()
+        let listed = try await client("ignored", key: "fixture-key").listModels()
+        precondition(listed == ["gemma", "llama", "authed"], "models \(listed)")
+        let open = try await client("ignored").listModels()
+        precondition(open == ["gemma", "llama"], "models \(open)")
+        let empty = try await client("ignored", key: "empty-models").listModels()
+        precondition(empty.isEmpty, "empty catalog \(empty)")
+        await fails(containing: "401") { _ = try await client("ignored", key: "reject-models").listModels() }
+        await fails(containing: "invalid api key") { _ = try await client("ignored", key: "reject-models").listModels() }
+        await fails(containing: "307") { _ = try await client("ignored", key: "redirect-models").listModels() }
         await fails(containing: "401") { try await client("unauthorized").testConnection() }
         await fails(containing: "invalid api key") { try await client("rejected").testConnection() }
         await fails(containing: "307") { try await client("redirect").testConnection() }
@@ -62,6 +71,23 @@ enum AIProviderTest {
             precondition(AIProvider(address: bad, model: "chat") == nil)
         }
         precondition(AIProvider(address: "https://example.com", model: " ") == nil)
+        let stripped = AIProvider(address: "https://example.com/v1/chat/completions/", model: "chat")!
+        precondition(stripped.baseURL.absoluteString == "https://example.com/v1")
+        precondition(stripped.modelsURL.absoluteString == "https://example.com/v1/models")
+        let loopback = AIProvider(address: "http://127.0.0.1:8317/v1/chat/completions", model: "grok-4.7")!
+        precondition(loopback.modelsURL.absoluteString == "http://127.0.0.1:8317/v1/models")
+        precondition(AIProvider.normalizedBaseURL(from: " http://localhost:11434/v1/chat/completions ")?.absoluteString == "http://localhost:11434/v1")
+        precondition(AIProvider.normalizedBaseURL(from: "http://192.168.0.1/v1") == nil)
+        let catalog = Data(#"{"data":[{"id":" b "},{"id":""},{"id":"b"},{"id":"a"},{"id":"b"},{"name":"x"},{"id":"   "}]}"#.utf8)
+        precondition(AIModelCatalog.ids(in: catalog) == ["b", "a"])
+        precondition(AIModelCatalog.ids(in: Data("{}".utf8)).isEmpty)
+        precondition(AIModelCatalog.ids(in: Data("[]".utf8)).isEmpty)
+        let bare = AIChatClient(provider: loopback, key: "").modelsRequest()
+        precondition(bare.httpMethod == "GET" && bare.url == loopback.modelsURL)
+        precondition(bare.value(forHTTPHeaderField: "Authorization") == nil)
+        let authed = AIChatClient(provider: loopback, key: "fixture-key").modelsRequest()
+        precondition(authed.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        precondition(authed.url?.absoluteString.contains("fixture-key") != true)
         let suite = "AIProviderTest.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -85,6 +111,15 @@ enum AIProviderTest {
         precondition(restored.saved == ollama && restored.hasKey && restored.saved?.name == "本机")
         let authorized = try restored.client(for: ollama).request(text: "test")
         precondition(authorized.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        let savedList = try restored.listingClient(address: AIPreset.ollama.fields.address, replacement: "")!
+        precondition(savedList.modelsRequest().value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        let typedList = try restored.listingClient(address: "https://example.com/v1/chat/completions", replacement: "fixture-key")!
+        precondition(typedList.provider.modelsURL.absoluteString == "https://example.com/v1/models")
+        precondition(typedList.modelsRequest().value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        let openList = try restored.listingClient(address: "https://example.com/v1", replacement: "")!
+        precondition(openList.modelsRequest().value(forHTTPHeaderField: "Authorization") == nil)
+        let rejectedList = try restored.listingClient(address: "http://example.com/v1", replacement: "")
+        precondition(rejectedList == nil)
         precondition(!String(describing: defaults.persistentDomain(forName: suite)).contains("fixture-key"))
         try restored.clearKey()
         precondition(!restored.hasKey && restored.active != nil)

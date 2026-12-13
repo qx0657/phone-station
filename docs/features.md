@@ -85,7 +85,7 @@ Mac 0.1.0 (83) 已装到 `/Applications/手机工位.app`。读取带非 ASCII �
 
 ## 用户自备模型服务
 
-Mac 侧栏「AI 接入」保留 MCP 客户端配置，并提供一份供上述两项功能和单张照片预览共用的模型配置。用户可填写显示名，选择 OpenAI、DeepSeek、Ollama 或自定义地址和模型。「测试连接」用当前表单发一条简短对话。失败时写出 HTTP 状态码；服务若返回简短原因，一并显示。保存后才供其他页面使用。Mac 应用由 swiftc 按源文件编译，不接入 Swift Package，所以这里用应用内的小型客户端，而不是 MacPaw OpenAI。它只发 `POST {Base URL}/chat/completions`，带 Bearer 密钥、`model` 和 `messages`，图片用 `image_url`。请求直接发往用户填写的 HTTPS 或本机回环 HTTP 地址。API 密钥绑定完整端点并存在这台 Mac 的钥匙串，可替换或单独清除。本机服务可无密钥使用，原有照片模型设置沿用。
+Mac 侧栏「AI 接入」保留 MCP 客户端配置，并提供一份供上述两项功能和单张照片预览共用的模型配置。用户可填写显示名，用 OpenAI、DeepSeek、Ollama 或自定义填入地址和建议模型。地址合法后从该服务的 `/models` 选择模型；已保存但不在列表中的模型仍保留并标明。列表为空或获取失败时仍可填写模型 ID。「测试连接」用当前表单发一条简短对话。失败时写出 HTTP 状态码；服务若返回简短原因，一并显示。保存后才供其他页面使用。Mac 应用由 swiftc 按源文件编译，不接入 Swift Package，所以这里用应用内的小型客户端，而不是 MacPaw OpenAI。它发送 `GET {Base URL}/models`，并发送 `POST {Base URL}/chat/completions`，带 Bearer 密钥、`model` 和 `messages`，图片用 `image_url`。请求直接发往用户填写的 HTTPS 或本机回环 HTTP 地址。API 密钥绑定完整端点并存在这台 Mac 的钥匙串，可替换或单独清除。本机服务可无密钥使用，原有照片模型设置沿用。
 
 ## 页面结果保留
 
