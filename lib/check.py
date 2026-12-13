@@ -51,6 +51,7 @@ MAC_TESTS = {
     "ScreenPresentation": ["StationState", "StationRunner", "UsageCounters", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
     "CameraSession": ["CameraSession", "StationRunner", "UsageCounters"],
     "PhotoSignals": ["PhotoSignals"],
+    "AIProvider": ["ClipboardProtocol", "AIProvider", "AISuggestions"],
     "LibraryStore": ["LibraryStore"],
     "PhotoThumbCache": ["PhotoThumbCache"],
     "AppIconCache": ["AppIconCache"],

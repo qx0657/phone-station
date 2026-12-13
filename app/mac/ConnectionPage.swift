@@ -92,7 +92,7 @@ struct ConnectionPage: View {
                             StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.navigationRow(StationL10n.text("AI 接入"), symbol: "point.3.connected.trianglepath.dotted",
                                 detail: station.mcpPresentation.summary, needsAttention: station.mcpPresentation.needsAttention) {
-                                station.showWorkspace(.ai)
+                                station.showAI(.clients)
                             }
                             StationRows.groupDivider.padding(.horizontal, 10)
                             StationRows.navigationRow(StationL10n.text("手机权限与状态"), symbol: "checkmark.shield") { station.openFeatures() }

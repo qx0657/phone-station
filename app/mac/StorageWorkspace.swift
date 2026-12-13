@@ -371,7 +371,7 @@ struct CleanupPage: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(StationL10n.text("更多整理")).stationFont(size: 17, weight: .semibold)
             HStack(spacing: 10) {
-                LibraryButton(title: "整理照片", symbol: "photo.on.rectangle") {
+                LibraryButton(title: "本机检查照片", symbol: "photo.on.rectangle") {
                     station.pendingPhotoReview = true
                     station.showWorkspace(.photos)
                 }

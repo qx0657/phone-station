@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import AppKit
 import CryptoKit
+import SwiftUI
 
 private final class ProbeSequence: @unchecked Sendable {
     let started = DispatchSemaphore(value: 0)
@@ -27,6 +28,8 @@ struct ConnectionStatusTest {
         activityReceiptsTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
+        await photoCleanupTest()
+        aiSurfaceTest()
         var workspaceNavigation = StationNavigation(home: .overview)
         workspaceNavigation.changed(from: .overview, to: .screen)
         workspaceNavigation.changed(from: .screen, to: .commands)
@@ -70,7 +73,16 @@ struct ConnectionStatusTest {
         routed.openIssue(DeviceIssue(id: "mcp", title: "MCP 服务未运行", detail: "", destination: "mcp"))
         precondition(routed.settingsOpen && routed.settingsPage == .connection && routed.page != .ai,
                      "missing MCP opens connection settings")
-        routed.showWorkspace(.ai)
+        let aiSuite = "PhoneStation.AIRouteTest.\(UUID())"
+        let aiDefaults = UserDefaults(suiteName: aiSuite)!
+        defer { aiDefaults.removePersistentDomain(forName: aiSuite) }
+        routed.aiProvider = AIProviderStore(defaults: aiDefaults)
+        for source: StationPage in [.apps, .photos] {
+            routed.showWorkspace(source)
+            precondition(routed.configuredAI() == nil && routed.page == .ai && routed.aiSection == .model)
+        }
+        routed.showAI(.clients)
+        precondition(routed.aiSection == .clients)
         precondition(routed.page == .ai && routed.settingsPage == .connection, "workspace navigation leaves the settings stack")
         routed.openFeatures(.screen)
         precondition(routed.windowTitle == StationL10n.text("屏幕与手机控制") + " · " + StationL10n.text("手机工位"))
@@ -899,31 +911,128 @@ struct ConnectionStatusTest {
     }
 
     @MainActor
-    private static func libraryWorkspaceTest() {
-        // PhotoProvider endpoint & payload boundary tests
-        let httpsProvider = PhotoProvider(address: "https://api.example.com/v1", model: "vision-1")
-        precondition(httpsProvider?.endpoint.absoluteString == "https://api.example.com/v1/chat/completions")
-        let exactProvider = PhotoProvider(address: "https://api.example.com/v1/chat/completions", model: "vision-1")
-        precondition(exactProvider?.endpoint.absoluteString == "https://api.example.com/v1/chat/completions")
-        let localProvider = PhotoProvider(address: "http://127.0.0.1:11434/v1", model: "llava")
-        precondition(localProvider?.endpoint.absoluteString == "http://127.0.0.1:11434/v1/chat/completions")
-        precondition(PhotoProvider(address: "http://api.example.com/v1", model: "vision-1") == nil, "remote HTTP rejected")
-        precondition(PhotoProvider(address: "https://user:pass@api.example.com/v1", model: "vision-1") == nil, "credentials in URL rejected")
-        precondition(PhotoProvider(address: "https://api.example.com/v1?x=1", model: "vision-1") == nil, "query rejected")
-        precondition(PhotoProvider(address: "https://api.example.com/v1#frag", model: "vision-1") == nil, "fragment rejected")
-        precondition(PhotoProvider(address: "https://api.example.com/v1", model: "   ") == nil, "blank model rejected")
-        let sampleReq = try! httpsProvider!.request(image: Data([0x89, 0x50, 0x4E, 0x47]), mime: "image/png", key: "secret")
-        precondition(sampleReq.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
-        precondition(sampleReq.httpMethod == "POST")
-        do {
-            _ = try httpsProvider!.request(image: Data(repeating: 1, count: 512 * 1024 + 1), mime: "image/jpeg", key: nil)
-            preconditionFailure("oversized thumbnail rejected")
-        } catch {}
-        do {
-            _ = try httpsProvider!.request(image: Data([1, 2, 3]), mime: "image/gif", key: nil)
-            preconditionFailure("unsupported mime rejected")
-        } catch {}
+    private static func photoCleanupTest() async {
+        func tile(_ name: String, _ size: Int) -> PhotoTile {
+            PhotoTile(["path": "/storage/emulated/0/Pictures/" + name, "name": name, "modified": 1000, "bytes": size])!
+        }
+        let shot = tile("Screenshots/holiday.png", 1)
+        let dup = [tile("a.jpg", 100), tile("b.jpg", 100)]
+        let near = [tile("c.jpg", 2), tile("d.jpg", 3)]
+        let blur = tile("e.jpg", 4)
+        let remaining = (0..<25).map { tile("IMG-\($0).jpg", $0 + 10) }
+        let all = [shot] + dup + near + [blur] + remaining
+        var seenHashes = Set<PhotoTile>(), seenPixels = Set<PhotoTile>()
+        let sharp = (0..<(16*16*3)).map { i in UInt8((i / 3 / 16 + i / 3 % 16) % 2 == 0 ? 30 : 200) }
+        let result = try! await PhotoReviewResult.scan(all) { item in
+            seenHashes.insert(item)
+            return ["path": item.path, "size": 100, "mtime": 1000, "sha256": String(repeating: "b", count: 64), "targetVersion": "v1"]
+        } pixels: { item in
+            seenPixels.insert(item)
+            if item == blur { return [UInt8](repeating: 80, count: 16*16*3) }
+            if near.contains(item) { return sharp }
+            let shade = remaining.firstIndex(of: item)! * 5
+            return sharp.map { UInt8((Int($0) + shade + 8) % 256) }
+        } progress: { _ in }
+        precondition(seenHashes == Set(dup) && seenPixels.isDisjoint(with: dup + [shot]))
+        precondition(result.groups.count == 4 && result.versions[dup[0].path] == "v1")
+        precondition(result.unchecked.isEmpty && result.groups.allSatisfy { !$0.reason.isEmpty })
+        precondition(Set(result.sample).isSubset(of: Set(remaining)) && result.sample.count == VisualReview.sampleLimit)
+        let allSelected = Set(result.selected(Set(all), current: all))
+        precondition(allSelected == Set([shot, dup[1], near[1], blur]), "always retain one photo per match")
+        precondition(result.selected([], current: all).isEmpty)
+        precondition(result.selected([shot, blur], current: [blur]) == [blur], "skip removed or changed files")
+        let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64,
+                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                    colorSpaceName: .deviceRGB, bytesPerRow: 256, bitsPerPixel: 32)!
+        let pngData = png.representation(using: .png, properties: [:])!
+        let fitted = AIThumbnailFit.chatImage(pngData, mime: "image/png")
+        precondition(fitted?.mime == "image/jpeg" && (fitted?.data.count ?? 0) <= 512 * 1024)
+        precondition(AIThumbnailFit.chatImage(Data("fixture".utf8), mime: "image/gif") == nil)
+        precondition(PhotoThumbCache.folder(endpoint: "one", device: nil) != PhotoThumbCache.folder(endpoint: "two", device: nil))
+        precondition(PhotoThumbCache.folder(endpoint: "one", device: "a") != PhotoThumbCache.folder(endpoint: "one", device: "b"))
+    }
 
+    private final class SurfaceKeys: AIKeyStorage {
+        private var endpoint: URL?
+        private var value: String?
+        func key(for endpoint: URL) throws -> String? { self.endpoint == endpoint ? value : nil }
+        func replace(_ key: String, for endpoint: URL) throws { self.endpoint = endpoint; value = key }
+        func clear() throws { value = nil; endpoint = nil }
+    }
+
+    @MainActor
+    private static func aiSurfaceTest() {
+        func assertDraws<V: View>(_ view: V, _ note: String) {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, image.size.width > 40, image.size.height > 40 else {
+                preconditionFailure("\(note) did not draw")
+            }
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else {
+                preconditionFailure("\(note) has no bitmap")
+            }
+            var ink = 0
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 6) {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 6) {
+                    if let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.15 { ink += 1 }
+                }
+            }
+            precondition(ink > 30, "\(note) looks blank (\(ink) ink samples)")
+        }
+
+        let suite = "PhoneStation.AISurface.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIProviderStore(defaults: defaults, keys: SurfaceKeys())
+        let wide = AIProviderSettings(store: store).frame(width: 880, height: 640).padding(28)
+        let narrow = AIProviderSettings(store: store).frame(width: 420, height: 820).padding(28)
+        assertDraws(wide, "wide model settings")
+        assertDraws(narrow, "narrow model settings")
+        precondition(AIPreset.ollama.fields.address == "http://127.0.0.1:11434/v1")
+        precondition(AIPreset.openAI.fields.model == "gpt-4o-mini")
+        precondition(AIPreset.deepSeek.fields.address == "https://api.deepseek.com")
+        precondition(AIPreset.custom.fields.address.isEmpty && AIPreset.custom.fields.model.isEmpty)
+        let ollama = AIProvider(address: AIPreset.ollama.fields.address, model: AIPreset.ollama.fields.model, name: "本机")!
+        try! store.save(ollama, replacement: "")
+        precondition(store.active == ollama && !store.hasKey, "a keyless local service is ready without storing a secret")
+        let openAI = AIProvider(address: AIPreset.openAI.fields.address, model: AIPreset.openAI.fields.model)!
+        try! store.save(openAI, replacement: "")
+        precondition(store.active == nil, "a hosted service stays unused until a key is saved")
+        try! store.save(ollama, replacement: "")
+        assertDraws(AIProviderSettings(store: store).frame(width: 880, height: 640), "saved model settings")
+
+        let groups = AppGroups(defaults: defaults)
+        groups.save("常用工具", ["com.example.maps"])
+        let apps = [AIAppInfo(label: "地图", package: "com.example.maps", system: false),
+                    AIAppInfo(label: "笔记", package: "com.example.notes", system: false)]
+        let suggestions = [AIAppGroup(name: "常用工具", packages: ["com.example.maps", "com.example.notes"])]
+        let input = SmartGroupInput(provider: ollama, apps: apps)
+        let sheet = SmartGroupSheet(input: input, store: store, groups: groups, suggestions: suggestions) { rows, checked in
+            _ = groups.apply(rows, checked: checked, installed: Set(apps.map(\.package)))
+        }.frame(width: 520, height: 420)
+        assertDraws(sheet, "group preview")
+        let installed: Set<String> = ["com.example.maps", "com.example.notes"]
+        precondition(groups.apply(suggestions, checked: [], installed: installed) == 0)
+        precondition(groups.members["常用工具"] == ["com.example.maps"], "an unchecked suggestion is not created")
+        precondition(groups.apply(suggestions, checked: ["常用工具"], installed: installed) == 1)
+        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"])
+
+        func tile(_ name: String) -> PhotoTile {
+            PhotoTile(["path": "/storage/emulated/0/Pictures/" + name, "name": name, "modified": 1000, "bytes": 10])!
+        }
+        let shots = PhotoCleanupGroup(kind: .screenshot, reason: "文件名或相册路径含有截图标记。",
+                                      tiles: [tile("Screenshots/a.png"), tile("Screenshots/b.png")])
+        var moved = 0
+        let cleanup = PhotoCleanupChoices(groups: [shots], inspect: { _, _ in }, move: { _ in moved += 1 })
+            .frame(width: 640, height: 360)
+        assertDraws(cleanup, "cleanup preview")
+        precondition(moved == 0, "showing cleanup suggestions does not delete photos")
+        precondition(shots.selectable.count == 2 && shots.tiles.count == 2)
+        print("AI surface tests ok")
+    }
+
+    @MainActor
+    private static func libraryWorkspaceTest() {
         // AppGroups persistence & toggle tests
         let suite = "PhoneStation.AppGroupsTest.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -936,6 +1045,13 @@ struct ConnectionStatusTest {
         precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"])
         groups.toggle("com.example.maps", in: "常用工具")
         precondition(groups.members["常用工具"] == ["com.example.notes"])
+        let suggestions = [AIAppGroup(name: "常用工具", packages: ["com.example.notes", "com.example.maps", "unknown"]),
+                           AIAppGroup(name: "购物", packages: ["com.example.shop"])]
+        let installed: Set<String> = ["com.example.maps", "com.example.shop"]
+        precondition(groups.apply(suggestions, checked: [], installed: installed) == 0)
+        precondition(groups.apply(suggestions, checked: ["常用工具"], installed: installed) == 1)
+        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"] && groups.members["购物"] == nil)
+        groups.toggle("com.example.maps", in: "常用工具")
         let reloaded = AppGroups(defaults: defaults)
         precondition(reloaded.members["常用工具"] == ["com.example.notes"])
         reloaded.remove("影音")
