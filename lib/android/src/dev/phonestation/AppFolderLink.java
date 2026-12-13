@@ -8,6 +8,12 @@ import java.util.List;
 final class AppFolderLink {
     private AppFolderLink() {}
 
+    /**
+     * 快捷方式意图和预览图走同一次调用。链接留在这个长度内，超过 32 个应用仍能有桌面入口；
+     * 再长就只保留前面装得下的包名。
+     */
+    static final int MAX_BYTES = 48 * 1024;
+
     static String data(String title, List<String> packages) {
         StringBuilder packed = new StringBuilder();
         for (int i = 0; i < packages.size(); i++) {
@@ -17,6 +23,26 @@ final class AppFolderLink {
             packed.append(packages.get(i));
         }
         return "phonestation://group?title=" + encode(title) + "&packages=" + encode(packed.toString());
+    }
+
+    /** 按原顺序保留前缀，直到再加一个包名就会超过 maxBytes。一个都装不下时返回空列表。 */
+    static List<String> fit(String title, List<String> packages, int maxBytes) {
+        List<String> kept = new ArrayList<>();
+        if (title == null || packages == null || maxBytes < 1) {
+            return kept;
+        }
+        for (String name : packages) {
+            if (name == null || name.isEmpty()) {
+                break;
+            }
+            List<String> next = new ArrayList<>(kept);
+            next.add(name);
+            if (data(title, next).getBytes(StandardCharsets.UTF_8).length > maxBytes) {
+                break;
+            }
+            kept = next;
+        }
+        return kept;
     }
 
     static String title(String data) {

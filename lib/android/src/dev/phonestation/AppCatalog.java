@@ -55,7 +55,7 @@ final class AppCatalog {
 
         default boolean launcher(String packageName) { return false; }
 
-        default String pin(String title, List<String> packages) { throw new FileFailure("桌面不支持固定快捷方式"); }
+        default Json pin(String title, List<String> packages) { throw new FileFailure("桌面不支持固定快捷方式"); }
 
         default void open(String packageName) { throw new FileFailure("打不开这个应用"); }
 
@@ -124,15 +124,29 @@ final class AppCatalog {
     }
 
     static Json pin(String title, List<String> packages) {
-        if (title == null || title.trim().isEmpty() || title.length() > 40 || packages == null ||
-                packages.isEmpty() || packages.size() > 32) { throw new FileFailure("分组需要名称和 1 至 32 个应用"); }
+        if (title == null || title.trim().isEmpty() || title.length() > 40 || packages == null || packages.isEmpty()) {
+            throw new FileFailure("分组需要名称和至少 1 个应用");
+        }
         for (String name : packages) {
-            if (!PACKAGE.matcher(name).matches()) { throw new FileFailure("应用名无效"); }
+            if (name == null || !PACKAGE.matcher(name).matches()) { throw new FileFailure("应用名无效"); }
         }
         Source current = source;
         if (current == null) { throw new FileFailure("没有应用列表"); }
-        String state = current.pin(title.trim(), packages);
-        return Json.obj().put("state", state);
+        String trimmed = title.trim();
+        List<String> fitted = AppFolderLink.fit(trimmed, packages, AppFolderLink.MAX_BYTES);
+        if (fitted.isEmpty()) { throw new FileFailure("分组链接装不下应用"); }
+        Json report = current.pin(trimmed, fitted);
+        if (report == null || !report.isObject() || report.get("state") == null || !report.get("state").isString()) {
+            throw new FileFailure("手机未确认固定请求");
+        }
+        if (report.get("proceed") == null) {
+            String state = report.get("state").string();
+            report.put("proceed", "updated".equals(state) || "added".equals(state));
+        }
+        if (report.get("clicked") == null) { report.put("clicked", false); }
+        report.put("kept", fitted.size());
+        report.put("total", packages.size());
+        return report;
     }
 
     static Json open(String packageName) {

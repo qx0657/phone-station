@@ -35,9 +35,9 @@ final class AppCatalogTest {
                             new AppCatalog.Row("com.example.frozen", "已冻", false, 2, -1, null, false));
                 }
                 public boolean launcher(String packageName) { return "com.fake.home".equals(packageName); }
-                public String pin(String title, List<String> packages) {
+                public Json pin(String title, List<String> packages) {
                     pinned.add(title + ":" + packages.size());
-                    return pinned.size() == 1 ? "requested" : "updated";
+                    return Json.obj().put("state", pinned.size() == 1 ? "requested" : "updated");
                 }
                 public void open(String packageName) { opened.add(packageName); }
                 public void requestUninstall(String packageName) { requested.add(packageName); }
@@ -82,8 +82,15 @@ final class AppCatalogTest {
             mustThrow(() -> AppCatalog.pin("工具", List.of("bad package")), "应用名无效");
             Json pinFirst = AppCatalog.pin(" 常用工具 ", List.of("com.example.app"));
             expect("requested".equals(pinFirst.get("state").string()) && pinned.get(0).equals("常用工具:1"), "first pin requested");
+            expect(!pinFirst.get("proceed").boolValue() && !pinFirst.get("clicked").boolValue(), "first pin waits");
+            expect(pinFirst.get("kept").longValue() == 1 && pinFirst.get("total").longValue() == 1, "first pin size");
             Json pinSecond = AppCatalog.pin("常用工具", List.of("com.example.app"));
-            expect("updated".equals(pinSecond.get("state").string()), "second pin updated");
+            expect("updated".equals(pinSecond.get("state").string()) && pinSecond.get("proceed").boolValue(), "second pin updated");
+            List<String> many = new ArrayList<>();
+            for (int i = 0; i < 33; i++) { many.add("com.example.tool" + i); }
+            Json pinMany = AppCatalog.pin("工具", many);
+            expect("updated".equals(pinMany.get("state").string()) && "工具:33".equals(pinned.get(2)), "thirty three still pins");
+            expect(pinMany.get("kept").longValue() == 33 && pinMany.get("total").longValue() == 33, "thirty three kept");
 
             Json plainFreeze = AppCatalog.setEnabled("com.vendor.plain", false, "enhanced", true);
             expect(plainFreeze.get("impact").string().contains("已冻结") && enabled.get(enabled.size() - 1).equals("com.vendor.plain:false"), "non-critical system freeze");
