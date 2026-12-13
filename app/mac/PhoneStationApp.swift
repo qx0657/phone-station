@@ -104,6 +104,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        station.phoneVolume.stop()
         station.camera.stop()
         station.microphone.stop(synchronous: true)
         station.link.stopWatch()

@@ -6,11 +6,15 @@ final class PhoneFilesModel: ObservableObject {
     enum Pane { case phone, received, trash }
     @Published var pane = Pane.phone
     @Published var phonePath = FileShare.phoneHome
+    /// Bumped when a transfer finishes moving into the folder the page is showing.
+    @Published var revision = 0
+    var rememberedOwner: LibraryCacheKey?
     func open(_ path: String) {
         guard FileShare.browseAllowed(path) else { return }
         pane = .phone
         phonePath = path
     }
+    func noteChange() { revision += 1 }
 }
 
 struct PhoneEntry: Identifiable {
@@ -25,7 +29,7 @@ struct PhoneEntry: Identifiable {
         if isParent { return "arrow.turn.up.left" }
         if directory { return "folder.fill" }
         switch (name as NSString).pathExtension.lowercased() {
-        case "jpg", "jpeg", "png", "heic", "webp": return "photo"
+        case "jpg", "jpeg", "png", "heic", "webp", "gif": return "photo"
         case "mov", "mp4", "mkv": return "film"
         case "apk": return "shippingbox"
         case "zip", "gz", "rar": return "doc.zipper"
@@ -62,6 +66,24 @@ struct PhoneEntry: Identifiable {
                        size: row.size, modified: row.modified)
         }
     }
+
+    init(name: String, path: String, directory: Bool, size: Int64, modified: Int64, isParent: Bool = false) {
+        self.name = name
+        self.path = path
+        self.directory = directory
+        self.size = size
+        self.modified = modified
+        self.isParent = isParent
+    }
+
+    init(snapshot: FolderSnapshot, folder: String) {
+        self.init(name: snapshot.name, path: folder + "/" + snapshot.name, directory: snapshot.directory,
+                  size: snapshot.size, modified: snapshot.modified)
+    }
+
+    var snapshot: FolderSnapshot {
+        FolderSnapshot(name: name, directory: directory, size: size, modified: modified)
+    }
 }
 
 struct FilesWorkspace: View {
@@ -73,26 +95,33 @@ struct PhoneBrowser: View {
     @ObservedObject var station: Station
     @ObservedObject var model: PhoneFilesModel
     @ObservedObject private var folders: LibraryStore<String, [PhoneEntry]>
-    @StationViewState private var selected: String?
+    @StationViewState private var selected = Set<String>()
     @StationViewState private var query = ""
     @AppStorage("browserShowsHidden") private var showHidden = false
     @StationViewState private var sort = [KeyPathComparator(\PhoneEntry.name, comparator: .localizedStandard)]
     @StationViewState private var notice = ""
     @StationViewState private var busy = false
-    @StationViewState private var namePrompt: NamePrompt?
     @StationViewState private var pending: PendingFile?
-    @StationViewState private var trashTarget: PhoneEntry?
+    @StationViewState private var trashTargets: [PhoneEntry] = []
     @StationViewState private var showQueue = false
+    @StationViewState private var renaming: String?
+    @StationViewState private var renameText = ""
+    @StationViewState private var makingFolder = false
+    @StationViewState private var folderName = ""
+    @StationViewState private var claimed = Set<String>()
+    @StationViewState private var preview: PreviewImage?
+    @FocusState private var focusedField: Field?
 
-    struct NamePrompt: Identifiable {
-        let id = UUID()
-        let folder: String
-        let entry: PhoneEntry?
-    }
+    private enum Field: Hashable { case rename, newFolder }
     struct PendingFile {
         let entry: PhoneEntry
         let copy: Bool
         let version: String
+    }
+    struct PreviewImage: Identifiable {
+        let id = UUID()
+        let name: String
+        let image: NSImage
     }
     static var receivedFolder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -104,9 +133,13 @@ struct PhoneBrowser: View {
         self.model = model
         self.route = route
         folders = station.library.folders
+        restoreListed(model.phonePath)
+    }
+    private var owner: LibraryCacheKey {
+        FolderOpen.owner(connected: route.available, current: route.cacheKey, remembered: model.rememberedOwner)
     }
     private var slot: LibraryStore<String, [PhoneEntry]>.Slot {
-        folders.slot(model.phonePath, owner: route.cacheKey)
+        folders.slot(model.phonePath, owner: owner)
     }
     private var entries: [PhoneEntry] { slot.value ?? [] }
     private var visible: [PhoneEntry] {
@@ -120,7 +153,11 @@ struct PhoneBrowser: View {
         guard query.isEmpty, let parent = PhoneEntry.parentDirectory(in: model.phonePath) else { return visible }
         return [parent] + visible
     }
-    private var selectedEntry: PhoneEntry? { rows.first { $0.id == selected } }
+    private var selectedEntries: [PhoneEntry] { rows.filter { !$0.isParent && selected.contains($0.id) } }
+    private var selectedEntry: PhoneEntry? { selectedEntries.count == 1 ? selectedEntries[0] : nil }
+    private var folderLoadID: String {
+        "\(model.phonePath)|\(route.available)|\(route.device ?? "")|\(route.endpoint)|\(model.revision)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -137,45 +174,72 @@ struct PhoneBrowser: View {
                             ScrollView { TransferList(queue: station.transfers).padding(16) }.frame(width: 360, height: 240)
                         }
                 }
-                LibraryButton(title: "发送到手机", symbol: "square.and.arrow.up") { chooseUploads() }
-                    .disabled(!route.available).help(StationL10n.text("发送到手机 Download/手机工位"))
+                if model.pane == .received {
+                    LibraryButton(title: "发送到手机", symbol: "square.and.arrow.up") { chooseUploads() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!route.available)
+                        .help(StationL10n.text("发送到手机 Download/手机工位"))
+                }
             }
             switch model.pane {
             case .phone: phonePane
             case .received: ReceivedFiles(folder: Self.receivedFolder)
             case .trash: TrashBrowser(station: station)
             }
-            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary).textSelection(.enabled) }
             StationOperationFeedback(station: station)
         }
         .libraryPageInsets()
-        .stationFileDrop(station)
-        .onChange(of: model.phonePath) { _, _ in selected = nil; query = ""; notice = "" }
-        .onChange(of: model.pane) { _, _ in notice = ""; selected = nil }
-        .sheet(item: $namePrompt) { prompt in
-            FileNameEditor(title: prompt.entry == nil ? "新建文件夹" : "重命名", initial: prompt.entry?.name ?? "") { name in
-                perform { try await changeName(prompt, name) }
+        .onChange(of: model.phonePath) { _, _ in
+            selected = []
+            query = ""
+            notice = ""
+            renaming = nil
+            makingFolder = false
+        }
+        .onChange(of: model.pane) { _, _ in notice = ""; selected = [] }
+        .onAppear { installExporter(); station.phoneVolume.retry() }
+        .sheet(item: $preview) { item in
+            VStack(alignment: .leading, spacing: 12) {
+                Text(item.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                Image(nsImage: item.image).resizable().scaledToFit().frame(maxWidth: 720, maxHeight: 640)
+                HStack {
+                    Spacer()
+                    Button(StationL10n.text("关闭")) { preview = nil }.keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(20)
+            .frame(minWidth: 360, minHeight: 240)
+        }
+        .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { !trashTargets.isEmpty }, set: { if !$0 { trashTargets = [] } })) {
+            Button(StationL10n.text("取消"), role: .cancel) {}
+            Button(StationL10n.text("移入回收站"), role: .destructive) {
+                let entries = trashTargets
+                trashTargets = []
+                perform { try await trash(entries) }
+            }
+        } message: {
+            if trashTargets.count == 1, let name = trashTargets.first?.name {
+                Text(StationL10n.format("“{0}”可以从最近删除中恢复。", name))
+            } else {
+                Text(StationL10n.format("{0} 个项目可以从最近删除中恢复。", String(trashTargets.count)))
             }
         }
-        .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { trashTarget != nil }, set: { if !$0 { trashTarget = nil } }),
-               presenting: trashTarget) { entry in
-            Button(StationL10n.text("取消"), role: .cancel) {}
-            Button(StationL10n.text("移入回收站"), role: .destructive) { perform { try await trash(entry) } }
-        } message: { Text(StationL10n.format("“{0}”可以从最近删除中恢复。", $0.name)) }
     }
 
     private var phonePane: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                if model.phonePath != FileShare.phoneHome {
-                    breadcrumbTrail
-                }
-                Spacer(minLength: 4)
+                breadcrumbTrail
                 LibrarySearch(prompt: "搜索当前文件夹", text: $query).frame(maxWidth: 200)
                 LibraryButton(title: "新建文件夹", symbol: "folder.badge.plus", iconOnly: true) {
-                    namePrompt = NamePrompt(folder: model.phonePath, entry: nil)
+                    makingFolder = true
+                    folderName = ""
+                    focusedField = .newFolder
                 }.disabled(!route.available || busy)
                 Menu {
+                    Button(StationL10n.text("发送到手机")) { chooseUploads() }
+                    Button(StationL10n.text("在访达中打开手机存储")) { openVolume() }
+                        .disabled(station.phoneVolume.root == nil)
                     Toggle(StationL10n.text("显示隐藏项目"), isOn: $showHidden)
                     Button(StationL10n.text("刷新")) { refresh() }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -184,197 +248,303 @@ struct PhoneBrowser: View {
                     .help(StationL10n.text("显示与位置"))
                     .accessibilityLabel(StationL10n.text("显示与位置"))
             }.padding(.horizontal, 12).padding(.vertical, 10)
-            Divider()
-            if !route.available {
-                LibraryConnection(station: station, detail: "连接后可以浏览手机共享存储。")
-            } else if slot.waiting {
-                LibraryMessage(symbol: "folder", title: "正在读取文件夹", loading: true)
-            } else if !slot.blockingFailure.isEmpty {
-                LibraryReadError(station: station, message: slot.blockingFailure) { refresh() }
-            } else if rows.isEmpty {
-                LibraryMessage(symbol: "folder", title: query.isEmpty ? "没有可见项目" : "没有匹配的文件",
-                               actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }
-            } else {
-                Table(rows, selection: $selected, sortOrder: $sort) {
-                    TableColumn(StationL10n.text("名称"), value: \.name) { entry in
-                        Label { Text(entry.name).lineLimit(1).truncationMode(.middle) } icon: {
-                            Image(systemName: entry.symbol).foregroundStyle(entry.isParent || !entry.directory ? Color.secondary : Color.accentColor)
-                        }
-                        .padding(.vertical, 3)
-                        .accessibilityLabel(entry.isParent ? StationL10n.text("上一级") : entry.name)
-                    }
-                    TableColumn(StationL10n.text("修改时间"), value: \.modified) { entry in
-                        if entry.modified > 0 { Text(Date(timeIntervalSince1970: Double(entry.modified) / 1000), format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary) }
-                    }.width(min: 90, ideal: 128, max: 160)
-                    TableColumn(StationL10n.text("大小"), value: \.size) { entry in
-                        Text(entry.directory ? "—" : TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary)
-                    }.width(min: 52, ideal: 70, max: 95)
-                }
-                .tableStyle(.inset(alternatesRowBackgrounds: false))
-                .scrollContentBackground(.hidden)
-                .contextMenu(forSelectionType: String.self) { paths in
-                    if let id = paths.first, let entry = rows.first(where: { $0.id == id }) {
-                        if entry.isParent {
-                            Button(StationL10n.text("上一级")) { model.open(entry.path) }
-                        } else {
-                            actions(entry)
-                        }
-                    }
-                } primaryAction: { paths in
-                    if let id = paths.first, let entry = rows.first(where: { $0.id == id }) {
-                        if entry.isParent { model.open(entry.path) }
-                        else if entry.directory { model.open(entry.path) }
-                        else { download(entry) }
-                    }
-                }
-            }
-            if !slot.refreshFailure.isEmpty {
-                Text(StationL10n.text(slot.refreshFailure))
-                    .font(.callout).foregroundStyle(StationPalette.caution)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-            }
-            Divider()
-            HStack(spacing: 8) {
-                if busy || slot.refreshing {
-                    ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
-                }
-                if let pending {
-                    Image(systemName: pending.copy ? "doc.on.doc" : "folder").foregroundStyle(.secondary)
-                    Text(pending.entry.name).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button(StationL10n.text(pending.copy ? "复制到这里" : "移动到这里")) { paste(pending) }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
+            if makingFolder {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus").foregroundStyle(.secondary)
+                    TextField(StationL10n.text("文件夹名称"), text: $folderName)
+                        .textFieldStyle(.plain)
+                        .focused($focusedField, equals: .newFolder)
+                        .onSubmit { commitFolder() }
+                        .onExitCommand { makingFolder = false; folderName = "" }
+                    Button(StationL10n.text("创建")) { commitFolder() }
+                        .buttonStyle(.bordered).controlSize(.small)
                         .disabled(!route.available || busy)
-                    Button(StationL10n.text("取消")) { self.pending = nil }.controlSize(.small)
-                } else if let entry = selectedEntry, entry.isParent {
-                    Image(systemName: entry.symbol).foregroundStyle(.secondary)
-                    Text(entry.name).lineLimit(1)
-                    Spacer(minLength: 4)
-                    LibraryButton(title: "上一级", symbol: "arrow.up") { model.open(entry.path) }
-                        .controlSize(.small).disabled(busy || !route.available)
-                } else if let entry = selectedEntry {
-                    Image(systemName: entry.symbol).foregroundStyle(entry.directory ? Color.accentColor : .secondary)
-                    Text(entry.name).lineLimit(1).truncationMode(.middle)
-                    if !entry.directory {
-                        Text(TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary).font(.caption)
-                    }
-                    Spacer(minLength: 4)
-                    if entry.directory {
-                        LibraryButton(title: "打开文件夹", symbol: "folder") { model.open(entry.path) }.controlSize(.small).disabled(busy || !route.available)
-                    } else {
-                        LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { download(entry) }.controlSize(.small).disabled(busy || !route.available)
-                    }
-                    LibraryButton(title: "重命名…", symbol: "pencil", iconOnly: true) {
-                        namePrompt = NamePrompt(folder: model.phonePath, entry: entry)
-                    }.controlSize(.small).disabled(busy || !route.available)
-                    if !entry.directory {
-                        LibraryButton(title: "复制到…", symbol: "doc.on.doc", iconOnly: true) { stage(entry, copy: true) }.controlSize(.small).disabled(busy || !route.available)
-                    }
-                    LibraryButton(title: "移动到…", symbol: "arrow.right.doc.on.clipboard", iconOnly: true) { stage(entry, copy: false) }.controlSize(.small).disabled(busy || !route.available)
-                    LibraryButton(title: "移入回收站", symbol: "trash", iconOnly: true) { trashTarget = entry }.controlSize(.small).disabled(busy || !route.available)
-                } else {
-                    Text(slot.value != nil && route.available && slot.blockingFailure.isEmpty ? StationL10n.format("{0} 个项目", String(visible.count)) : "—")
-                        .foregroundStyle(.secondary)
+                    Button(StationL10n.text("取消")) { makingFolder = false; folderName = "" }
+                        .controlSize(.small)
                 }
-            }.font(.callout).padding(.horizontal, 13).frame(minHeight: 40)
+                .padding(.horizontal, 12).padding(.bottom, 8)
+            }
+            Divider()
+            folderBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            statusStrip
+            Divider()
+            actionBar
         }
         .librarySurface()
-        .task(id: model.phonePath) { readFolder(model.phonePath, force: false) }
+        .task(id: folderLoadID) { readFolder(model.phonePath, force: false) }
     }
-    private var ancestors: [String] {
-        var paths = [String](), path = model.phonePath
-        while path != FileShare.phoneHome {
-            path = (path as NSString).deletingLastPathComponent
-            guard FileShare.browseAllowed(path) else { break }
-            paths.append(path)
+
+    @ViewBuilder private var folderBody: some View {
+        if !route.available && slot.value == nil {
+            LibraryConnection(station: station, detail: "连接后可以浏览手机共享存储。")
+        } else if slot.waiting {
+            LibraryMessage(symbol: "folder", title: "正在读取文件夹", loading: true)
+        } else if !slot.blockingFailure.isEmpty {
+            LibraryReadError(station: station, message: slot.blockingFailure) { refresh() }
+        } else if rows.isEmpty {
+            LibraryMessage(symbol: "folder", title: query.isEmpty ? "没有可见项目" : "没有匹配的文件",
+                           actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }
+        } else {
+            Table(of: PhoneEntry.self, selection: $selected, sortOrder: $sort) {
+                TableColumn(StationL10n.text("名称"), value: \.name) { entry in nameCell(entry) }
+                TableColumn(StationL10n.text("修改时间"), value: \.modified) { entry in
+                    if entry.modified > 0 {
+                        Text(Date(timeIntervalSince1970: Double(entry.modified) / 1000), format: .dateTime.month().day().hour().minute())
+                            .foregroundStyle(.secondary)
+                    }
+                }.width(min: 90, ideal: 128, max: 160)
+                TableColumn(StationL10n.text("大小"), value: \.size) { entry in
+                    Text(entry.directory ? "—" : TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary)
+                }.width(min: 52, ideal: 70, max: 95)
+            } rows: {
+                ForEach(rows) { entry in
+                    TableRow(entry)
+                        .itemProvider { entry.isParent ? nil : PhoneDragExporter.provider(dragItem(entry)) }
+                        .dropDestination(for: PhoneDragItem.self) { items in acceptPhone(items, row: entry) }
+                        .dropDestination(for: URL.self) { urls in _ = acceptURLs(urls, row: entry) }
+                }
+            }
+            .tableStyle(.inset(alternatesRowBackgrounds: false))
+            .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, let entry = rows.first(where: { $0.id == id }) {
+                    if entry.isParent { Button(StationL10n.text("上一级")) { model.open(entry.path) } }
+                    else { actions(entry) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first, let entry = rows.first(where: { $0.id == id }) { openEntry(entry) }
+            }
+            .dropDestination(for: PhoneDragItem.self) { items, _ in
+                acceptPhone(items, row: nil)
+                return true
+            }
+            .dropDestination(for: URL.self) { urls, _ in acceptURLs(urls, row: nil) }
+        }
+    }
+
+    private func nameCell(_ entry: PhoneEntry) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: entry.symbol)
+                .foregroundStyle(entry.isParent || !entry.directory ? Color.secondary : Color.accentColor)
+            if renaming == entry.path {
+                TextField(StationL10n.text("名称"), text: $renameText)
+                    .textFieldStyle(.plain)
+                    .focused($focusedField, equals: .rename)
+                    .onSubmit { commitRename(entry) }
+                    .onExitCommand { renaming = nil }
+            } else {
+                Text(entry.isParent ? "..." : entry.name)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityLabel(entry.isParent ? StationL10n.text("上一级") : entry.name)
+    }
+
+    private var crumbs: [String] {
+        var paths = [FileShare.phoneHome]
+        guard model.phonePath.hasPrefix(FileShare.phoneHome) else { return paths }
+        var built = FileShare.phoneHome
+        for part in model.phonePath.dropFirst(FileShare.phoneHome.count).split(separator: "/") where !part.isEmpty {
+            built += "/" + part
+            guard FileShare.browseAllowed(built) else { break }
+            paths.append(built)
         }
         return paths
     }
+
     private var breadcrumbTrail: some View {
-        let trail = (ancestors.reversed() + [model.phonePath]).suffix(3)
-        return HStack(spacing: 3) {
-            if ancestors.count >= 3 {
-                Text("…").foregroundStyle(.tertiary)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-            }
-            ForEach(Array(trail.enumerated()), id: \.element) { idx, path in
-                if idx > 0 {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-                }
-                let title = path == FileShare.phoneHome ? StationL10n.text("手机存储") : (path as NSString).lastPathComponent
-                if path == model.phonePath {
-                    Text(title).foregroundStyle(.primary).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                } else {
-                    Button(title) { model.open(path) }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 3) {
+                ForEach(Array(crumbs.enumerated()), id: \.element) { index, path in
+                    if index > 0 {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    }
+                    let title = path == FileShare.phoneHome ? StationL10n.text("手机存储") : (path as NSString).lastPathComponent
+                    if path == model.phonePath {
+                        Text(title).foregroundStyle(.primary).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            .padding(.horizontal, 4)
+                    } else {
+                        Button(title) { model.open(path) }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                            .background { HoverWash(radius: 4) }
+                            .help(title)
+                    }
                 }
             }
         }
+        .frame(height: 22)
         .font(.callout)
-        .lineLimit(1)
         .help(model.phonePath)
     }
+
+    private var statusStrip: some View {
+        let items = station.transfers.items
+        let running = items.contains { $0.state == .queued || $0.state == .sending }
+        let active = items.last { $0.state == .sending } ?? items.last { $0.state == .queued }
+        let failed = items.filter { $0.state == .failed }.map(\.displayName)
+        let show = (!route.available && slot.value != nil) || !slot.refreshFailure.isEmpty || !notice.isEmpty
+            || pending != nil || running || !failed.isEmpty || busy || slot.refreshing
+        return VStack(alignment: .leading, spacing: 4) {
+            if !route.available && slot.value != nil {
+                Text(StationL10n.text("未连接")).font(.caption).foregroundStyle(StationPalette.caution)
+            }
+            if !slot.refreshFailure.isEmpty {
+                Text(StationL10n.text(slot.refreshFailure)).font(.caption).foregroundStyle(StationPalette.caution)
+            }
+            if !notice.isEmpty {
+                Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let pending {
+                HStack(spacing: 8) {
+                    Text(pending.entry.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Button(StationL10n.text(pending.copy ? "复制到这里" : "移动到这里")) { paste(pending) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(!route.available || busy)
+                    Button(StationL10n.text("取消")) { self.pending = nil }.controlSize(.small)
+                }
+            }
+            if running, let active {
+                HStack(spacing: 8) {
+                    ProgressView(value: active.total > 0 ? Double(active.sent) / Double(active.total) : nil)
+                        .controlSize(.small)
+                    Text(active.displayName).lineLimit(1).truncationMode(.middle)
+                    Text("\(TransferBytes.text(active.sent)) / \(TransferBytes.text(active.total))")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+            } else if !failed.isEmpty {
+                Text(StationL10n.format("未完成：{0}", failed.joined(separator: "、")))
+                    .font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
+            } else if busy || slot.refreshing {
+                ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, show ? 12 : 0)
+        .padding(.vertical, show ? 6 : 0)
+        .frame(maxWidth: .infinity, alignment: show ? .leading : .center)
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 8) {
+            if selected == [".."], let parent = rows.first(where: \.isParent) {
+                Text(StationL10n.text("上一级")).lineLimit(1)
+                Spacer(minLength: 4)
+                LibraryButton(title: "上一级", symbol: "arrow.up") { model.open(parent.path) }
+                    .controlSize(.small).disabled(busy)
+            } else if selectedEntries.count > 1 {
+                Text(StationL10n.format("{0} 个项目", String(selectedEntries.count))).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if selectedEntries.allSatisfy({ !$0.directory }) {
+                    LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { download(selectedEntries) }
+                        .controlSize(.small).disabled(busy || !route.available)
+                }
+                LibraryButton(title: "移入回收站", symbol: "trash") { trashTargets = selectedEntries }
+                    .controlSize(.small).disabled(busy || !route.available)
+            } else if let entry = selectedEntry {
+                Image(systemName: entry.symbol).foregroundStyle(entry.directory ? Color.accentColor : .secondary)
+                Text(entry.name).lineLimit(1).truncationMode(.middle)
+                if !entry.directory {
+                    Text(TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary).font(.caption)
+                }
+                Spacer(minLength: 4)
+                LibraryButton(title: "打开", symbol: entry.directory ? "folder" : "eye") { openEntry(entry) }
+                    .buttonStyle(.borderedProminent).controlSize(.small).disabled(busy)
+                if !entry.directory {
+                    LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { download([entry]) }
+                        .controlSize(.small).disabled(busy || !route.available)
+                }
+                LibraryButton(title: "重命名", symbol: "pencil") { beginRename(entry) }
+                    .controlSize(.small).disabled(busy || !route.available)
+                LibraryButton(title: "移动", symbol: "arrow.right.doc.on.clipboard") { stage(entry, copy: false) }
+                    .controlSize(.small).disabled(busy || !route.available)
+                LibraryButton(title: "移入回收站", symbol: "trash") { trashTargets = [entry] }
+                    .controlSize(.small).disabled(busy || !route.available)
+            } else {
+                Text(slot.value != nil && slot.blockingFailure.isEmpty ? StationL10n.format("{0} 个项目", String(visible.count)) : "—")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 13)
+        .frame(minHeight: 40)
+    }
+
     @ViewBuilder private func actions(_ entry: PhoneEntry) -> some View {
         Group {
-            if entry.directory { Button(StationL10n.text("打开文件夹")) { model.open(entry.path) } }
-            else { Button(StationL10n.text("送到 Mac")) { download(entry) } }
+            Button(StationL10n.text("打开")) { openEntry(entry) }
+            if !entry.directory { Button(StationL10n.text("送到 Mac")) { download([entry]) } }
             Divider()
-            Button(StationL10n.text("重命名…")) { namePrompt = NamePrompt(folder: model.phonePath, entry: entry) }
+            Button(StationL10n.text("重命名")) { beginRename(entry) }
             if !entry.directory { Button(StationL10n.text("复制到…")) { stage(entry, copy: true) } }
-            Button(StationL10n.text("移动到…")) { stage(entry, copy: false) }
+            Button(StationL10n.text("移动")) { stage(entry, copy: false) }
             Divider()
-            Button(StationL10n.text("移入回收站"), role: .destructive) { trashTarget = entry }
+            Button(StationL10n.text("移入回收站"), role: .destructive) { trashTargets = [entry] }
         }.disabled(!route.available || busy)
     }
+
     private func refresh() { readFolder(model.phonePath, force: true) }
-    /// A confirmed change here also makes the other folders, the trash and the photo grid refresh on their next visit.
+
     private func changedFiles() {
-        selected = nil
         station.library.phoneFilesChanged(route.cacheKey, except: model.phonePath)
-        refresh()
+        readFolder(model.phonePath, force: true)
     }
+
+    private func restoreListed(_ folder: String) {
+        if route.available { model.rememberedOwner = route.cacheKey }
+        let owner = FolderOpen.owner(connected: route.available, current: route.cacheKey, remembered: model.rememberedOwner)
+        guard folders.slot(folder, owner: owner).value == nil else { return }
+        let device = FolderCache.resolvedDevice(device: owner.device ?? route.device, endpoint: owner.endpoint)
+        guard let rows = FolderCache.load(directory: FolderCache.supportDirectory, device: device, path: folder) else { return }
+        folders.present(folder, owner: owner, rows.map { PhoneEntry(snapshot: $0, folder: folder) })
+    }
+
+    /// A cached list is drawn before the phone is checked. Disconnect keeps that list and says 未连接.
     private func readFolder(_ folder: String, force: Bool) {
-        guard route.available else { return }
-        let owner = route.cacheKey
+        if route.available { model.rememberedOwner = route.cacheKey }
+        let owner = FolderOpen.owner(connected: route.available, current: route.cacheKey, remembered: model.rememberedOwner)
+        let device = FolderCache.resolvedDevice(device: owner.device ?? route.device, endpoint: owner.endpoint)
+        if folders.slot(folder, owner: owner).value == nil,
+           let cached = FolderCache.load(directory: FolderCache.supportDirectory, device: device, path: folder) {
+            folders.present(folder, owner: owner, cached.map { PhoneEntry(snapshot: $0, folder: folder) })
+        }
+        let hasCache = folders.slot(folder, owner: owner).value != nil
+        switch FolderOpen.plan(hasCache: hasCache, connected: route.available) {
+        case .showOffline, .offlineEmpty:
+            return
+        case .showThenVerify, .wait:
+            break
+        }
         let session = route
         let reader = station
         let endpoint = AdbDeviceStream.Endpoint.configured(ProcessInfo.processInfo.environment)
+        let directory = FolderCache.supportDirectory
         let fetch: @MainActor () async throws -> [PhoneEntry] = {
-            if let serial = session.device, let endpoint {
-                do {
-                    let listed = try await AdbDirectory.list(serial: serial, path: folder, endpoint: endpoint) { rows in
-                        let shown = PhoneEntry.syncEntries(rows, at: folder)
-                        Task { @MainActor in folders.reveal(folder, owner: owner, shown) }
-                    }
-                    return PhoneEntry.syncEntries(listed, at: folder)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch AdbDirectory.Failure.tooBig {
-                    throw AdbDirectory.Failure.tooBig
-                } catch {
-                    // sync 服务不可用时仍走原来的文件通道。
-                }
-            }
-            let entries = try await DirectoryPages.collect { offset in
-                let reply = try await reader.libraryCall(session, "files_list",
-                                                          ["path": folder, "offset": offset, "limit": FileShare.browserPage])
-                try Task.checkCancellation()
-                return reply
-            } onPage: { rows in
-                if let listed = try? PhoneEntry.listing(["path": folder, "entries": rows], at: folder) {
-                    folders.reveal(folder, owner: owner, listed)
-                }
-            }
-            return try PhoneEntry.listing(["path": folder, "entries": entries], at: folder)
+            let listed = try await PhoneDirectory.list(folder: folder, serial: session.device, endpoint: endpoint, page: { offset in
+                try await reader.libraryCall(session, "files_list", [
+                    "path": folder, "offset": offset, "limit": FileShare.browserPage
+                ], timeout: 120)
+            }, reveal: { shown in
+                Task { @MainActor in folders.reveal(folder, owner: owner, shown) }
+            })
+            try? FolderCache.save(directory: directory, device: device, path: folder, rows: listed.map(\.snapshot))
+            FolderCache.rememberDevice(device)
+            return listed
         }
         if force { folders.reload(folder, owner: owner, session: session, fetch: fetch) }
         else { folders.ensure(folder, owner: owner, session: session, fetch: fetch) }
     }
+
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
         guard !busy, route.available else { return }
-        busy = true; notice = ""
+        busy = true
+        notice = ""
         Task { @MainActor in
             defer { busy = false }
             do { try await work() }
@@ -382,6 +552,177 @@ struct PhoneBrowser: View {
             catch { notice = StationL10n.text(error.localizedDescription) }
         }
     }
+
+    private func installExporter() {
+        PhoneDragExporter.pull = { [weak station] item in
+            guard let station else { throw CocoaError(.fileReadNoSuchFile) }
+            return try await station.exportDragged(item)
+        }
+    }
+
+    private func dragItem(_ entry: PhoneEntry) -> PhoneDragItem {
+        let ids = FileDrop.draggedIDs(anchor: entry.id, selected: selected, ordered: rows.map(\.id))
+        let paths = ids.compactMap { id in rows.first { $0.id == id }?.path }
+        return PhoneDragItem(path: entry.path, name: entry.name, directory: entry.directory, group: paths.isEmpty ? [entry.path] : paths)
+    }
+
+    private func claim(_ paths: [String]) -> [String] {
+        var fresh: [String] = []
+        for path in paths where !path.isEmpty && claimed.insert(path).inserted { fresh.append(path) }
+        return fresh
+    }
+
+    private func acceptPhone(_ items: [PhoneDragItem], row: PhoneEntry?) {
+        guard let folder = dropFolder(row) else { return }
+        var paths: [String] = []
+        for item in items {
+            for path in (item.group.isEmpty ? [item.path] : item.group) where !paths.contains(path) { paths.append(path) }
+        }
+        let fresh = claim(paths)
+        guard !fresh.isEmpty else { return }
+        guard route.available, !busy else {
+            claimed.subtract(fresh)
+            return
+        }
+        perform {
+            var failed: [String] = []
+            for path in fresh {
+                let name = (path as NSString).lastPathComponent
+                guard let dest = Self.child(name, in: folder) else { failed.append(name); continue }
+                if dest == path { continue }
+                if dest.hasPrefix(path + "/") { failed.append(name); continue }
+                do {
+                    let version = try await station.libraryStat(route, path: path).version
+                    _ = try await station.libraryCall(route, "files_manage", [
+                        "action": "move", "path": path, "to": dest, "targetVersion": version
+                    ])
+                } catch {
+                    failed.append(name)
+                }
+            }
+            claimed.subtract(fresh)
+            changedFiles()
+            if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
+        }
+    }
+
+    private func acceptURLs(_ urls: [URL], row: PhoneEntry?) -> Bool {
+        var moves: [PhoneDragItem] = []
+        var uploads: [URL] = []
+        for url in urls {
+            if let item = PhoneDragExporter.exported[url.path] { moves.append(item) }
+            else if !FinderJunk.ignored(url.lastPathComponent) { uploads.append(url) }
+        }
+        if !moves.isEmpty { acceptPhone(moves, row: row) }
+        if !uploads.isEmpty { upload(uploads, row: row) }
+        return !moves.isEmpty || !uploads.isEmpty
+    }
+
+    private func upload(_ urls: [URL], row: PhoneEntry?) {
+        guard let folder = dropFolder(row), route.available else {
+            notice = StationL10n.text("手机未连接")
+            return
+        }
+        var failed: [String] = []
+        for url in FileDrop.uploadNames(urls.map(\.lastPathComponent)).compactMap({ name in urls.first { $0.lastPathComponent == name } }) {
+            let original = url.lastPathComponent
+            guard let dest = Self.child(original, in: folder), let temp = Self.shareTempName(original) else {
+                failed.append(original)
+                continue
+            }
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true, let size = values?.fileSize, Int64(size) <= FileShare.maxShareBytes, Int64(size) >= 0 else {
+                failed.append(original)
+                continue
+            }
+            _ = station.transfers.enqueue(name: temp, file: url, total: Int64(size), endpoint: route.endpoint, token: route.token,
+                                          displayName: original, destination: dest)
+        }
+        if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
+    }
+
+    private func dropFolder(_ row: PhoneEntry?) -> String? {
+        FileDrop.destination(current: model.phonePath, rowPath: row?.path,
+                             rowIsDirectory: row?.directory ?? false, rowIsParent: row?.isParent ?? false)
+    }
+
+    private func openEntry(_ entry: PhoneEntry) {
+        if entry.isParent || entry.directory {
+            model.open(entry.path)
+            return
+        }
+        if Self.isImage(entry.name) {
+            previewImage(entry)
+            return
+        }
+        if let url = volumeURL(entry.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            return
+        }
+        download([entry], openAfter: true)
+    }
+
+    private func openVolume() {
+        guard let root = station.phoneVolume.root else { return }
+        NSWorkspace.shared.open(root)
+    }
+
+    private func volumeURL(_ path: String) -> URL? {
+        guard let root = station.phoneVolume.root, path.hasPrefix(FileShare.phoneHome) else { return nil }
+        let relative = path.dropFirst(FileShare.phoneHome.count).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if relative.isEmpty { return root }
+        return relative.split(separator: "/").reduce(root) { $0.appendingPathComponent(String($1)) }
+    }
+
+    private func previewImage(_ entry: PhoneEntry) {
+        perform {
+            let stat = try await station.libraryStat(route, path: entry.path)
+            guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
+            let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
+            guard Int64(data.count) == stat.size, let image = NSImage(data: data), image.isValid else {
+                throw FileTransfer.Failure.incomplete
+            }
+            preview = PreviewImage(name: entry.name, image: image)
+        }
+    }
+
+    private func beginRename(_ entry: PhoneEntry) {
+        guard !entry.isParent else { return }
+        renaming = entry.path
+        renameText = entry.name
+        focusedField = .rename
+    }
+
+    private func commitRename(_ entry: PhoneEntry) {
+        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        renaming = nil
+        guard name != entry.name else { return }
+        let folder = model.phonePath
+        perform {
+            guard let dest = Self.child(name, in: folder) else { throw ClipboardRPC.Failure(message: "这个名字不能用") }
+            let version = try await station.libraryStat(route, path: entry.path).version
+            _ = try await station.libraryCall(route, "files_manage", [
+                "action": "move", "path": entry.path, "to": dest, "targetVersion": version
+            ])
+            selected = [dest]
+            changedFiles()
+        }
+    }
+
+    private func commitFolder() {
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        makingFolder = false
+        folderName = ""
+        guard !name.isEmpty else { return }
+        let folder = model.phonePath
+        perform {
+            guard let dest = Self.child(name, in: folder) else { throw ClipboardRPC.Failure(message: "这个名字不能用") }
+            _ = try await station.libraryCall(route, "files_manage", ["action": "mkdir", "path": dest])
+            selected = [dest]
+            changedFiles()
+        }
+    }
+
     private func stage(_ entry: PhoneEntry, copy: Bool) {
         guard !entry.isParent else { return }
         perform {
@@ -390,97 +731,129 @@ struct PhoneBrowser: View {
             notice = StationL10n.text("打开目标文件夹，然后在列表下方确认。")
         }
     }
+
     private func paste(_ file: PendingFile) {
         let folder = model.phonePath
-        let dest = folder + "/" + file.entry.name
-        if file.copy && file.entry.path == dest {
-            namePrompt = NamePrompt(folder: folder, entry: file.entry)
+        guard let dest = Self.child(file.entry.name, in: folder) else { return }
+        if dest == file.entry.path {
+            pending = nil
+            notice = StationL10n.format("“{0}”已在这个文件夹里，没有覆盖。", file.entry.name)
             return
         }
         perform {
-            _ = try await station.libraryCall(route, "files_manage", ["action": file.copy ? "copy" : "move", "path": file.entry.path,
-                                                                    "to": dest, "targetVersion": file.version])
-            pending = nil; changedFiles(); notice = StationL10n.text("完成")
-        }
-    }
-    private func changeName(_ prompt: NamePrompt, _ name: String) async throws {
-        guard let dest = Self.child(name, in: prompt.folder) else { throw ClipboardRPC.Failure(message: "这个名字不能用") }
-        if let file = prompt.entry {
-            let copying = pending?.copy == true && pending?.entry.path == file.path
-            let version: String
-            if copying, let pending { version = pending.version }
-            else { version = try await station.libraryStat(route, path: file.path).version }
-            _ = try await station.libraryCall(route, "files_manage", ["action": copying ? "copy" : "move", "path": file.path, "to": dest, "targetVersion": version])
+            _ = try await station.libraryCall(route, "files_manage", [
+                "action": file.copy ? "copy" : "move", "path": file.entry.path, "to": dest, "targetVersion": file.version
+            ])
             pending = nil
-        } else {
-            _ = try await station.libraryCall(route, "files_manage", ["action": "mkdir", "path": dest])
+            selected = [dest]
+            changedFiles()
+            notice = StationL10n.text("完成")
+        }
+    }
+
+    private func trash(_ entries: [PhoneEntry]) async throws {
+        var failed: [String] = []
+        for entry in entries where !entry.isParent {
+            do {
+                let version = try await station.libraryStat(route, path: entry.path).version
+                _ = try await station.libraryCall(route, "trash_put", ["path": entry.path, "targetVersion": version])
+                selected.remove(entry.id)
+            } catch {
+                failed.append(entry.name)
+            }
         }
         changedFiles()
+        if failed.isEmpty, let name = entries.count == 1 ? entries.first?.name : nil {
+            notice = StationL10n.format("“{0}”已移入回收站。", name)
+        } else if !failed.isEmpty {
+            notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、"))
+        }
     }
-    static func child(_ name: String, in folder: String) -> String? {
-        let path = folder + "/" + name
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.contains("/"), name != ".", name != "..",
-              FileShare.browseAllowed(path) else { return nil }
-        return path
-    }
-    private func trash(_ entry: PhoneEntry) async throws {
-        guard !entry.isParent else { return }
-        let version = try await station.libraryStat(route, path: entry.path).version
-        _ = try await station.libraryCall(route, "trash_put", ["path": entry.path, "targetVersion": version])
-        notice = StationL10n.format("“{0}”已移入回收站。", entry.name)
-        changedFiles()
-    }
+
     private func chooseUploads() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.message = StationL10n.text("发送到手机 Download/手机工位")
         if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url) } }
     }
-    private func download(_ entry: PhoneEntry) {
-        guard !entry.isParent else { return }
-        guard entry.size >= 0, entry.size <= FileShare.maxShareBytes else { notice = StationL10n.text("这个文件超过分享头能放的长度。"); return }
-        var destination = Self.receivedFolder.appendingPathComponent(entry.name)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            let panel = NSSavePanel()
-            panel.directoryURL = Self.receivedFolder
-            let ext = destination.pathExtension
-            panel.nameFieldStringValue = destination.deletingPathExtension().lastPathComponent + "-2" + (ext.isEmpty ? "" : "." + ext)
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            destination = url
-        }
-        let dest = destination
-        let endpoint = route.endpoint
-        let token = route.token
-        perform {
-            let stat = try await station.libraryStat(route, path: entry.path)
-            guard stat.size == entry.size, stat.size <= FileShare.maxShareBytes else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
-            let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: endpoint, token: token)
-            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: dest, options: .withoutOverwriting)
-            notice = StationL10n.format("已保存到 {0}", dest.path)
-        }
-    }
-}
 
-struct FileNameEditor: View {
-    let title: String
-    @StationViewState private var name: String
-    let submit: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    init(title: String, initial: String, submit: @escaping (String) -> Void) {
-        self.title = title; _name = State(initialValue: initial); self.submit = submit
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text(StationL10n.text(title)).font(.title3.bold())
-            TextField(StationL10n.text("名称"), text: $name)
-            HStack {
-                Spacer()
-                Button(StationL10n.text("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(StationL10n.text("确定")) { dismiss(); submit(name) }.keyboardShortcut(.defaultAction)
-                    .disabled(PhoneBrowser.child(name, in: FileShare.phoneHome) == nil)
+    private func download(_ entries: [PhoneEntry], openAfter: Bool = false) {
+        let files = entries.filter { !$0.isParent && !$0.directory }
+        guard !files.isEmpty else { return }
+        if files.count == 1, let entry = files.first {
+            var destination = Self.receivedFolder.appendingPathComponent(entry.name)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                let panel = NSSavePanel()
+                panel.directoryURL = Self.receivedFolder
+                let ext = destination.pathExtension
+                panel.nameFieldStringValue = destination.deletingPathExtension().lastPathComponent + "-2" + (ext.isEmpty ? "" : "." + ext)
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                destination = url
             }
-        }.padding(22).frame(width: 340)
+            let dest = destination
+            perform {
+                try await save(entry, to: dest)
+                if openAfter { NSWorkspace.shared.open(dest) }
+                else { notice = StationL10n.format("已保存到 {0}", dest.path) }
+            }
+            return
+        }
+        perform {
+            var failed: [String] = []
+            for entry in files {
+                let dest = Self.uniqueReceived(entry.name)
+                do { try await save(entry, to: dest) }
+                catch { failed.append(entry.name) }
+            }
+            if failed.isEmpty { notice = StationL10n.format("已保存到 {0}", Self.receivedFolder.path) }
+            else { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
+        }
+    }
+
+    private func save(_ entry: PhoneEntry, to dest: URL) async throws {
+        let stat = try await station.libraryStat(route, path: entry.path)
+        guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
+        let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
+        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
+        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: dest, options: .withoutOverwriting)
+    }
+
+    static func uniqueReceived(_ name: String) -> URL {
+        let folder = receivedFolder
+        var dest = folder.appendingPathComponent(name)
+        let base = dest.deletingPathExtension().lastPathComponent
+        let ext = dest.pathExtension
+        var number = 2
+        while FileManager.default.fileExists(atPath: dest.path), number < 1000 {
+            let suffix = ext.isEmpty ? "" : "." + ext
+            dest = folder.appendingPathComponent(base + "-\(number)" + suffix)
+            number += 1
+        }
+        return dest
+    }
+
+    static func isImage(_ name: String) -> Bool {
+        ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())
+    }
+
+    static func shareTempName(_ original: String) -> String? {
+        let ext = (original as NSString).pathExtension
+        let ascii = ext.unicodeScalars.allSatisfy { scalar in
+            let value = scalar.value
+            return (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122)
+        }
+        let suffix = ext.isEmpty || !ascii ? "" : "." + ext
+        let token = UUID().uuidString.filter { $0.isLetter || $0.isNumber }.prefix(12)
+        let name = "ps" + token + suffix
+        return FileShare.shareText(name) ? name : nil
+    }
+
+    static func child(_ name: String, in folder: String) -> String? {
+        let path = folder + "/" + name
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.contains("/"), name != ".", name != "..",
+              FileShare.browseAllowed(path) else { return nil }
+        return path
     }
 }
 
@@ -553,6 +926,7 @@ private struct ReceivedFiles: View {
         } catch { items = []; notice = (error as NSError).code == NSFileReadNoSuchFileError ? "" : error.localizedDescription }
     }
 }
+
 private extension URL {
     var abbreviatedPath: String { (path as NSString).abbreviatingWithTildeInPath }
 }

@@ -5,7 +5,12 @@ import Foundation
 final class TransferQueue: ObservableObject {
     struct Item: Identifiable {
         let id: UUID
+        /// Name on the share stream. A drag into the current folder uses an ASCII temporary name.
         let name: String
+        /// Name shown in the queue and spoken when a batch ends.
+        var displayName: String
+        /// Phone path to move the uploaded file to. Nil leaves it in Download/手机工位.
+        var destination: String?
         let file: URL
         let total: Int64
         var sent: Int64
@@ -26,6 +31,8 @@ final class TransferQueue: ObservableObject {
     }
 
     @Published private(set) var items: [Item] = []
+    /// Called after an item leaves the queue's active slot. A failure does not stop the next item.
+    var onFinished: ((Item) -> Void)?
     private let bridge: TransferBridge
     private let session: URLSession
     private var endpoint = ""
@@ -48,13 +55,14 @@ final class TransferQueue: ObservableObject {
         }
     }
 
-    func enqueue(name: String, file: URL, total: Int64, endpoint: String, token: String) -> UUID {
+    func enqueue(name: String, file: URL, total: Int64, endpoint: String, token: String,
+                 displayName: String? = nil, destination: String? = nil) -> UUID {
         self.endpoint = endpoint
         self.token = token
         let scoped = file.startAccessingSecurityScopedResource()
         let id = UUID()
-        items.append(Item(id: id, name: name, file: file, total: total, sent: 0,
-                           state: .queued, taskID: nil, scoped: scoped, started: nil))
+        items.append(Item(id: id, name: name, displayName: displayName ?? name, destination: destination,
+                           file: file, total: total, sent: 0, state: .queued, taskID: nil, scoped: scoped, started: nil))
         trim()
         pump()
         return id
@@ -90,7 +98,9 @@ final class TransferQueue: ObservableObject {
         while active == nil, let index = items.firstIndex(where: { $0.state == .queued }) {
             guard let request = FileShare.uploadRequest(name: items[index].name, size: items[index].total, endpoint: endpoint, token: token) else {
                 items[index].state = .failed
+                items[index].detail = "这个文件名不能经分享头传送"
                 releaseScope(at: index)
+                onFinished?(items[index])
                 continue
             }
             let upload = session.uploadTask(with: request, fromFile: items[index].file)
@@ -129,8 +139,10 @@ final class TransferQueue: ObservableObject {
             }
         }
         releaseScope(at: index)
+        let finished = items[index]
         task = nil
         active = nil
+        onFinished?(finished)
         pump()
     }
 

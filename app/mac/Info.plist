@@ -11,7 +11,7 @@
     <key>CFBundleName</key><string>PhoneStation</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>82</string>
+    <key>CFBundleVersion</key><string>83</string>
     <key>CFBundleURLTypes</key>
     <array><dict>
         <key>CFBundleURLName</key><string>com.qx0657.phonestation.folder</string>
@@ -21,6 +21,12 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>UISupportsDynamicType</key><true/>
+    <key>UTImportedTypeDeclarations</key>
+    <array><dict>
+        <key>UTTypeIdentifier</key><string>com.phonestation.phone-file</string>
+        <key>UTTypeDescription</key><string>Phone Station file</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    </dict></array>
     <key>NSAudioCaptureUsageDescription</key>
     <string>手机工位读取这台 Mac 正在播放的音量，用来让闪光灯跟着声音变化。只读取音量，不录音，也不录屏幕。</string>
 </dict>

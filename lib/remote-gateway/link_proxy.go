@@ -113,8 +113,8 @@ func (g *gateway) shareDownload(w http.ResponseWriter, r *http.Request, value co
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	phonePath := r.Header.Get("Phone-Station-Path")
-	if phonePath == "" || strings.Contains(phonePath, "..") {
+	phonePath, err := decodeSharePath(r.Header.Get("Phone-Station-Path"))
+	if err != nil {
 		http.Error(w, "share", http.StatusBadRequest)
 		return
 	}
@@ -124,23 +124,32 @@ func (g *gateway) shareDownload(w http.ResponseWriter, r *http.Request, value co
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
 
-// originalBytes prefers the LAN direct share stream. Otherwise both sides dial
-// outward and, if that fails, the same bytes finish on the relay share stream.
+// decodeSharePath accepts the ASCII percent-encoding the Mac sends. URLSession
+// drops non-ASCII header bytes, so a raw path would stop at the first one.
+// An ASCII path with no escapes is unchanged. `..` is rejected after decoding.
+func decodeSharePath(header string) (string, error) {
+	if header == "" || strings.Contains(header, "..") {
+		return "", errors.New("share")
+	}
+	decoded, err := url.PathUnescape(header)
+	if err != nil || decoded == "" || strings.Contains(decoded, "..") || strings.Contains(decoded, "\\") || strings.Contains(decoded, "\x00") {
+		return "", errors.New("share")
+	}
+	return decoded, nil
+}
+
+// originalBytes prefers the LAN direct share stream. A direct failure falls
+// through to the peer dial and then the relay, because a stale direct session
+// would otherwise hide a phone that is still reachable. A direct success does
+// not open the relay.
 func (g *gateway) originalBytes(ctx context.Context, phonePath string) ([]byte, error) {
-	if g.directOnline() {
-		if g.directShare != nil {
-			return g.directShare(ctx, phonePath)
-		}
-		g.directMu.Lock()
-		session := g.directSession
-		g.directMu.Unlock()
-		if session != nil && !session.Ended() {
-			return session.Pull(ctx, phonePath)
-		}
+	if body, ok := g.pullDirect(ctx, phonePath); ok {
+		return body, nil
 	}
 	body, _, err := link.FetchOriginal(ctx, link.OriginalPlan{
 		Dial: func(ctx context.Context) ([]byte, error) {
@@ -161,6 +170,32 @@ func (g *gateway) originalBytes(ctx context.Context, phonePath string) ([]byte, 
 		},
 	})
 	return body, err
+}
+
+// pullDirect returns the LAN body only when that attempt succeeded. An error or
+// a missing session returns ok=false so originalBytes can use the other paths.
+func (g *gateway) pullDirect(ctx context.Context, phonePath string) ([]byte, bool) {
+	if !g.directOnline() {
+		return nil, false
+	}
+	if g.directShare != nil {
+		body, err := g.directShare(ctx, phonePath)
+		if err != nil {
+			return nil, false
+		}
+		return body, true
+	}
+	g.directMu.Lock()
+	session := g.directSession
+	g.directMu.Unlock()
+	if session == nil || session.Ended() {
+		return nil, false
+	}
+	body, err := session.Pull(ctx, phonePath)
+	if err != nil {
+		return nil, false
+	}
+	return body, true
 }
 
 // pullPeer signals on the existing session, then dials outward and reads share frames.

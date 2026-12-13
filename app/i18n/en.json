@@ -1838,5 +1838,12 @@
   "本机检查不会上传照片。要识别画面，先配置模型服务。": "The on-device check does not upload photos. Configure a model service before reviewing images.",
   "本机检查照片": "Check photos locally",
   "已更新 {0} 个分组。": "Updated {0} groups.",
-  "模型服务": "Model service"
+  "模型服务": "Model service",
+  "未完成：{0}": "Didn't finish: {0}",
+  "在访达中打开手机存储": "Show phone storage in Finder",
+  "文件夹名称": "Folder name",
+  "创建": "Create",
+  "“{0}”已在这个文件夹里，没有覆盖。": "“{0}” is already in this folder and was not replaced.",
+  "没有送进这个文件夹，临时文件已移入回收站。": "It didn't reach this folder. The temporary file is in Recently Deleted.",
+  "{0} 个项目可以从最近删除中恢复。": "You can restore {0} items from Recently Deleted."
 }

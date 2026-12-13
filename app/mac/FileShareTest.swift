@@ -37,6 +37,16 @@ enum FileShareTest {
         precondition(FileShare.folderFromShortcut(URL(string: "phonestation://folder?path=/storage/emulated/0/Android")!) == nil)
         precondition(FileShare.folderFromShortcut(URL(string: "phonestation://folder/extra?path=/storage/emulated/0")!) == nil)
         precondition(FileShare.folderFromShortcut(URL(string: "https://folder?path=/storage/emulated/0")!) == nil)
+        let chinese = "/storage/emulated/0/BaiduNetdisk/来自：ALI-AN00/DCIM/Camera/摩的师傅二维码.jpg"
+        let header = FileShare.pathHeader(chinese)
+        precondition(header.unicodeScalars.allSatisfy { $0.value <= 0x7e })
+        precondition(!header.contains("来"))
+        precondition(header.contains("%"))
+        precondition(FileShare.pathFromHeader(header) == chinese)
+        precondition(FileShare.pathHeader("/storage/emulated/0/DCIM/a.jpg") == "/storage/emulated/0/DCIM/a.jpg")
+        precondition(FileShare.pathFromHeader(FileShare.pathHeader("/storage/emulated/0/100%.jpg")) == "/storage/emulated/0/100%.jpg")
+        let pull = FileShare.pullRequest(path: chinese, size: 12, endpoint: "http://127.0.0.1:18765/mcp", token: "t")
+        precondition(pull?.value(forHTTPHeaderField: "Phone-Station-Path") == header)
         print("FileShareTest ok")
     }
 }
