@@ -128,18 +128,29 @@ func aiTools() []catalogTool {
 			field("path", "string", "Photo or video path."))),
 		aiTool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema([]string{"path"},
 			field("path", "string", "Photo or video path."))),
-		aiTool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. System apps are read-only.", true, false, schema(nil)),
-		aiTool("apps_pin_group", "Request a launcher shortcut to a named group of apps.", false, false, schema([]string{"title", "packages"},
+		aiTool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. Critical packages include guardReason.", true, false, schema(nil)),
+		aiTool("apps_pin_group", "Request a launcher shortcut to a named group of apps. The shortcut icon is a folder preview.", false, false, schema([]string{"title", "packages"},
 			field("title", "string", "Group name."), field("packages", "array", "One to 32 launchable packages."))),
-		aiTool("apps_uninstall", "Uninstall one non-system app. Standard mode opens the system confirm dialog. Enhanced mode is silent. confirm must be true.", false, true, schema([]string{"package", "confirm"},
+		aiTool("apps_uninstall", "Uninstall one ordinary app, or uninstall updates when updates is true. Standard mode opens the system confirm dialog. Enhanced mode is silent. Whole system packages cannot be removed. confirm must be true.", false, true, schema([]string{"package", "confirm"},
 			field("package", "string", "Package name."),
 			field("mode", "string", "standard or enhanced."),
 			field("confirm", "boolean", "Must be true."),
+			field("updates", "boolean", "True uninstalls a system app update."),
 			field("action", "string", "status queries a receipt."),
 			field("id", "string", "Receipt id."))),
-		aiTool("apps_set_enabled", "Enhanced mode enables or disables one non-system app through Shizuku. Standard mode is refused. confirm must be true.", false, true, schema([]string{"package", "enabled", "confirm"},
+		aiTool("apps_set_enabled", "Enhanced mode freezes or unfreezes one app through Shizuku. Standard mode is refused. Critical packages cannot be frozen. confirm must be true.", false, true, schema([]string{"package", "enabled", "confirm"},
 			field("package", "string", "Package name."),
-			field("enabled", "boolean", "True enables."),
+			field("enabled", "boolean", "True unfreezes."),
+			field("mode", "string", "enhanced."),
+			field("confirm", "boolean", "Must be true."))),
+		aiTool("apps_open", "Open one app that has a launcher entry. Does not use Shizuku.", false, false, schema([]string{"package"},
+			field("package", "string", "Package name."))),
+		aiTool("apps_force_stop", "Enhanced mode force-stops one app through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true.", false, true, schema([]string{"package", "confirm"},
+			field("package", "string", "Package name."),
+			field("mode", "string", "enhanced."),
+			field("confirm", "boolean", "Must be true."))),
+		aiTool("apps_clear", "Enhanced mode clears one app's data through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true. This cannot be undone.", false, true, schema([]string{"package", "confirm"},
+			field("package", "string", "Package name."),
 			field("mode", "string", "enhanced."),
 			field("confirm", "boolean", "Must be true."))),
 		aiTool("activity_list", "Read receipt activity. Clipboard and notification bodies are omitted. Optional id looks up one receipt and does not run it again.", true, false, schema(nil,
@@ -312,6 +323,12 @@ func rewriteAICall(name string, raw json.RawMessage) (aiRoute, error) {
 		return aiRoute{method: "apps.uninstall", params: mustArgs(args)}, nil
 	case "apps_set_enabled":
 		return aiRoute{method: "apps.setenabled", params: mustArgs(args)}, nil
+	case "apps_open":
+		return aiRoute{method: "apps.open", params: mustArgs(args)}, nil
+	case "apps_force_stop":
+		return aiRoute{method: "apps.forcestop", params: mustArgs(args)}, nil
+	case "apps_clear":
+		return aiRoute{method: "apps.clear", params: mustArgs(args)}, nil
 	case "activity_list":
 		return aiRoute{method: "activity.list", params: mustArgs(args)}, nil
 	case "camera_sources":

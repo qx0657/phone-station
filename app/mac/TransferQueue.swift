@@ -13,6 +13,8 @@ final class TransferQueue: ObservableObject {
         var taskID: Int?
         var scoped: Bool
         var started: Date?
+        /// Why the last attempt failed. Empty while queued, sending, or done.
+        var detail: String = ""
     }
 
     enum State: Equatable {
@@ -80,6 +82,7 @@ final class TransferQueue: ObservableObject {
         items[index].sent = 0
         items[index].taskID = nil
         items[index].started = nil
+        items[index].detail = ""
         pump()
     }
 
@@ -110,11 +113,20 @@ final class TransferQueue: ObservableObject {
         let cancelled = (error as NSError?)?.domain == NSURLErrorDomain && (error as NSError?)?.code == NSURLErrorCancelled
         if cancelled {
             items[index].state = .cancelled
+            items[index].detail = ""
         } else if error == nil, status == 204 {
             items[index].state = .done
             items[index].sent = items[index].total
+            items[index].detail = ""
         } else {
             items[index].state = .failed
+            if let error {
+                items[index].detail = error.localizedDescription
+            } else if let status {
+                items[index].detail = "HTTP \(status)"
+            } else {
+                items[index].detail = ""
+            }
         }
         releaseScope(at: index)
         task = nil

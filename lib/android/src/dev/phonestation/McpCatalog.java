@@ -40,11 +40,14 @@ final class McpCatalog {
         tools.add(tool("media_items", "List photos and videos in one album, newest first.", true, false, schema(new String[] {}, props().put("album", text("Album id, or all.")))));
         tools.add(tool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
         tools.add(tool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
-        tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. System apps are read-only.", true, false, schema(new String[] {}, props())));
-        tools.add(tool("apps_pin_group", "Request a launcher shortcut to a named group. The launcher confirms new pins.", false, false,
+        tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. Critical packages include guardReason.", true, false, schema(new String[] {}, props())));
+        tools.add(tool("apps_pin_group", "Request a launcher shortcut to a named group. The launcher confirms new pins. The shortcut icon is a folder preview.", false, false,
                 schema(new String[] {"title", "packages"}, props().put("title", text("Group name.")).put("packages", Json.obj().put("type", "array").put("items", text("Package name."))))));
-        tools.add(tool("apps_uninstall", "Uninstall one non-system app. Standard mode opens the system confirm dialog. Enhanced mode is silent. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true.")).put("action", text("status queries a receipt.")).put("id", text("Receipt id.")))));
-        tools.add(tool("apps_set_enabled", "Enhanced mode enables or disables one non-system app through Shizuku. Standard mode is refused. confirm must be true.", false, true, schema(new String[] {"package", "enabled", "confirm"}, props().put("package", text("Package name.")).put("enabled", bool("True enables.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
+        tools.add(tool("apps_uninstall", "Uninstall one ordinary app, or uninstall updates when updates is true. Standard mode opens the system confirm dialog. Enhanced mode is silent. Whole system packages cannot be removed. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true.")).put("updates", bool("True uninstalls a system app update.")).put("action", text("status queries a receipt.")).put("id", text("Receipt id.")))));
+        tools.add(tool("apps_set_enabled", "Enhanced mode freezes or unfreezes one app through Shizuku. Standard mode is refused. Critical packages cannot be frozen. confirm must be true.", false, true, schema(new String[] {"package", "enabled", "confirm"}, props().put("package", text("Package name.")).put("enabled", bool("True unfreezes.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
+        tools.add(tool("apps_open", "Open one app that has a launcher entry. Does not use Shizuku.", false, false, schema(new String[] {"package"}, props().put("package", text("Package name.")))));
+        tools.add(tool("apps_force_stop", "Enhanced mode force-stops one app through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
+        tools.add(tool("apps_clear", "Enhanced mode clears one app's data through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true. This cannot be undone.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
         tools.add(tool("activity_list", "Read receipt activity. Clipboard and notification bodies are omitted. Optional id looks up one receipt and does not run it again.", true, false, schema(new String[] {}, props().put("id", text("Receipt id.")))));
         tools.add(tool("camera_sources", "List in-app cameras. Standard mode uses CameraManager and needs confirmation on the phone. Enhanced scrcpy is not verified. No virtual camera.", true, false, schema(new String[] {}, props())));
         tools.add(tool("camera_snapshot", "Request one camera snapshot after the phone confirms. The picture is not saved by this computer call. Destination is Pictures/手机工位.", false, false, schema(new String[] {"source", "confirm"}, props().put("source", text("back or front.")).put("confirm", bool("Must be true only after the phone confirms.")).put("sourceKind", text("person, mac, or ai.")).put("sourceName", text("Who asked.")))));
@@ -101,6 +104,9 @@ final class McpCatalog {
             case "apps_uninstall": return "station_apps_uninstall";
             case "apps_pin_group": return "station_apps_pin_group";
             case "apps_set_enabled": return "station_apps_set_enabled";
+            case "apps_open": return "station_apps_open";
+            case "apps_force_stop": return "station_apps_force_stop";
+            case "apps_clear": return "station_apps_clear";
             case "activity_list": return "station_activity_list";
             case "camera_sources": return "station_camera_sources";
             case "camera_snapshot": return "station_camera_snapshot";
@@ -159,6 +165,9 @@ final class McpCatalog {
             case "apps_uninstall": return "station_apps_uninstall";
             case "apps_pin_group": return "station_apps_pin_group";
             case "apps_set_enabled": return "station_apps_set_enabled";
+            case "apps_open": return "station_apps_open";
+            case "apps_force_stop": return "station_apps_force_stop";
+            case "apps_clear": return "station_apps_clear";
             case "activity_list": return "station_activity_list";
             case "camera_sources": return "station_camera_sources";
             case "camera_snapshot": return "station_camera_snapshot";
