@@ -48,62 +48,11 @@ struct PhoneApp: Identifiable {
     }
 }
 
-@MainActor
-final class AppGroups: ObservableObject {
-    @Published private(set) var members: [String: [String]]
-    var names: [String] { members.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
-    private var pinned: Set<String>
-    private let defaults: UserDefaults
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        members = defaults.dictionary(forKey: "phoneAppGroups") as? [String: [String]] ?? [:]
-        pinned = Set(defaults.stringArray(forKey: "phoneAppGroupsPinned") ?? [])
-    }
-    func isPinned(_ name: String) -> Bool { pinned.contains(name) }
-    func markPinned(_ name: String) {
-        guard members[name] != nil else { return }
-        pinned.insert(name)
-        defaults.set(pinned.sorted(), forKey: "phoneAppGroupsPinned")
-    }
-    func save(_ name: String, _ packages: Set<String>) {
-        members[name] = packages.sorted()
-        defaults.set(members, forKey: "phoneAppGroups")
-    }
-    @discardableResult
-    func apply(_ suggestions: [AIAppGroup], checked: Set<String>, installed: Set<String>) -> Int {
-        var updated = members
-        var changed = 0
-        for suggestion in suggestions where checked.contains(suggestion.name) {
-            let existing = Set(updated[suggestion.name] ?? [])
-            let additions = installed.intersection(suggestion.packages).subtracting(existing)
-            guard !additions.isEmpty else { continue }
-            updated[suggestion.name] = existing.union(additions).sorted()
-            changed += 1
-        }
-        if changed > 0 {
-            members = updated
-            defaults.set(updated, forKey: "phoneAppGroups")
-        }
-        return changed
-    }
-    func toggle(_ package: String, in name: String) {
-        var set = Set(members[name] ?? [])
-        if set.contains(package) { set.remove(package) } else { set.insert(package) }
-        save(name, set)
-    }
-    func remove(_ name: String) {
-        members.removeValue(forKey: name)
-        pinned.remove(name)
-        defaults.set(members, forKey: "phoneAppGroups")
-        defaults.set(pinned.sorted(), forKey: "phoneAppGroupsPinned")
-    }
-}
-
 struct AppsPage: View {
     @ObservedObject var station: Station
     @ObservedObject private var groups: AppGroups
     @ObservedObject private var catalog: LibraryStore<String, [PhoneApp]>
-    @ObservedObject private var icons: AppImageCache
+    private let icons: AppImageCache
     private let route: WorkstationReadRoute
     @StationViewState private var query = ""
     @StationViewState private var scope: String
@@ -111,16 +60,22 @@ struct AppsPage: View {
     @StationViewState private var notice = ""
     @StationViewState private var detail: PhoneApp?
     @StationViewState private var editor: GroupDraft?
-    @StationViewState private var grouping: SmartGroupInput?
+    @StationViewState private var draftName = ""
+    @StationViewState private var selected: Set<String> = []
+    @StationViewState private var newEmptyGroup: String?
+    @StationViewState private var dragPage = UUID()
+    @Namespace private var positions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StationViewState private var command: AppCommand?
     @StationViewState private var working: Set<String> = []
-    @StationViewState private var removeGroup = false
     @StationViewState private var shellReady = false
     @StationViewState private var shellReason = "需要已授权的 Shizuku"
     @StationViewState private var installFailed = false
     @StationViewState private var iconEpoch = 0
 
-    private struct GroupDraft: Identifiable { let id = UUID(); let name: String?; var seed: String? = nil }
+    private enum GroupDraft: Equatable {
+        case create(Set<String>), rename(String)
+    }
     private struct AppCommand: Identifiable {
         enum Kind { case freeze, stop, clear, uninstall, uninstallUpdates }
         let id = UUID()
@@ -136,12 +91,7 @@ struct AppsPage: View {
         route = station.workstationReadRoute
         catalog = station.library.apps
         icons = station.library.appImages
-        var initialScope = station.library.appsScope
-        if initialScope.hasPrefix("group/"), station.appGroups.members[String(initialScope.dropFirst(6))] == nil {
-            initialScope = "user"
-        }
-        if initialScope != station.library.appsScope { station.library.appsScope = initialScope }
-        _scope = State(initialValue: initialScope)
+        _scope = State(initialValue: station.library.appsScope == "system" ? "system" : "user")
         _order = State(initialValue: station.library.appsOrder)
         let capturedRoute = route
         station.library.appImages.fetch = { packages in
@@ -163,28 +113,28 @@ struct AppsPage: View {
     private var apps: [PhoneApp] { slot.value ?? [] }
     private var loading: Bool { route.available && slot.value == nil && slot.failure.isEmpty }
     private var error: String { slot.blockingFailure }
-    private var group: String? { scope.hasPrefix("group/") ? String(scope.dropFirst(6)) : nil }
     private var listKey: AppListCacheKey { AppListCacheKey(endpoint: route.cacheKey.endpoint, device: route.cacheKey.device ?? "") }
     private var pendingItem: TransferQueue.Item? { station.transfers.items.first { $0.id == station.pendingAPK } }
     private var installing: Bool { station.library.installingAPK != nil && station.library.installingAPK == station.pendingAPK }
     private var visible: [PhoneApp] {
-        let packages = group.flatMap { groups.members[$0] }.map(Set.init)
-        return apps.filter {
-            (packages?.contains($0.id) ?? (scope == "system" ? $0.system : !$0.system)) &&
+        apps.filter {
+            ($0.system == (scope == "system")) &&
             (query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.package.localizedCaseInsensitiveContains(query))
         }.sorted {
             if order == "size", $0.bytes != $1.bytes { return ($0.bytes ?? -1) > ($1.bytes ?? -1) }
             if order == "used", $0.lastUsed != $1.lastUsed { return ($0.lastUsed ?? -1) > ($1.lastUsed ?? -1) }
-            return $0.label.localizedStandardCompare($1.label) == .orderedAscending
+            let comparison = $0.label.localizedStandardCompare($1.label)
+            return comparison == .orderedSame ? $0.package < $1.package : comparison == .orderedAscending
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let filtered = visible
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 HStack(spacing: 4) {
-                    scopePill(title: "我的应用", tag: "user", symbol: nil)
-                    scopePill(title: "系统应用", tag: "system", symbol: nil)
+                    scopePill("我的应用", tag: "user")
+                    scopePill("系统应用", tag: "system")
                 }
                 Spacer(minLength: 4)
                 LibrarySearch(prompt: "搜索应用或包名", text: $query).frame(maxWidth: 220)
@@ -202,52 +152,18 @@ struct AppsPage: View {
                 if slot.refreshing { ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新")) }
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) { loadApps(force: true) }.disabled(!route.available)
             }
-            if !groups.names.isEmpty {
-                HStack(spacing: 6) {
-                    Text(StationL10n.text("桌面分组")).font(.callout).foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(groups.names, id: \.self) { name in
-                                scopePill(title: name, tag: "group/" + name, symbol: "square.grid.2x2", translate: false)
-                            }
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                appToolbar(count: filtered.count)
+                if scope == "user", !groups.failure.isEmpty {
+                    Text(groups.failure).font(.callout).foregroundStyle(StationPalette.caution)
+                        .textSelection(.enabled).padding(.horizontal, 12).padding(.bottom, 8)
                 }
-            }
-            VStack(spacing: 0) {
-                if let group {
-                    HStack(spacing: 10) {
-                        Label(group, systemImage: "square.grid.2x2").font(.headline)
-                        Text(StationL10n.format("{0} 个应用", String(groups.members[group]?.count ?? 0)))
-                            .font(.callout).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(StationL10n.text("编辑分组")) { editor = GroupDraft(name: group) }.controlSize(.small)
-                        Button(StationL10n.text("固定到手机桌面…")) { pin(group) }
-                            .buttonStyle(.borderedProminent).controlSize(.small)
-                            .disabled(!route.available || loading || working.contains("pin:" + group))
-                        LibraryButton(title: "移除分组", symbol: "trash", iconOnly: true) { removeGroup = true }.controlSize(.small)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
+                Divider()
+                if scope == "user", case .create = editor {
+                    groupNameField(creating: true).padding(10)
                     Divider()
                 }
-                appList.frame(maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
-                HStack {
-                    if route.available && !loading && error.isEmpty { Text(StationL10n.format("{0} 个应用", String(visible.count))).foregroundStyle(.secondary) }
-                    Spacer()
-                    if scope == "user" {
-                        LibraryButton(title: "智能分组", symbol: "sparkles") {
-                            guard let provider = station.configuredAI() else { return }
-                            grouping = SmartGroupInput(provider: provider, apps: apps.filter { !$0.system }.map {
-                                AIAppInfo(label: $0.label, package: $0.package, system: $0.system)
-                            })
-                        }
-                        .disabled(station.aiProvider.active != nil && (!route.available || !apps.contains { !$0.system }))
-                    }
-                    LibraryButton(title: "新建分组", symbol: "folder.badge.plus") { editor = GroupDraft(name: nil) }
-                        .disabled(!route.available || apps.isEmpty)
-                    LibraryButton(title: "安装 APK", symbol: "plus") { chooseAPK() }.disabled(!route.available)
-                }.font(.callout).padding(.horizontal, 12).frame(minHeight: 42)
+                appList(filtered).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .librarySurface()
@@ -257,7 +173,17 @@ struct AppsPage: View {
             StationOperationFeedback(station: station)
         }
         .libraryPageInsets()
-        .onChange(of: scope) { _, next in station.library.appsScope = next }
+        .onChange(of: scope) { _, next in
+            station.library.appsScope = next
+            selected = []
+            editor = nil
+        }
+        .onChange(of: query) { _, _ in selected = []; newEmptyGroup = nil }
+        .onChange(of: groups.members) { old, new in
+            for name in new.keys where old[name] != new[name] && groups.pinnedTitle(name) != nil {
+                pin(name)
+            }
+        }
         .onChange(of: order) { _, next in station.library.appsOrder = next }
         .onChange(of: pendingItem?.state) { _, state in
             guard state == .done, let item = pendingItem, let path = FileShare.phoneDownload(item.name) else { return }
@@ -275,28 +201,86 @@ struct AppsPage: View {
             return true
         }
         .sheet(item: $detail) { app in appDetail(app) }
-        .sheet(item: $grouping) { input in
-            SmartGroupSheet(input: input, store: station.aiProvider, groups: groups) { suggestions, checked in
-                guard station.workstationReadRoute == route else { return }
-                let count = groups.apply(suggestions, checked: checked, installed: Set(apps.map(\.package)))
-                notice = StationL10n.format("已更新 {0} 个分组。", String(count))
-            }
-        }
-        .sheet(item: $editor) { draft in
-            AppGroupEditor(apps: apps, groups: groups, existing: draft.name, seed: draft.seed) {
-                scope = "group/" + $0
-                query = ""
-                if groups.isPinned($0) { pin($0) }
-            }
-        }
         .alert(StationL10n.text(command?.title ?? "确定"), isPresented: Binding(get: { command != nil }, set: { if !$0 { command = nil } }), presenting: command) { value in
             Button(StationL10n.text("取消"), role: .cancel) {}
             Button(StationL10n.text("继续"), role: value.kind == .freeze ? nil : .destructive) { execute(value) }
         } message: { Text($0.app.label + "\n" + StationL10n.text($0.impact)) }
-        .alert(StationL10n.text("移除 Mac 上的分组？"), isPresented: $removeGroup) {
-            Button(StationL10n.text("取消"), role: .cancel) {}
-            Button(StationL10n.text("移除分组"), role: .destructive) { if let group { scope = "user"; groups.remove(group) } }
-        } message: { Text(StationL10n.text("已固定的桌面入口可在手机桌面上移除。")) }
+    }
+
+    private func appToolbar(count: Int) -> some View {
+        HStack(spacing: 9) {
+            if scope == "user", let progress = groups.progress {
+                ProgressView(value: Double(progress.processed), total: Double(progress.total))
+                    .progressViewStyle(.linear).frame(maxWidth: 60)
+                Text(StationL10n.format("正在整理 {0}/{1}", String(progress.processed), String(progress.total)))
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Button(StationL10n.text("取消")) { groups.cancel() }
+            } else {
+                Text(selected.isEmpty ? StationL10n.format("{0} 个应用", String(count)) :
+                        StationL10n.format("已选 {0} 项", String(selected.count)))
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            if scope == "user" {
+                if groups.canUndo {
+                    LibraryButton(title: "撤销分组", symbol: "arrow.uturn.backward", iconOnly: true) { groups.undo() }
+                }
+                if groups.progress == nil {
+                    LibraryButton(title: "智能分组", symbol: "sparkles", action: organize)
+                        .disabled(!route.available || !apps.contains { !$0.system })
+                }
+                LibraryButton(title: "新建分组", symbol: "folder.badge.plus") { beginGroup(.create(selected)) }
+                    .disabled(!route.available || loading)
+            }
+            LibraryButton(title: "安装 APK", symbol: "plus") { chooseAPK() }.disabled(!route.available)
+        }
+        .font(.callout).controlSize(.small)
+        .padding(.horizontal, 12).frame(minHeight: 40)
+    }
+
+    private func organize() {
+        editor = nil
+        newEmptyGroup = nil
+        var client: AIChatClient?
+        groups.organize(apps.map {
+            AIAppInfo(label: $0.label, package: $0.package, system: $0.system)
+        }, isCurrent: { station.workstationReadRoute == route }) { batch in
+            if client == nil, let provider = station.aiProvider.saved {
+                client = try station.aiProvider.client(for: provider)
+            }
+            guard let client else { throw AIError("其余应用需在「AI 接入」配置模型服务。") }
+            return try await SmartGrouping.classify(batch, client: client)
+        }
+    }
+
+    private func beginGroup(_ draft: GroupDraft) {
+        detail = nil
+        if case let .rename(name) = draft {
+            draftName = name
+        } else {
+            draftName = ""
+            query = ""
+            newEmptyGroup = nil
+        }
+        editor = draft
+    }
+
+    private func groupNameField(creating: Bool) -> some View {
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InlineAppGroupName(name: $draftName, creating: creating, valid: groups.canName(name)) {
+            switch editor {
+            case let .create(seed):
+                groups.create(name, packages: seed.intersection(apps.filter { !$0.system }.map(\.id)))
+                if seed.isEmpty { newEmptyGroup = name }
+            case let .rename(old):
+                groups.rename(old, to: name)
+                if groups.members[name]?.isEmpty == true { newEmptyGroup = name }
+            case nil: return
+            }
+            selected = []
+            query = ""
+            editor = nil
+        } cancel: { editor = nil }
     }
 
     @ViewBuilder private var transferStatus: some View {
@@ -325,35 +309,104 @@ struct AppsPage: View {
         }
     }
 
-    @ViewBuilder private var appList: some View {
+    @ViewBuilder private func appList(_ filtered: [PhoneApp]) -> some View {
         if !route.available { LibraryConnection(station: station, detail: "连接后自动显示手机上的应用。") }
         else if loading { LibraryMessage(symbol: "square.grid.2x2", title: "正在读取手机应用", loading: true) }
         else if !error.isEmpty { LibraryReadError(station: station, message: error) { loadApps(force: true) } }
-        else if visible.isEmpty {
+        else if filtered.isEmpty {
             LibraryMessage(symbol: "square.grid.2x2", title: query.isEmpty ? "这个列表里没有应用" : "没有匹配的应用",
                            actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }
         } else {
-            GeometryReader { geo in
-                let columns = max(1, Int((geo.size.width + 8) / 183))
-                let rows = stride(from: 0, to: visible.count, by: columns).map { start in
-                    Array(visible[start..<min(visible.count, start + columns)])
-                }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 5) {
-                        ForEach(rows, id: \.first?.id) { row in
-                            HStack(spacing: 8) {
-                                ForEach(row) { app in appCell(app) }
-                                if row.count < columns { Spacer(minLength: 0) }
+            let sections = scope == "system" ? [AppGroupSection(id: .grid, apps: filtered)] :
+                AppGroupSection.sections(for: filtered, names: groups.names, members: groups.members,
+                                         showEmptyTargets: !selected.isEmpty && query.isEmpty,
+                                         editing: query.isEmpty ? newEmptyGroup : nil)
+            appGrid(sections)
+        }
+    }
+
+    private func appGrid(_ sections: [AppGroupSection]) -> some View {
+        // Older versions allowed membership in multiple groups. Give legacy copies distinct geometry IDs.
+        var seen: Set<String> = [], repeated: Set<String> = []
+        for section in sections {
+            for app in section.apps where !seen.insert(app.id).inserted { repeated.insert(app.id) }
+        }
+        return GeometryReader { geo in
+            let available = max(1, geo.size.width - 16)
+            let columns = max(1, Int((available + 8) / 183))
+            let width = (available - 8 * CGFloat(columns - 1)) / CGFloat(columns)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(sections) { section in
+                        Section {
+                            let items = section.apps
+                            let starts = Array(stride(from: 0, to: items.count, by: columns))
+                            ForEach(starts, id: \.self) { start in
+                                HStack(spacing: 8) {
+                                    ForEach(items[start..<min(start + columns, items.count)]) { app in
+                                        appCell(app, geometryID: repeated.contains(app.id) ? app.id + "/" + (section.id.name ?? "") : app.id)
+                                            .frame(width: width)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .modifier(dropZone(section.id))
                             }
+                        } header: {
+                            if section.id != .grid { sectionHeader(section).modifier(dropZone(section.id)) }
                         }
-                    }.padding(8)
+                    }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: groups.members)
+                .padding(8)
             }
         }
     }
 
-    private func appCell(_ app: PhoneApp) -> some View {
-        Button { detail = fresh(app) } label: {
+    private func dropZone(_ section: AppGroupSection.Kind) -> AppGroupDropZone {
+        AppGroupDropZone(enabled: scope == "user" && section != .grid) { drag in
+            guard drag.page == dragPage, station.workstationReadRoute == route else { return }
+            let packages = drag.packages.intersection(apps.filter { !$0.system }.map(\.id))
+            groups.move(packages, to: section.name)
+            selected = []
+            newEmptyGroup = nil
+        }
+    }
+
+    @ViewBuilder private func sectionHeader(_ section: AppGroupSection) -> some View {
+        if let name = section.id.name, editor == .rename(name) {
+            groupNameField(creating: false).padding(6)
+        } else {
+            HStack(spacing: 7) {
+                Text(section.id.name.map(AppGroupSection.title) ?? StationL10n.text("未分组"))
+                    .font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(String(section.apps.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Rectangle().fill(.primary.opacity(0.08)).frame(height: 1).padding(.leading, 3)
+                if let name = section.id.name {
+                    Menu {
+                        Button(StationL10n.text("重命名")) { beginGroup(.rename(name)) }
+                        Button(StationL10n.text("固定到手机桌面…")) { pin(name) }
+                            .disabled(!route.available || working.contains("pin:" + (groups.pinnedTitle(name) ?? name)))
+                        Divider()
+                        Button(StationL10n.text("解散分组"), role: .destructive) { groups.dissolve(name) }
+                    } label: { Image(systemName: "ellipsis") }
+                    .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+                    .help(StationL10n.format("管理分组「{0}」", name))
+                    .accessibilityLabel(StationL10n.format("管理分组「{0}」", name))
+                }
+            }
+            .padding(.horizontal, 7).padding(.top, 8).padding(.bottom, 3)
+        }
+    }
+
+    @ViewBuilder private func appCell(_ app: PhoneApp, geometryID: String) -> some View {
+        let button = Button {
+            if !app.system && NSEvent.modifierFlags.contains(.command) {
+                if !selected.insert(app.id).inserted { selected.remove(app.id) }
+            } else {
+                selected = []
+                detail = fresh(app)
+            }
+        } label: {
             HStack(spacing: 10) {
                 appIcon(app, size: 40).opacity(app.enabled == false ? 0.4 : 1)
                 VStack(alignment: .leading, spacing: 4) {
@@ -363,15 +416,26 @@ struct AppsPage: View {
                         .foregroundStyle(app.enabled == false ? StationPalette.caution : .secondary)
                 }
                 Spacer(minLength: 0)
-            }.padding(9).contentShape(Rectangle()).background { HoverWash(radius: 7) }
+            }
+            .padding(9).contentShape(Rectangle())
+            .background(selected.contains(app.id) ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .background { HoverWash(radius: 7) }
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help(app.package)
+        .accessibilityAddTraits(selected.contains(app.id) ? .isSelected : [])
+        .help(app.system ? app.package : StationL10n.format("{0} · ⌘ 点按多选", app.package))
         .task(id: app.package + "#" + String(app.version) + "#" + String(iconEpoch)) {
             icons.want(package: app.package, version: app.version, owner: route.cacheKey)
         }
         .contextMenu { manageActions(fresh(app)) }
+        if app.system || reduceMotion { button } else {
+            button.matchedGeometryEffect(id: geometryID, in: positions, properties: .position)
+                .transition(.opacity)
+                .onDrag {
+                    if !selected.contains(app.id) { selected = [app.id] }
+                    return AppGroupDrag(page: dragPage, packages: selected).provider
+                }
+        }
     }
 
     private func caption(_ app: PhoneApp) -> String {
@@ -381,26 +445,13 @@ struct AppsPage: View {
     }
 
     private func appIcon(_ app: PhoneApp, size: CGFloat) -> some View {
-        Group {
-            if let image = icons.image(package: app.package, version: app.version, owner: route.cacheKey) {
-                Image(nsImage: image).resizable().scaledToFit()
-            } else {
-                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay {
-                        Image(systemName: "app.dashed").resizable().scaledToFit().padding(size * 0.22).foregroundStyle(.secondary)
-                    }
-            }
-        }.frame(width: size, height: size).accessibilityHidden(true)
+        PhoneAppIcon(app: app, size: size, owner: route.cacheKey, icons: icons)
     }
 
-    private func scopePill(title: String, tag: String, symbol: String?, translate: Bool = true) -> some View {
+    private func scopePill(_ title: String, tag: String) -> some View {
         let active = scope == tag
         return Button { scope = tag } label: {
-            HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.caption) }
-                Text(translate ? StationL10n.text(title) : title).lineLimit(1)
-            }
+            Text(StationL10n.text(title)).lineLimit(1)
             .font(.system(size: 13, weight: active ? .medium : .regular))
             .foregroundStyle(active ? .primary : .secondary)
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -442,9 +493,11 @@ struct AppsPage: View {
             manageButtons(current)
             Divider()
             HStack {
-                Menu { groupMenuItems(for: current) } label: {
-                    Label(StationL10n.text("桌面分组"), systemImage: "square.grid.2x2")
-                }.fixedSize()
+                if !current.system {
+                    Menu { groupMenuItems(for: current) } label: {
+                        Label(StationL10n.text("移到分组"), systemImage: "folder")
+                    }.fixedSize()
+                }
                 Spacer()
                 Button(StationL10n.text("完成")) { detail = nil }.keyboardShortcut(.cancelAction)
             }
@@ -456,7 +509,7 @@ struct AppsPage: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Button(StationL10n.text("打开")) { open(app) }.disabled(busy)
-                if app.enabled == false {
+                if app.enabled == false && app.guardReason.isEmpty {
                     Button(StationL10n.text("解冻")) { unfreeze(app) }.disabled(busy)
                 } else if app.guardReason.isEmpty {
                     Button(StationL10n.text("冻结")) { ask(app, .freeze) }.disabled(busy)
@@ -477,25 +530,24 @@ struct AppsPage: View {
     }
 
     @ViewBuilder private func groupMenuItems(for app: PhoneApp) -> some View {
+        let packages = selected.contains(app.id) ? selected : [app.id]
         ForEach(groups.names, id: \.self) { name in
-            let included = groups.members[name]?.contains(app.id) == true
-            Button {
-                groups.toggle(app.id, in: name)
-                if groups.isPinned(name) { pin(name) }
-            } label: {
-                if included { Label(name, systemImage: "checkmark") } else { Text(name) }
+            Button { groups.move(packages, to: name) } label: {
+                if packages.isSubset(of: groups.members[name] ?? []) {
+                    Label(AppGroupSection.title(name), systemImage: "checkmark")
+                } else { Text(AppGroupSection.title(name)) }
             }
         }
-        if !groups.names.isEmpty { Divider() }
-        Button(StationL10n.text("新建分组…")) {
-            detail = nil
-            editor = GroupDraft(name: nil, seed: app.id)
+        if !groups.names.isEmpty {
+            Divider()
+            Button(StationL10n.text("未分组")) { groups.move(packages, to: nil) }
         }
+        Button(StationL10n.text("新建分组…")) { beginGroup(.create(packages)) }
     }
 
     @ViewBuilder private func manageActions(_ app: PhoneApp) -> some View {
         Button(StationL10n.text("打开")) { open(app) }
-        if app.enabled == false {
+        if app.enabled == false && app.guardReason.isEmpty {
             Button(StationL10n.text("解冻")) { unfreeze(app) }
         } else if app.guardReason.isEmpty {
             Button(StationL10n.text("冻结")) { ask(app, .freeze) }
@@ -513,8 +565,10 @@ struct AppsPage: View {
         } else {
             Text(app.guardReason)
         }
-        Divider()
-        Menu(StationL10n.text("桌面分组")) { groupMenuItems(for: app) }
+        if !app.system {
+            Divider()
+            Menu(StationL10n.text("移到分组")) { groupMenuItems(for: app) }
+        }
     }
 
     private func fresh(_ app: PhoneApp) -> PhoneApp { apps.first { $0.id == app.id } ?? app }
@@ -566,6 +620,7 @@ struct AppsPage: View {
 
     private func unfreeze(_ app: PhoneApp) {
         let current = fresh(app)
+        guard current.guardReason.isEmpty else { notice = current.guardReason; return }
         guard shellReady else { notice = shellReason; return }
         perform(current.id) {
             let result = try await station.libraryCall(route, "apps_set_enabled", [
@@ -687,19 +742,23 @@ struct AppsPage: View {
     }
 
     private func pin(_ name: String) {
-        let packages = groups.members[name] ?? []
-        guard (1...32).contains(packages.count) else { notice = StationL10n.text("分组需要名称和 1 至 32 个应用"); return }
-        perform("pin:" + name) {
-            let result = try await station.libraryCall(route, "apps_pin_group", ["title": name, "packages": packages])
-            switch result["state"] as? String {
-            case "requested":
-                groups.markPinned(name)
-                notice = StationL10n.text("请在手机桌面确认添加分组入口。")
-            case "updated":
-                groups.markPinned(name)
-                notice = StationL10n.text("已更新手机桌面的分组入口。")
-            default:
-                throw ClipboardRPC.Failure(message: "手机未确认固定请求")
+        let title = groups.pinnedTitle(name) ?? name
+        perform("pin:" + title) {
+            var group = name
+            while let packages = groups.members[group] {
+                guard (1...32).contains(packages.count) else {
+                    notice = StationL10n.text("分组需要名称和 1 至 32 个应用")
+                    return
+                }
+                let result = try await station.libraryCall(route, "apps_pin_group", ["title": title, "packages": packages])
+                switch result["state"] as? String {
+                case "requested": notice = StationL10n.text("请在手机桌面确认添加分组入口。")
+                case "updated": notice = StationL10n.text("已更新手机桌面的分组入口。")
+                default: throw ClipboardRPC.Failure(message: "手机未确认固定请求")
+                }
+                group = groups.names.first { groups.pinnedTitle($0) == title } ?? group
+                groups.markPinned(group, title: title)
+                if groups.members[group] == packages { return }
             }
         }
     }
@@ -754,50 +813,23 @@ struct AppsPage: View {
     }
 }
 
-private struct AppGroupEditor: View {
-    let apps: [PhoneApp]
-    @ObservedObject var groups: AppGroups
-    let existing: String?
-    let saved: (String) -> Void
-    @StationViewState private var name: String
-    @StationViewState private var selected: Set<String>
-    @StationViewState private var query = ""
-    @Environment(\.dismiss) private var dismiss
+private struct PhoneAppIcon: View {
+    let app: PhoneApp
+    let size: CGFloat
+    let owner: LibraryCacheKey
+    @ObservedObject var icons: AppImageCache
 
-    init(apps: [PhoneApp], groups: AppGroups, existing: String?, seed: String? = nil, saved: @escaping (String) -> Void) {
-        self.apps = apps
-        self.groups = groups
-        self.existing = existing
-        self.saved = saved
-        _name = State(initialValue: existing ?? "")
-        var initial = Set(existing.flatMap { groups.members[$0] } ?? [])
-        if let seed { initial.insert(seed) }
-        _selected = State(initialValue: initial)
-    }
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(StationL10n.text(existing == nil ? "新建应用分组" : "编辑分组")).font(.title3.bold())
-            TextField(StationL10n.text("分组名称"), text: $name).disabled(existing != nil)
-            LibrarySearch(prompt: "搜索应用或包名", text: $query)
-            List {
-                ForEach(apps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }) { app in
-                    Toggle(isOn: Binding(get: { selected.contains(app.id) }, set: {
-                        if $0 { selected.insert(app.id) } else { selected.remove(app.id) }
-                    })) { HStack { Text(app.label); Spacer(); Text(app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1) } }
-                }
-                ForEach(selected.subtracting(apps.map(\.id)).sorted(), id: \.self) { id in
-                    Toggle(id, isOn: Binding(get: { selected.contains(id) }, set: { if !$0 { selected.remove(id) } }))
-                }
+        Group {
+            if let image = icons.image(package: app.package, version: app.version, owner: owner) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay {
+                        Image(systemName: "app.dashed").resizable().scaledToFit().padding(size * 0.22).foregroundStyle(.secondary)
+                    }
             }
-            HStack {
-                Text(StationL10n.format("已选 {0} 项", String(selected.count))).foregroundStyle(.secondary)
-                Spacer()
-                Button(StationL10n.text("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(StationL10n.text("保存分组")) { groups.save(trimmed, selected); saved(trimmed); dismiss() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmed.isEmpty || trimmed.utf16.count > 40 || selected.isEmpty || (existing == nil && groups.members[trimmed] != nil))
-            }
-        }.padding(20).frame(width: 430, height: 450)
+        }.frame(width: size, height: size).accessibilityHidden(true)
     }
 }

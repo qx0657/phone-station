@@ -21,6 +21,12 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>UISupportsDynamicType</key><true/>
+    <key>UTExportedTypeDeclarations</key>
+    <array><dict>
+        <key>UTTypeIdentifier</key><string>com.qx0657.phonestation.app-group-members</string>
+        <key>UTTypeDescription</key><string>Phone Station app selection</string>
+        <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    </dict></array>
     <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>

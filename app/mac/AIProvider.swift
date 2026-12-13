@@ -296,6 +296,7 @@ struct AIChatClient {
             for try await byte in stream {
                 guard body.count < 256 * 1024 else { throw AIError("AI 响应过大") }
                 body.append(byte)
+                if body.count.isMultiple(of: 4096) { try Task.checkCancellation() }
             }
             struct Reply: Decodable {
                 struct Choice: Decodable {
