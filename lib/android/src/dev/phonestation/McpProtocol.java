@@ -756,7 +756,7 @@ final class McpProtocol {
         tools.add(tool("station_apps_list",
                 "只读列出应用的名称、包名、版本、是否系统应用、是否有系统更新、安装包大小、启用状态和图标。用量统计拿不到时 lastUsed 为空。关键包带 guardReason。不需要 Shizuku。",
                 true, false, schema(new String[0], Json.obj())));
-        tools.add(tool("station_apps_pin_group", "在手机桌面请求固定应用分组快捷方式。", false, false,
+        tools.add(tool("station_apps_pin_group", "把一个应用分组固定到手机桌面。已经固定的只更新。新的会请求桌面添加；Shizuku 可用时点掉确认窗里的添加。", false, false,
                 schema(new String[] {"title", "packages"}, Json.obj().put("title", text("分组名称"))
                         .put("packages", Json.obj().put("type", "array").put("items", text("应用包名"))))));
         tools.add(tool("station_apps_uninstall",

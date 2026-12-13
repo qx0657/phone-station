@@ -49,7 +49,7 @@ final class AppCatalogHost {
                 return packageName != null && packageName.equals(homePackage(context));
             }
 
-            @Override public String pin(String title, List<String> names) {
+            @Override public Json pin(String title, List<String> names) {
                 return AppGroupActivity.pin(context, title, names);
             }
 

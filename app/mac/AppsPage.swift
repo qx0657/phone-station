@@ -68,6 +68,8 @@ struct AppsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StationViewState private var command: AppCommand?
     @StationViewState private var working: Set<String> = []
+    @StationViewState private var pinning = false
+    @StationViewState private var pinProgress: (done: Int, total: Int)?
     @StationViewState private var shellReady = false
     @StationViewState private var shellReason = "需要已授权的 Shizuku"
     @StationViewState private var installFailed = false
@@ -180,9 +182,9 @@ struct AppsPage: View {
         }
         .onChange(of: query) { _, _ in selected = []; newEmptyGroup = nil }
         .onChange(of: groups.members) { old, new in
-            for name in new.keys where old[name] != new[name] && groups.pinnedTitle(name) != nil {
-                pin(name)
-            }
+            guard !pinning else { return }
+            let changed = groups.names.filter { old[$0] != new[$0] && groups.pinnedTitle($0) != nil }
+            if !changed.isEmpty { pin(changed) }
         }
         .onChange(of: order) { _, next in station.library.appsOrder = next }
         .onChange(of: pendingItem?.state) { _, state in
@@ -215,6 +217,9 @@ struct AppsPage: View {
                 Text(StationL10n.format("正在整理 {0}/{1}", String(progress.processed), String(progress.total)))
                     .monospacedDigit().foregroundStyle(.secondary)
                 Button(StationL10n.text("取消")) { groups.cancel() }
+            } else if let pinProgress {
+                Text(StationL10n.format("正在放到桌面 {0}/{1}", String(pinProgress.done), String(pinProgress.total)))
+                    .monospacedDigit().foregroundStyle(.secondary)
             } else {
                 Text(selected.isEmpty ? StationL10n.format("{0} 个应用", String(count)) :
                         StationL10n.format("已选 {0} 项", String(selected.count)))
@@ -227,10 +232,13 @@ struct AppsPage: View {
                 }
                 if groups.progress == nil {
                     LibraryButton(title: "智能分组", symbol: "sparkles", action: organize)
-                        .disabled(!route.available || !apps.contains { !$0.system })
+                        .disabled(!route.available || pinning || !apps.contains { !$0.system })
                 }
                 LibraryButton(title: "新建分组", symbol: "folder.badge.plus") { beginGroup(.create(selected)) }
-                    .disabled(!route.available || loading)
+                    .disabled(!route.available || loading || pinning)
+                LibraryButton(title: "固定到桌面", symbol: "pin") { pin(groups.names) }
+                    .disabled(!route.available || pinning || groups.progress != nil
+                              || DesktopPin.targets(groups.names, groups.members).isEmpty)
             }
             LibraryButton(title: "安装 APK", symbol: "plus") { chooseAPK() }.disabled(!route.available)
         }
@@ -384,8 +392,8 @@ struct AppsPage: View {
                 if let name = section.id.name {
                     Menu {
                         Button(StationL10n.text("重命名")) { beginGroup(.rename(name)) }
-                        Button(StationL10n.text("固定到手机桌面…")) { pin(name) }
-                            .disabled(!route.available || working.contains("pin:" + (groups.pinnedTitle(name) ?? name)))
+                        Button(StationL10n.text("固定到手机桌面")) { pin([name]) }
+                            .disabled(!route.available || pinning)
                         Divider()
                         Button(StationL10n.text("解散分组"), role: .destructive) { groups.dissolve(name) }
                     } label: { Image(systemName: "ellipsis") }
@@ -748,26 +756,69 @@ struct AppsPage: View {
         }
     }
 
-    private func pin(_ name: String) {
-        let title = groups.pinnedTitle(name) ?? name
-        perform("pin:" + title) {
-            var group = name
-            while let packages = groups.members[group] {
-                guard (1...32).contains(packages.count) else {
-                    notice = StationL10n.text("分组需要名称和 1 至 32 个应用")
-                    return
+    private func pin(_ names: [String]) {
+        let chosen = DesktopPin.targets(names, groups.members)
+        guard !pinning else { return }
+        guard !chosen.isEmpty else {
+            notice = StationL10n.text("没有可以放到桌面的分组。")
+            return
+        }
+        pinning = true
+        notice = ""
+        let members = groups.members
+        Task {
+            defer { pinning = false; pinProgress = nil }
+            do {
+                let outcomes = try await DesktopPin.run(names, members, progress: { done, total in
+                    pinProgress = (done, total)
+                }) { name in
+                    try await self.pinOne(name)
                 }
-                let result = try await station.libraryCall(route, "apps_pin_group", ["title": title, "packages": packages])
-                switch result["state"] as? String {
-                case "requested": notice = StationL10n.text("请在手机桌面确认添加分组入口。")
-                case "updated": notice = StationL10n.text("已更新手机桌面的分组入口。")
-                default: throw ClipboardRPC.Failure(message: "手机未确认固定请求")
-                }
-                group = groups.names.first { groups.pinnedTitle($0) == title } ?? group
-                groups.markPinned(group, title: title)
-                if groups.members[group] == packages { return }
+                notice = pinNotice(outcomes)
+            } catch {
+                if !(error is CancellationError) { notice = StationL10n.text(error.localizedDescription) }
             }
         }
+    }
+
+    private func pinOne(_ name: String) async throws -> DesktopPin.Reply {
+        let title = groups.pinnedTitle(name) ?? name
+        var group = name
+        var last: DesktopPin.Reply?
+        while let packages = groups.members[group] {
+            if packages.isEmpty {
+                throw ClipboardRPC.Failure(message: "分组需要名称和至少 1 个应用")
+            }
+            let result = try await station.libraryCall(route, "apps_pin_group",
+                                                        ["title": title, "packages": packages], timeout: 90)
+            guard let state = result["state"] as? String, !state.isEmpty else {
+                throw ClipboardRPC.Failure(message: "手机未确认固定请求")
+            }
+            let proceed = (result["proceed"] as? Bool) ?? (state == "updated" || state == "added")
+            let clicked = (result["clicked"] as? Bool) ?? false
+            let kept = (result["kept"] as? NSNumber)?.intValue ?? packages.count
+            let total = (result["total"] as? NSNumber)?.intValue ?? packages.count
+            groups.markPinned(group, title: title)
+            let reply = DesktopPin.Reply(state: state, proceed: proceed, clicked: clicked, kept: kept, total: total)
+            last = reply
+            if !proceed { return reply }
+            let next = groups.names.first { groups.pinnedTitle($0) == title } ?? group
+            if next == group, groups.members[group] == packages { return reply }
+            group = next
+        }
+        if let last { return last }
+        throw ClipboardRPC.Failure(message: "分组需要名称和至少 1 个应用")
+    }
+
+    private func pinNotice(_ outcomes: [DesktopPin.Outcome]) -> String {
+        DesktopPin.lines(outcomes).map { line in
+            switch line.arguments.count {
+            case 0: return StationL10n.format(line.template)
+            case 1: return StationL10n.format(line.template, line.arguments[0])
+            case 2: return StationL10n.format(line.template, line.arguments[0], line.arguments[1])
+            default: return StationL10n.format(line.template, line.arguments[0], line.arguments[1], line.arguments[2])
+            }
+        }.joined()
     }
 
     private func chooseAPK() {

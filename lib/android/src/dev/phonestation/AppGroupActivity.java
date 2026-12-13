@@ -5,15 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.content.pm.ShortcutInfo;
-import android.content.pm.ShortcutManager;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -26,46 +21,13 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 
 /** 桌面分组：预览图标，点开后只出悬浮文件夹，不进入应用页。 */
 public final class AppGroupActivity extends Activity {
-    static String pin(Context context, String title, List<String> names) {
-        ShortcutManager manager = context.getSystemService(ShortcutManager.class);
-        if (manager == null || !manager.isRequestPinShortcutSupported()) { throw new FileFailure("桌面不支持固定快捷方式"); }
-        PackageManager packages = context.getPackageManager();
-        List<Drawable> icons = new ArrayList<>();
-        for (String name : names) {
-            if (packages.getLaunchIntentForPackage(name) == null) {
-                throw new FileFailure("分组中有应用没有桌面入口");
-            }
-            try {
-                icons.add(packages.getApplicationIcon(name));
-            } catch (PackageManager.NameNotFoundException removed) {
-                icons.add(null);
-            }
-        }
-        Bitmap preview = AppFolderIcon.draw(icons);
-        // 荣耀桌面固定快捷方式时会丢掉 extras，成员只能放在 data 里。
-        Intent target = new Intent(context, AppGroupActivity.class).setAction(Intent.ACTION_VIEW)
-                .addCategory(Intent.CATEGORY_DEFAULT)
-                .setData(Uri.parse(AppFolderLink.data(title, names)))
-                .putExtra("title", title).putExtra("packages", names.toArray(new String[0]));
-        String id = "group-" + UUID.nameUUIDFromBytes(title.getBytes(StandardCharsets.UTF_8));
-        ShortcutInfo group = new ShortcutInfo.Builder(context, id).setShortLabel(title).setLongLabel(title)
-                .setIcon(Icon.createWithBitmap(preview)).setIntent(target).build();
-        preview.recycle();
-        for (ShortcutInfo shortcut : manager.getPinnedShortcuts()) {
-            if (id.equals(shortcut.getId())) {
-                if (manager.updateShortcuts(List.of(group))) { return "updated"; }
-                throw new FileFailure("更新桌面入口失败");
-            }
-        }
-        if (!manager.requestPinShortcut(group, null)) { throw new FileFailure("桌面未接受固定请求"); }
-        return "requested";
+    static Json pin(Context context, String title, List<String> names) {
+        return AppPinSession.pin(context, title, names);
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -103,7 +65,7 @@ public final class AppGroupActivity extends Activity {
         if (names == null && intent != null) {
             names = intent.getStringArrayExtra("packages");
         }
-        if (names == null || names.length == 0 || names.length > 32 || title == null || title.isEmpty() || title.length() > 40) {
+        if (names == null || names.length == 0 || title == null || title.isEmpty() || title.length() > 40) {
             finish();
             return;
         }

@@ -61,6 +61,7 @@ MAC_TESTS = {
     "FileDrop": ["FileShare", "FileDrop"],
     "PhoneVolume": ["FileShare", "FileDrop", "PhoneVolume"],
     "MtAccess": ["MtAccess"],
+    "DesktopPin": ["DesktopPin"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
