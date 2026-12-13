@@ -46,12 +46,9 @@ enum AIProviderTest {
         }
         await fails(containing: "Chat Completions") { try await client("bad-envelope").testConnection() }
 
-        let apps = (0..<34).map { AIAppInfo(label: "应用\($0)", package: "pkg\($0)", system: false) }
-        var progress: [Int] = []
-        let groups = try await SmartGrouping.suggest(apps, client: client("groups")) { progress.append($0) }
-        precondition(progress == [32, 34])
-        precondition(groups == [AIAppGroup(name: "常用工具", packages: ["pkg0", "pkg31", "pkg32", "pkg33"])])
-        await fails(containing: "JSON") { _ = try await SmartGrouping.suggest(apps, client: client("bad-content")) { _ in } }
+        await grouping(client: client("groups"), failing: client("rejected"))
+        let unknown = AIAppInfo(label: "未知", package: "pkg0", system: false)
+        await fails(containing: "JSON") { _ = try await SmartGrouping.classify([unknown], client: client("bad-content")) }
 
         let photos = (1...4).map { AIThumbnail(id: "p\($0)", data: Data("fixture pixels".utf8), mime: "image/jpeg") }
         let suggestions = try await VisualReview.suggest(photos, client: client("photos"))
@@ -64,6 +61,100 @@ enum AIProviderTest {
             catch is AIError {}
         }
         print("AIProviderTest ok")
+    }
+
+    @MainActor private static func grouping(client: AIChatClient, failing: AIChatClient) async {
+        func app(_ package: String, _ label: String, system: Bool = false) -> AIAppInfo {
+            AIAppInfo(label: label, package: package, system: system)
+        }
+        let suite = "PhoneStation.Grouping.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = ["工作": ["manual"], "工具": ["old.tool"]]
+        defaults.set(original, forKey: "phoneAppGroups")
+        defaults.set(["工作"], forKey: "phoneAppGroupsPinned")
+        let groups = AppGroups(defaults: defaults)
+        let local = app("com.tencent.mm", "京东")
+        let alias = app("vendor.read", "微信读书")
+        let unknown = (0..<34).map { app("pkg\($0)", "陌生\($0)") }
+        let apps = [local, alias, app("android", "系统", system: true), app("manual", "微信")] + unknown
+        precondition(AppCategory.local(local) == .social && AppCategory.local(alias) == .reading)
+        precondition(AppCategory.local(app("com.tencent.mm.mini", "微信小工具")) == nil)
+        precondition(AppCategory.local(app("com.MobileTicket", "App")) == .travel)
+        precondition(AppCategory.local(app("com.niksoftware.snapseed", "App")) == .photography)
+        precondition(AppCategory.local(app("com.mt.mtxx.mtxx", "美图秀秀")) == .photography)
+        precondition(AppCategory.local(app("com.ss.android.ugc.aweme.lite", "其他")) == .video)
+        precondition(AppCategory.local(app("com.dragon.read", "番茄免费小说")) == .reading)
+        precondition(AppCategory.local(app("com.tencent.mm", "微信", system: true)) == nil)
+        precondition(AppCategory.allCases.count == 11)
+        var requests: [[String]] = []
+        let run = groups.organize(apps) { batch in
+            if !requests.isEmpty {
+                precondition(groups.members["工具"] == ["old.tool", "pkg0", "pkg31"])
+                precondition(groups.progress == .init(processed: 35, total: 37))
+            }
+            requests.append(batch.map(\.package))
+            return try await SmartGrouping.classify(batch, client: client)
+        }
+        precondition(groups.progress == .init(processed: 3, total: 37))
+        precondition(groups.members["社交通讯"] == [local.package] && groups.members["阅读资讯"] == [alias.package])
+        await run?.value
+        precondition(requests == [Array(unknown[..<32]).map(\.package), Array(unknown[32...]).map(\.package)])
+        precondition(groups.members == original.merging([
+            "社交通讯": [local.package], "阅读资讯": [alias.package], "工具": ["old.tool", "pkg0", "pkg31", "pkg32", "pkg33"]
+        ]) { _, new in new }, "reject unknown names, foreign IDs, ambiguous and unassigned answers")
+        precondition(groups.failure.isEmpty && groups.progress == nil)
+        let restored = AppGroups(defaults: defaults)
+        precondition(restored.canUndo && restored.members == groups.members)
+        restored.undo()
+        precondition(restored.members == original && restored.pinnedTitle("工作") == "工作")
+        let cached = restored.organize(apps) { _ in preconditionFailure("even an ungrouped answer is cached") }
+        precondition(cached == nil && restored.members == groups.members)
+        let changed = [app("pkg0", "淘宝"), app("pkg31", "新名字"), app("pkg1", "陌生1"), app("pkg34", "新应用")]
+        await restored.organize(changed) { batch in
+            precondition(batch.map(\.package) == ["pkg31", "pkg34"])
+            precondition(!restored.members["工具"]!.contains("pkg31"))
+            return ["pkg31": .tools]
+        }?.value
+        precondition(restored.members["购物"] == ["pkg0"], "local rules override a previous model placement")
+        restored.rename("工作", to: "日常")
+        precondition(!restored.canUndo && restored.pinnedTitle("日常") == "工作")
+        restored.move(["pkg0", "pkg31"], to: "日常")
+        precondition(restored.members["日常"] == ["manual", "pkg0", "pkg31"] && restored.members["购物"] == [])
+        restored.move(["pkg0"], to: nil)
+        restored.dissolve("日常")
+        precondition(!restored.members.values.joined().contains("manual") && restored.pinnedTitle("日常") == nil)
+        let parked = restored.organize([app("pkg0", "淘宝")]) { _ in preconditionFailure("a manual move to 未分组 stays there") }
+        precondition(parked == nil && !restored.members.values.joined().contains("pkg0"))
+        precondition(!restored.canName("") && !restored.canName("未分组") && !restored.canName("工具"))
+
+        let beforeFailure = restored.members
+        let fresh = (100..<170).map { app("pkg\($0)", "新\($0)") }
+        var calls = 0
+        await restored.organize([local] + fresh) { batch in
+            calls += 1
+            if calls == 1 { return [batch[0].package: .games] }
+            return try await SmartGrouping.classify(batch, client: failing)
+        }?.value
+        precondition(calls == 2 && restored.failure.contains("401") && restored.members["游戏"] == ["pkg100"])
+        restored.undo()
+        precondition(restored.members == beforeFailure)
+        calls = 0
+        await restored.organize(fresh) { batch in
+            calls += 1
+            restored.cancel()
+            return [batch[0].package: .shopping]
+        }?.value
+        precondition(calls == 1 && restored.progress == nil && restored.canUndo && restored.members["游戏"] == ["pkg100"])
+        restored.undo()
+        precondition(restored.members == beforeFailure)
+
+        // A late batch cannot undo a user's move, nor restore the now-invalid undo point.
+        await restored.organize([app("pending", "Pending")]) { _ in
+            restored.create("手动", packages: ["pending"])
+            return ["pending": .games]
+        }?.value
+        precondition(restored.members["手动"] == ["pending"] && restored.members["游戏"] == nil && !restored.canUndo)
     }
 
     @MainActor private static func configuration() throws {

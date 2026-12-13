@@ -83,13 +83,21 @@ class Handler(BaseHTTPRequestHandler):
             apps = json.loads(messages[-1]["content"])
             assert 0 < len(apps) <= 32
             assert all(set(app) == {"label", "package", "system"} for app in apps)
+            assert all(not app["system"] and app["package"].startswith("pkg") for app in apps)
             first, last = apps[0]["package"], apps[-1]["package"]
             foreign = "pkg32" if first == "pkg0" else "pkg0"
-            content = json.dumps({"groups": [
-                {"name": "外批", "packages": [foreign, "not.installed"]},
-                {"name": "English", "packages": [first]},
-                {"name": "常用工具", "packages": [first, first, last]},
-            ]}, ensure_ascii=False)
+            rows = [
+                {"name": "购物", "packages": [foreign, "not.installed"]},
+                {"name": "工具", "packages": [first, first, last]},
+            ]
+            if len(apps) > 4:
+                rows.extend([
+                    {"name": "云端硬盘", "packages": [apps[1]["package"]]},
+                    {"name": "未分组", "packages": [apps[2]["package"]]},
+                    {"name": "视频", "packages": [apps[3]["package"]]},
+                    {"name": "音乐音频", "packages": [apps[3]["package"]]},
+                ])
+            content = json.dumps({"groups": rows}, ensure_ascii=False)
         if model == "photos":
             parts = messages[-1]["content"]
             ids = [p["text"] for p in parts[1::2]]

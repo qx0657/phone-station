@@ -1014,22 +1014,8 @@ struct ConnectionStatusTest {
         try! store.save(ollama, replacement: "")
         assertDraws(AIProviderSettings(store: store).frame(width: 880, height: 640), "saved model settings")
 
-        let groups = AppGroups(defaults: defaults)
-        groups.save("常用工具", ["com.example.maps"])
-        let apps = [AIAppInfo(label: "地图", package: "com.example.maps", system: false),
-                    AIAppInfo(label: "笔记", package: "com.example.notes", system: false)]
-        let suggestions = [AIAppGroup(name: "常用工具", packages: ["com.example.maps", "com.example.notes"])]
-        let input = SmartGroupInput(provider: ollama, apps: apps)
-        let sheet = SmartGroupSheet(input: input, store: store, groups: groups, suggestions: suggestions) { rows, checked in
-            _ = groups.apply(rows, checked: checked, installed: Set(apps.map(\.package)))
-        }.frame(width: 520, height: 420)
-        assertDraws(sheet, "group preview")
-        let installed: Set<String> = ["com.example.maps", "com.example.notes"]
-        precondition(groups.apply(suggestions, checked: [], installed: installed) == 0)
-        precondition(groups.members["常用工具"] == ["com.example.maps"], "an unchecked suggestion is not created")
-        precondition(groups.apply(suggestions, checked: ["常用工具"], installed: installed) == 1)
-        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"])
-
+        let field = InlineAppGroupName(name: .constant("工作"), creating: true, valid: true, save: {}, cancel: {})
+        assertDraws(field.frame(width: 430).padding(), "inline group name")
         func tile(_ name: String) -> PhotoTile {
             PhotoTile(["path": "/storage/emulated/0/Pictures/" + name, "name": name, "modified": 1000, "bytes": 10])!
         }
@@ -1046,29 +1032,20 @@ struct ConnectionStatusTest {
 
     @MainActor
     private static func libraryWorkspaceTest() {
-        // AppGroups persistence & toggle tests
-        let suite = "PhoneStation.AppGroupsTest.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let groups = AppGroups(defaults: defaults)
-        groups.save("影音", ["com.example.music", "com.example.video"])
-        groups.save("常用工具", ["com.example.maps"])
-        precondition(groups.names == ["常用工具", "影音"])
-        groups.toggle("com.example.notes", in: "常用工具")
-        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"])
-        groups.toggle("com.example.maps", in: "常用工具")
-        precondition(groups.members["常用工具"] == ["com.example.notes"])
-        let suggestions = [AIAppGroup(name: "常用工具", packages: ["com.example.notes", "com.example.maps", "unknown"]),
-                           AIAppGroup(name: "购物", packages: ["com.example.shop"])]
-        let installed: Set<String> = ["com.example.maps", "com.example.shop"]
-        precondition(groups.apply(suggestions, checked: [], installed: installed) == 0)
-        precondition(groups.apply(suggestions, checked: ["常用工具"], installed: installed) == 1)
-        precondition(groups.members["常用工具"] == ["com.example.maps", "com.example.notes"] && groups.members["购物"] == nil)
-        groups.toggle("com.example.maps", in: "常用工具")
-        let reloaded = AppGroups(defaults: defaults)
-        precondition(reloaded.members["常用工具"] == ["com.example.notes"])
-        reloaded.remove("影音")
-        precondition(reloaded.names == ["常用工具"])
+        let notes = PhoneApp(["package": "example.notes", "label": "Notes", "system": false])!
+        let maps = PhoneApp(["package": "example.maps", "label": "Maps", "system": false])!
+        let other = PhoneApp(["package": "example.other", "label": "Other", "system": false])!
+        let sorted = [maps, notes, other]
+        let flat = AppGroupSection.sections(for: sorted, names: [], members: [:], showEmptyTargets: false, editing: nil)
+        precondition(flat.map(\.id) == [.grid] && flat[0].apps.map(\.id) == sorted.map(\.id))
+        let members = ["Work": [notes.id, maps.id], "Empty": []]
+        func sections(_ filtered: [PhoneApp], dragging: Bool = false) -> [AppGroupSection] {
+            AppGroupSection.sections(for: filtered, names: ["Work", "Empty"], members: members, showEmptyTargets: dragging, editing: nil)
+        }
+        precondition(sections(sorted).map(\.id) == [.named("Work"), .ungrouped])
+        precondition(sections(sorted)[0].apps.map(\.id) == [maps.id, notes.id], "retain the selected sort within a group")
+        precondition(sections([other]).map(\.id) == [.ungrouped], "search hides groups with no matches")
+        precondition(sections([notes], dragging: true).map(\.id) == [.named("Work"), .named("Empty"), .ungrouped])
 
         // PhoneEntry & PhoneBrowser.child boundary tests
         precondition(PhoneBrowser.child("Documents", in: FileShare.phoneHome) == "/storage/emulated/0/Documents")
