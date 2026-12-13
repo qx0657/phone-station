@@ -164,8 +164,16 @@ enum ClipboardSessionTest {
         await waitFor { unavailable.blocker != nil }
         precondition(unavailable.summary == "Shizuku 未启动" && !unavailable.connected,
                      "home summary explains the actual blocker, not generic recovery")
-        precondition(blocked.calls.map(\.0) == ["clipboard.state"] && blocked.writes.isEmpty,
-                     "blocked read-only probe must not send clipboard exchange or write")
+        // Sharing turns on as the blocker arrives, so the probe may read state once more.
+        var stable = 0
+        var seen = -1
+        while stable < 30 {
+            let count = blocked.calls.count
+            if count == seen { stable += 1 } else { stable = 0; seen = count }
+            await Task.yield()
+        }
+        precondition(!blocked.calls.isEmpty && blocked.calls.allSatisfy { $0.0 == "clipboard.state" } && blocked.writes.isEmpty,
+                     "blocked read-only probe must not send clipboard exchange or write: \(blocked.calls.map(\.0))")
         blocked.blocked = false
         unavailable.refresh(); await waitFor { unavailable.connected }
         precondition(unavailable.blocker == nil && unavailable.summary == "自动双向同步", "permission recovery clears the warning")
