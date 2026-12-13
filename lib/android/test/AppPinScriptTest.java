@@ -11,22 +11,16 @@ final class AppPinScriptTest {
         expect(already.log.equals(List.of("check", "update")), "already log " + already.log);
         expect("updated".equals(updated.state) && updated.proceed && !updated.clicked && !updated.requested, "already result");
 
-        Fake placed = new Fake();
-        placed.probeResult = true;
-        AppPinSteps.Result silent = AppPinScript.run(placed);
-        expect(placed.log.equals(List.of("check", "shell", "probeAsShell", "probe")), "probe log " + placed.log);
-        expect("added".equals(silent.state) && silent.proceed && !silent.clicked && !silent.requested, "probe result");
-
         Fake missing = new Fake();
         AppPinSteps.Result stopped = AppPinScript.run(missing);
-        expect(missing.log.equals(List.of("check", "shell", "probeAsShell", "probe", "request", "click")), "miss log " + missing.log);
+        expect(missing.log.equals(List.of("check", "shell", "request", "click")), "miss log " + missing.log);
         expect("requested".equals(stopped.state) && !stopped.proceed && !stopped.clicked && stopped.requested, "miss result");
 
         Fake pinned = new Fake();
         pinned.clickResult = true;
         pinned.after = new AppPinScript.Wait(true, false);
         AppPinSteps.Result added = AppPinScript.run(pinned);
-        expect(pinned.log.get(pinned.log.size() - 1).equals("afterTap"), "waited");
+        expect(pinned.log.equals(List.of("check", "shell", "request", "click", "afterTap")), "clicked log " + pinned.log);
         expect("added".equals(added.state) && added.proceed && added.clicked && added.requested, "clicked and pinned");
 
         Fake gone = new Fake();
@@ -46,13 +40,6 @@ final class AppPinScriptTest {
         AppPinSteps.Result asked = AppPinScript.run(plain);
         expect(plain.log.equals(List.of("check", "shell", "request")), "no shell log " + plain.log);
         expect("requested".equals(asked.state) && !asked.proceed && !asked.clicked, "no shell result");
-
-        Fake root = new Fake();
-        root.probeAsShell = false;
-        root.clickResult = false;
-        AppPinSteps.Result rooted = AppPinScript.run(root);
-        expect(!root.log.contains("probe") && root.log.contains("request") && root.log.contains("click"), "root skips probe");
-        expect(!rooted.proceed, "root still stops when the button is missing");
         System.out.println("AppPinScriptTest ok");
     }
 
@@ -66,8 +53,6 @@ final class AppPinScriptTest {
         final List<String> log = new ArrayList<>();
         boolean already;
         boolean shell = true;
-        boolean probeAsShell = true;
-        boolean probeResult;
         boolean clickResult;
         AppPinScript.Wait after = new AppPinScript.Wait(false, false);
 
@@ -81,16 +66,6 @@ final class AppPinScriptTest {
         @Override public boolean shell() {
             log.add("shell");
             return shell;
-        }
-
-        @Override public boolean probeAsShell() {
-            log.add("probeAsShell");
-            return probeAsShell;
-        }
-
-        @Override public boolean probe() {
-            log.add("probe");
-            return probeResult;
         }
 
         @Override public void request() { log.add("request"); }

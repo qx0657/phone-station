@@ -22,7 +22,6 @@ final class AppPinSession {
     static final String DUMP = "/data/local/tmp/phonestation-pin-ui.xml";
 
     private final Context context;
-    private final List<String> attempts = new ArrayList<>();
 
     private AppPinSession(Context context) {
         this.context = context;
@@ -63,8 +62,6 @@ final class AppPinSession {
             recycled = true;
             Json status = shellStatus();
             boolean available = status != null && status.get("available") != null && status.get("available").boolValue();
-            String identity = status == null || status.get("identity") == null || !status.get("identity").isString()
-                    ? "" : status.get("identity").string();
             AppPinSteps.Result result = AppPinScript.run(new AppPinScript.Actions() {
                 @Override public boolean alreadyPinned() {
                     return contains(manager, id);
@@ -78,24 +75,6 @@ final class AppPinSession {
 
                 @Override public boolean shell() {
                     return available;
-                }
-
-                @Override public boolean probeAsShell() {
-                    if (AppPinSilent.useProbes(identity)) {
-                        return true;
-                    }
-                    attempts.add(limit("Shizuku 不是 shell，不用 root 写荣耀桌面"));
-                    return false;
-                }
-
-                @Override public boolean probe() {
-                    for (String command : AppPinSilent.commands()) {
-                        if (!AppPinSilent.allowed(command)) {
-                            continue;
-                        }
-                        attempts.add(limit(AppPinSilent.note(command, AppPinSession.this.shell(command, 8_000))));
-                    }
-                    return contains(manager, id);
                 }
 
                 @Override public void request() {
@@ -119,12 +98,8 @@ final class AppPinSession {
                     return new AppPinScript.Wait(false, dialogGone);
                 }
             });
-            Json notes = Json.arr();
-            for (String note : attempts) {
-                notes.add(Json.str(note));
-            }
             return Json.obj().put("state", result.state).put("proceed", result.proceed)
-                    .put("clicked", result.clicked).put("attempts", notes);
+                    .put("clicked", result.clicked);
         } finally {
             if (!recycled) {
                 preview.recycle();
@@ -209,11 +184,6 @@ final class AppPinSession {
 
     private static String text(Json value) {
         return value != null && value.isString() ? value.string() : "";
-    }
-
-    private static String limit(String note) {
-        String flat = note == null ? "" : note.replace('\n', ' ').trim();
-        return flat.length() <= 120 ? flat : flat.substring(0, 120);
     }
 
     private static boolean failed(String output) {

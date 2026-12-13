@@ -18,13 +18,10 @@ final class AppPinSteps {
 
     private AppPinSteps() {}
 
-    static Result decide(boolean alreadyPinned, boolean silentPlaced, boolean shell,
+    static Result decide(boolean alreadyPinned, boolean shell,
                          boolean foundButton, boolean pinnedAfter, boolean dialogGone) {
         if (alreadyPinned) {
             return new Result("updated", true, false, false);
-        }
-        if (silentPlaced) {
-            return new Result("added", true, false, false);
         }
         if (!shell || !foundButton) {
             return new Result("requested", false, false, true);
