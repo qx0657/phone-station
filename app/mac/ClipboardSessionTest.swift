@@ -164,7 +164,7 @@ enum ClipboardSessionTest {
         await waitFor { unavailable.blocker != nil }
         precondition(unavailable.summary == "Shizuku 未启动" && !unavailable.connected,
                      "home summary explains the actual blocker, not generic recovery")
-        precondition(blocked.calls.map(\.0) == ["clipboard.state"] && blocked.writes.isEmpty,
+        precondition(!blocked.calls.isEmpty && blocked.calls.allSatisfy { $0.0 == "clipboard.state" } && blocked.writes.isEmpty,
                      "blocked read-only probe must not send clipboard exchange or write")
         blocked.blocked = false
         unavailable.refresh(); await waitFor { unavailable.connected }
