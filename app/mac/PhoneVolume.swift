@@ -168,9 +168,11 @@ final class PhoneVolumeHandler {
     private func propfind(_ request: PhoneVolumeRequest, phone: String, store: PhoneVolumeStore) async throws -> PhoneVolumeResponse {
         guard let item = try await entry(at: phone, store: store) else { return status(404) }
         let web = request.path.hasPrefix("/") ? request.path : "/" + request.path
+        // The first response is the collection webdavfs asked for. Children follow it.
         var rows: [(String, PhoneVolumeEntry)] = [(Self.href(web, directory: item.directory), item)]
         let depth = request.depth.trimmingCharacters(in: .whitespaces).lowercased()
-        if Self.quotaOnly(request.body) {
+        // A quota probe is Depth 0 and names only quota properties. A directory listing still returns children.
+        if Self.quotaOnly(request.body) && depth == "0" {
             return xml(207, Self.multistatus(rows, quota: true))
         }
         if item.directory && depth != "0" {
@@ -182,11 +184,10 @@ final class PhoneVolumeHandler {
             }
             for child in children where !FinderJunk.ignored(child.name) && child.name != "." && child.name != ".." {
                 known[phone + "/" + child.name] = child
-                let href = Self.href(Self.child(web, child.name), directory: child.directory)
-                rows.append((href, child))
+                rows.append((Self.href(Self.child(web, child.name), directory: child.directory), child))
             }
         }
-        return xml(207, Self.multistatus(rows))
+        return xml(207, Self.multistatus(rows, quota: Self.quotaOnly(request.body)))
     }
 
     private func get(_ request: PhoneVolumeRequest, phone: String, store: PhoneVolumeStore, head: Bool) async throws -> PhoneVolumeResponse {
@@ -248,6 +249,7 @@ final class PhoneVolumeHandler {
         return "/" + base + "/" + name
     }
 
+    /// The href uses the same absolute path webdavfs put on the request line. A collection ends with a slash.
     private static func href(_ path: String, directory: Bool) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map { FileShare.pathHeader(String($0)) }
         var href = "/" + parts.joined(separator: "/")
@@ -269,11 +271,22 @@ final class PhoneVolumeHandler {
             }
             xml += "<D:resourcetype>\(kind)</D:resourcetype>"
             if !item.directory { xml += "<D:getcontentlength>\(item.size)</D:getcontentlength>" }
-            if item.modified > 0 { xml += "<D:getlastmodified>\(httpDate(item.modified))</D:getlastmodified>" }
+            if item.modified > 0 {
+                xml += "<D:getlastmodified>\(httpDate(item.modified))</D:getlastmodified>"
+                xml += "<D:creationdate>\(isoDate(item.modified))</D:creationdate>"
+            }
             xml += "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
         }
         xml += "</D:multistatus>"
         return xml
+    }
+
+    private static func isoDate(_ ms: Int64) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
 
     private static func lockXML(_ token: String) -> String {
@@ -314,7 +327,7 @@ final class PhoneVolumeServer: @unchecked Sendable {
     private var stopped = false
     private let callLock = NSLock()
 
-    init(store: PhoneVolumeStore, timeout: TimeInterval = PhoneVolumeTiming.request) throws {
+    init(store: PhoneVolumeStore, timeout: TimeInterval = PhoneVolumeTiming.request, listenPort: UInt16 = 0) throws {
         self.store = store
         self.timeout = timeout
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -324,7 +337,7 @@ final class PhoneVolumeServer: @unchecked Sendable {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_port = listenPort.bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
@@ -398,8 +411,10 @@ final class PhoneVolumeServer: @unchecked Sendable {
             close(fd)
             lock.unlock()
         }
+        // webdavfs reads one response, then sends the Depth 1 PROPFIND on the same socket.
+        var pending = Data()
         while !isStopped {
-            guard let incoming = readRequest(fd) else { return }
+            guard let incoming = readRequest(fd, pending: &pending) else { return }
             callLock.lock()
             let keep = handle(fd, incoming)
             callLock.unlock()
@@ -495,12 +510,13 @@ final class PhoneVolumeServer: @unchecked Sendable {
         if includeBody, headers["Content-Length"] == nil {
             headers["Content-Length"] = String(response.body.count)
         }
+        // A Connection: close response makes webdavfs discard the body it already started reading.
         headers["Connection"] = "keep-alive"
         for (key, value) in headers { text += "\(key): \(value)\r\n" }
         text += "\r\n"
-        guard send(fd, Data(text.utf8)) else { return false }
-        if includeBody, !response.body.isEmpty { return send(fd, response.body) }
-        return true
+        var packet = Data(text.utf8)
+        if includeBody, !response.body.isEmpty { packet.append(response.body) }
+        return send(fd, packet)
     }
 
     private func send(_ fd: Int32, _ data: Data) -> Bool {
@@ -516,8 +532,9 @@ final class PhoneVolumeServer: @unchecked Sendable {
         }
     }
 
-    private func readRequest(_ fd: Int32) -> Incoming? {
-        var data = Data()
+    private func readRequest(_ fd: Int32, pending: inout Data) -> Incoming? {
+        var data = pending
+        pending.removeAll(keepingCapacity: true)
         var buffer = [UInt8](repeating: 0, count: 8192)
         var split = 0
         while data.count < 64 * 1024 {
@@ -563,7 +580,10 @@ final class PhoneVolumeServer: @unchecked Sendable {
             if count <= 0 { return nil }
             body.append(buffer, count: count)
         }
-        if body.count > advertised { body = body.prefix(advertised) }
+        if body.count > advertised {
+            pending.append(body.dropFirst(advertised))
+            body = body.prefix(advertised)
+        }
         let destination = headers["destination"].flatMap(Self.destinationPath)
         let close = headers["connection"]?.lowercased() == "close" || parts.count > 2 && parts[2].hasPrefix("HTTP/1.0") && headers["connection"]?.lowercased() != "keep-alive"
         return Incoming(method: method, path: path, depth: headers["depth"] ?? "1",

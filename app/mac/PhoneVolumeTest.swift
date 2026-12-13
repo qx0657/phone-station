@@ -54,6 +54,7 @@ enum PhoneVolumeTest {
         let store = MemoryVolume()
         let camera = "/storage/emulated/0/DCIM/Camera"
         store.dirs.insert("/storage/emulated/0/DCIM")
+        store.dirs.insert("/storage/emulated/0/Download")
         store.dirs.insert(camera)
         store.files[camera + "/wide.jpg"] = Data(repeating: 7, count: 100)
         store.files[camera + "/.DS_Store"] = Data("junk".utf8)
@@ -87,10 +88,30 @@ enum PhoneVolumeTest {
         precondition(counted.infoPaths == [camera])
         let quotaBody = Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:propfind xmlns:D=\"DAV:\"><D:prop><D:quota-available-bytes/><D:quota-used-bytes/><D:quota/><D:quotaused/></D:prop></D:propfind>".utf8)
         let beforeChildren = counted.childPaths.count
-        let quota = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/", depth: "1", body: quotaBody), store: counted)
+        let quota = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/", depth: "0", body: quotaBody), store: counted)
+        let quotaXML = String(decoding: quota.body, as: UTF8.self)
         precondition(quota.status == 207)
-        precondition(String(decoding: quota.body, as: UTF8.self).contains("quota-available-bytes"))
-        precondition(counted.childPaths.count == beforeChildren, "quota probe listed children")
+        precondition(quotaXML.contains("quota-available-bytes"))
+        precondition(!quotaXML.contains("<D:href>/DCIM/</D:href>"))
+        precondition(quota.headers["Content-Length"] == String(quota.body.count))
+        precondition(counted.childPaths.count == beforeChildren, "depth 0 quota probe listed children")
+        let readdirBody = Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:propfind xmlns:D=\"DAV:\"><D:prop><D:getlastmodified/><D:getcontentlength/><D:creationdate/><D:resourcetype/></D:prop></D:propfind>".utf8)
+        let listedRoot = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/", depth: "1", body: readdirBody), store: counted)
+        let rootXML = String(decoding: listedRoot.body, as: UTF8.self)
+        precondition(listedRoot.status == 207)
+        precondition(listedRoot.headers["Content-Length"] == String(listedRoot.body.count))
+        precondition(rootXML.contains("<D:displayname>DCIM</D:displayname>"))
+        precondition(rootXML.contains("<D:displayname>Download</D:displayname>"))
+        let rootHref = rootXML.range(of: "<D:href>/</D:href>")
+        let downloadHref = rootXML.range(of: "<D:href>/Download/</D:href>")
+        let dcimHref = rootXML.range(of: "<D:href>/DCIM/</D:href>")
+        precondition(rootHref != nil && downloadHref != nil && dcimHref != nil)
+        precondition(rootHref!.lowerBound < downloadHref!.lowerBound && rootHref!.lowerBound < dcimHref!.lowerBound)
+        precondition(rootXML.contains("<D:collection/>"))
+        precondition(!rootXML.contains("http://"))
+        precondition(counted.childPaths.contains("/storage/emulated/0"), "depth 1 did not list the root")
+        let quotaListed = await cached.respond(PhoneVolumeRequest(method: "PROPFIND", path: "/", depth: "1", body: quotaBody), store: counted)
+        precondition(String(decoding: quotaListed.body, as: UTF8.self).contains("<D:href>/DCIM/</D:href>"))
 
         let closed = ClosedVolume()
         let failed = await PhoneVolumeHandler().respond(PhoneVolumeRequest(method: "PROPFIND", path: "/DCIM", depth: "1"), store: closed)
@@ -125,6 +146,21 @@ enum PhoneVolumeTest {
         precondition(options.headers["DAV"] == "1, 2")
         precondition(PhoneVolumeHandler.phonePath(web: "/Android/data") == nil)
         precondition(PhoneVolumeHandler.phonePath(web: "/") == "/storage/emulated/0")
+
+        let socketServer = try PhoneVolumeServer(store: store, timeout: 2)
+        defer { socketServer.stop() }
+        let socketReply = exchange(port: socketServer.port, method: "PROPFIND", path: "/", timeout: 2)
+        precondition(socketReply.status == 207, "socket propfind \(socketReply.status)")
+        precondition(socketReply.text.contains("Connection: keep-alive"))
+        precondition(socketReply.text.contains("<D:href>/</D:href>"))
+        precondition(socketReply.text.contains("<D:href>/DCIM/</D:href>"))
+        precondition(socketReply.text.contains("<D:href>/Download/</D:href>"))
+        let marked = socketReply.text.replacingOccurrences(of: "\r\n", with: "\n")
+        let pieces = marked.split(separator: "\n\n", maxSplits: 1, omittingEmptySubsequences: false)
+        precondition(pieces.count == 2)
+        let lengthLine = pieces[0].split(separator: "\n").first { $0.hasPrefix("Content-Length:") }
+        let length = Int(lengthLine?.split(separator: " ").last ?? "")
+        precondition(length == pieces[1].unicodeScalars.count, "Content-Length \(String(describing: length)) body \(pieces[1].unicodeScalars.count)")
 
         let silent = SilentVolume()
         let server = try PhoneVolumeServer(store: silent, timeout: 0.4)
@@ -167,9 +203,20 @@ enum PhoneVolumeTest {
             let request = "\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nDepth: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             let sent = request.withCString { Darwin.send(fd, $0, strlen($0), 0) }
             precondition(sent > 0)
+            var collected = Data()
             var buffer = [UInt8](repeating: 0, count: 4096)
-            let count = recv(fd, &buffer, buffer.count, 0)
-            text = count > 0 ? String(bytes: buffer.prefix(count), encoding: .isoLatin1) ?? "" : ""
+            while collected.count < 64 * 1024 {
+                let count = recv(fd, &buffer, buffer.count, 0)
+                if count <= 0 { break }
+                collected.append(buffer, count: count)
+                if let end = collected.range(of: Data("\r\n\r\n".utf8)) {
+                    let header = String(data: collected.prefix(end.lowerBound), encoding: .isoLatin1) ?? ""
+                    let line = header.split(separator: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
+                    let length = Int(line?.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+                    if collected.count >= end.upperBound + length { break }
+                }
+            }
+            text = String(data: collected, encoding: .isoLatin1) ?? ""
             status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
             done.signal()
         }
