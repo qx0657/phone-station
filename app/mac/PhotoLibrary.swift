@@ -31,6 +31,33 @@ struct PhotoPreview {
     }
 }
 
+enum AIThumbnailFit {
+    static func chatImage(_ data: Data, mime: String) -> (data: Data, mime: String)? {
+        guard ["image/jpeg", "image/png"].contains(mime), !data.isEmpty else { return nil }
+        if mime == "image/jpeg", data.count <= 512 * 1024 { return (data, mime) }
+        guard let image = NSImage(data: data) else { return nil }
+        var scale: CGFloat = 1
+        var quality = 0.72
+        for _ in 0..<5 {
+            let size = NSSize(width: max(32, image.size.width * scale), height: max(32, image.size.height * scale))
+            guard let jpeg = jpegData(image, size: size, quality: quality) else { return nil }
+            if jpeg.count <= 512 * 1024 { return (jpeg, "image/jpeg") }
+            scale *= 0.7
+            quality = max(0.4, quality - 0.1)
+        }
+        return nil
+    }
+
+    private static func jpegData(_ image: NSImage, size: NSSize, quality: CGFloat) -> Data? {
+        let canvas = NSImage(size: size)
+        canvas.lockFocus()
+        image.draw(in: NSRect(origin: .zero, size: size), from: NSRect(origin: .zero, size: image.size), operation: .copy, fraction: 1)
+        canvas.unlockFocus()
+        guard let tiff = canvas.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+}
+
 @MainActor
 final class PhotoLibraryModel: ObservableObject {
     @Published var items: [PhotoTile] = []
@@ -44,6 +71,9 @@ final class PhotoLibraryModel: ObservableObject {
     @Published var loadingMore = false
     @Published var failure = ""
     @Published var notice = ""
+    private let thumbnailDirectory: URL
+    init(thumbnailDirectory: URL) { self.thumbnailDirectory = thumbnailDirectory }
+
     private var offset = 0
     private var epoch = UUID()
     private var activeThumbnails = 0
@@ -202,14 +232,14 @@ final class PhotoLibraryModel: ObservableObject {
             }
             let tiles = Self.uniqueTiles(rows)
             if quiet {
-                let sameHead = items.prefix(tiles.count).map(\.id) == tiles.map(\.id)
+                let sameHead = items.prefix(tiles.count).elementsEqual(tiles)
                 let hasMorePage = page["hasMore"] as? Bool == true && !rows.isEmpty
                 let unchanged = sameHead && (items.count == tiles.count || (hasMorePage && tiles.count >= 36 && items.count >= tiles.count))
                 if !unchanged {
-                    let kept = Set(tiles.map(\.id))
-                    previews = previews.filter { kept.contains($0.key.id) }
-                    text = text.filter { kept.contains($0.key.id) }
-                    unavailable = unavailable.filter { kept.contains($0.id) }
+                    let kept = Set(tiles)
+                    previews = previews.filter { kept.contains($0.key) }
+                    text = text.filter { kept.contains($0.key) }
+                    unavailable = unavailable.filter { kept.contains($0) }
                     items = tiles
                     offset = rows.count
                     hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
@@ -272,7 +302,7 @@ final class PhotoLibraryModel: ObservableObject {
         if let preview = previews[tile] { return preview }
         if unavailable.contains(tile) { return nil }
         guard request == epoch, items.contains(tile) else { throw CancellationError() }
-        let fetch = PhotoThumbnailFetch(directory: PhotoThumbCache.folder) { name, args in
+        let fetch = PhotoThumbnailFetch(directory: thumbnailDirectory) { name, args in
             try await station.libraryCall(route, name, args)
         }
         guard let loaded = try await fetch.load(path: tile.path, modified: tile.modified, bytes: tile.bytes),
@@ -289,12 +319,10 @@ final class PhotoLibraryModel: ObservableObject {
     }
 
     private func rememberThumbnails(_ rows: [[String: Any]]) {
-        PhotoThumbCache.absorb(rows, directory: PhotoThumbCache.folder)
+        PhotoThumbCache.absorb(rows, directory: thumbnailDirectory)
         for row in rows {
-            guard let path = row["path"] as? String,
-                  let tile = items.first(where: { $0.path == path }),
-                  previews[tile] == nil,
-                  let cached = PhotoThumbCache.load(key: PhotoThumbCache.Key(path: tile.path, modified: tile.modified, bytes: tile.bytes), directory: PhotoThumbCache.folder),
+            guard let tile = PhotoTile(row), items.contains(tile), previews[tile] == nil,
+                  let cached = PhotoThumbCache.load(key: PhotoThumbCache.Key(path: tile.path, modified: tile.modified, bytes: tile.bytes), directory: thumbnailDirectory),
                   let image = NSImage(data: cached.data) else { continue }
             previews[tile] = PhotoPreview(data: cached.data, mime: cached.mime, image: image)
         }
@@ -330,8 +358,13 @@ struct PhotosPage: View {
     @StationViewState private var album: String
     @StationViewState private var review: Bool
     @StationViewState private var query = ""
-    @StationViewState private var settings = false
-    @StationViewState private var configuredProvider = PhotoProvider.saved
+    @StationViewState private var removal: Removal?
+    @StationViewState private var visualID: UUID?
+    private struct Removal: Identifiable {
+        let id = UUID()
+        let tiles: [PhotoTile]
+        let versions: [String: String]
+    }
     @StationViewState private var inspection: InspectionContext?
     @StationViewState private var analysis: PhotoReviewResult?
     @StationViewState private var scanID: UUID?
@@ -348,7 +381,7 @@ struct PhotosPage: View {
         let library = station.library
         _model = ObservedObject(wrappedValue: library.photos(for: route.cacheKey))
         _album = State(initialValue: library.photoAlbum)
-        _review = State(initialValue: library.photoReview || station.pendingPhotoReview)
+        _review = State(initialValue: station.pendingPhotoReview || (library.photoReview && station.aiProvider.active != nil))
     }
     private var visible: [PhotoTile] {
         model.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || model.text[$0]?.localizedCaseInsensitiveContains(query) == true }
@@ -358,9 +391,12 @@ struct PhotosPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Picker(StationL10n.text("照片视图"), selection: $review) {
+                Picker(StationL10n.text("照片视图"), selection: Binding(get: { review }, set: { next in
+                    if next && station.configuredAI() == nil { return }
+                    review = next
+                })) {
                     Text(StationL10n.text("图库")).tag(false)
-                    Text(StationL10n.text("整理照片")).tag(true)
+                    Text(StationL10n.text("可清理")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer(minLength: 6)
                 if !review {
@@ -368,11 +404,9 @@ struct PhotosPage: View {
                         .frame(maxWidth: 220)
                         .disabled(!route.available)
                 }
-                LibraryButton(title: "AI 设置", symbol: "sparkles") { settings = true }
-                    .help(configuredProvider.map { "\($0.model) · \($0.endpoint.host ?? "")" } ?? StationL10n.text("照片 AI 设置"))
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) {
                     model.reload(station: station, route: route, album: album)
-                }.disabled(!route.available)
+                }.disabled(!route.available || reviewBusy)
             }
             HStack(spacing: 10) {
                 Picker(StationL10n.text("相册"), selection: $album) {
@@ -380,7 +414,7 @@ struct PhotosPage: View {
                     ForEach(model.albums.filter { $0.id != "all" }) { a in
                         Text((a.id.isEmpty ? StationL10n.text("手机存储") : StationL10n.text(a.name)) + "  ·  " + String(a.count)).tag(a.id)
                     }
-                }.labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 260, alignment: .leading).disabled(!route.available)
+                }.labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 260, alignment: .leading).disabled(!route.available || reviewBusy)
                 Spacer()
                 if route.available && !(model.loading && model.items.isEmpty) {
                     if model.refreshing {
@@ -420,7 +454,7 @@ struct PhotosPage: View {
             if model.hasMore {
                 Button(StationL10n.text(model.loadingMore ? "正在载入…" : "载入更多照片")) {
                     Task { await model.load(station: station, route: route, album: album, more: true) }
-                }.disabled(model.loadingMore || model.refreshing || scanID != nil)
+                }.disabled(model.loadingMore || model.refreshing || reviewBusy)
             }
             if model.partial { Text(StationL10n.text("手机仅返回了部分图库。")).font(.caption).foregroundStyle(.secondary) }
             if !model.failure.isEmpty && !model.items.isEmpty { Text(StationL10n.text(model.failure)).foregroundStyle(StationPalette.caution) }
@@ -428,7 +462,6 @@ struct PhotosPage: View {
         }
         .libraryPageInsets()
         .onAppear {
-            configuredProvider = PhotoProvider.saved
             if station.pendingPhotoReview {
                 station.pendingPhotoReview = false
                 review = true
@@ -437,30 +470,75 @@ struct PhotosPage: View {
         }
         .onChange(of: album) { _, next in
             station.library.rememberAlbum(next, owner: route.cacheKey)
-            scanID = nil
-            analysis = nil
+            resetReview()
             inspection = nil
         }
-        .onChange(of: review) { _, next in station.library.photoReview = next }
+        .onChange(of: review) { _, next in
+            station.library.photoReview = next
+            if !next { resetReview() }
+        }
+        .onChange(of: model.items) { _, _ in
+            if removal == nil { resetReview() }
+        }
         .task(id: album) {
             guard route.available else { return }
             model.ensure(station: station, route: route, album: album)
         }
-        .sheet(isPresented: $settings, onDismiss: { configuredProvider = PhotoProvider.saved }) { PhotoProviderSettings() }
         .sheet(item: $inspection) { context in
             PhotoInspector(station: station, model: model, route: route, initial: context.initial,
                            contextTiles: context.tiles, groupTitle: context.groupTitle, versions: analysis?.versions ?? [:]) {
-                analysis = nil
+                resetReview()
             }
         }
         .task(id: scanID) {
             guard let id = scanID else { return }
             do {
-                let result = try await PhotoReviewResult.scan(candidates, model: model, station: station, route: route) { scanned = $0 }
+                let result = try await PhotoReviewResult.scan(candidates) { tile in
+                    try await station.libraryCall(route, "files_stat", ["path": tile.path, "contentHash": true], timeout: 90)
+                } pixels: { tile in
+                    try await model.thumbnail(tile, station: station, route: route).flatMap { PhotoPixels.sample($0.data) }
+                } progress: { scanned = $0 }
                 if scanID == id && !Task.isCancelled { analysis = result }
             } catch { if scanID == id && !Task.isCancelled { model.notice = StationL10n.text(error.localizedDescription) } }
             if scanID == id { scanID = nil }
         }
+        .task(id: visualID) {
+            guard let id = visualID, let analysis, let provider = station.configuredAI() else { return }
+            defer { if id == visualID { visualID = nil } }
+            do {
+                let client = try station.aiProvider.client(for: provider)
+                let result = try await analysis.reviewSample(client: client) { tile, id in
+                    guard model.items.contains(tile) else { throw CancellationError() }
+                    return try await model.thumbnail(tile, station: station, route: route).flatMap {
+                        AIThumbnailFit.chatImage($0.data, mime: $0.mime).map { AIThumbnail(id: id, data: $0.data, mime: $0.mime) }
+                    }
+                } progress: { scanned = $0 }
+                try Task.checkCancellation()
+                if id == visualID {
+                    self.analysis = result
+                    model.notice = StationL10n.format("缩略图识别已完成，新增 {0} 条建议。", String(result.groups.count - analysis.groups.count))
+                }
+            } catch { if !Task.isCancelled { model.notice = error.localizedDescription } }
+        }
+        .task(id: removal?.id) {
+            guard let removal else { return }
+            var moved = 0
+            do {
+                for tile in removal.tiles {
+                    try Task.checkCancellation()
+                    guard model.items.contains(tile) else { throw AIError("文件已变化，请刷新后再试。") }
+                    try await model.remove(tile, station: station, route: route, expectedVersion: removal.versions[tile.path])
+                    moved += 1
+                }
+                model.notice = StationL10n.format("已将 {0} 张照片移入回收站。", String(moved))
+            } catch {
+                model.expire()
+                model.notice = StationL10n.format("已确认 {0} 张入回收站。请刷新后核对其余照片。{1}", String(moved), error.localizedDescription)
+            }
+            resetReview()
+            self.removal = nil
+        }
+        .disabled(removal != nil)
     }
     private var days: [(date: Date, items: [PhotoTile])] {
         let groups = Dictionary(grouping: visible) { Calendar.current.startOfDay(for: $0.date) }
@@ -489,150 +567,76 @@ struct PhotosPage: View {
             }
         }
     }
+    private var reviewBusy: Bool { scanID != nil || visualID != nil || removal != nil }
+
+    private func resetReview() {
+        scanID = nil
+        visualID = nil
+        analysis = nil
+    }
+
     private var reviewPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(StationL10n.text("本机检查")).stationFont(size: 16, weight: .semibold)
-                            Text(StationL10n.format("检查当前已载入的最近 {0} 张照片", String(candidates.count))).font(.callout).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if scanID != nil {
-                            ProgressView().controlSize(.small)
-                            Text("\(scanned) / \(candidates.count)").monospacedDigit().foregroundStyle(.secondary)
-                            Button(StationL10n.text("取消")) { scanID = nil }
-                        } else {
-                            Button(StationL10n.text(analysis == nil ? "查找重复与相似" : "重新检查")) {
-                                scanned = 0; analysis = nil; scanID = UUID()
-                            }.buttonStyle(.borderedProminent).disabled(candidates.isEmpty || model.loadingMore)
-                        }
-                    }
-                    Divider()
-                    HStack(spacing: 10) {
-                        Image(systemName: "sparkles").foregroundStyle(.secondary)
-                        if let provider = configuredProvider {
-                            Text(StationL10n.format("已配置 AI 视觉分析：{0}", provider.model))
-                                .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        } else {
-                            Text(StationL10n.text("可配置视觉模型，在照片对照中按需获取 AI 整理建议。"))
-                                .font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Button(StationL10n.text(configuredProvider == nil ? "配置 AI 分析…" : "修改 AI 设置…")) { settings = true }
-                            .controlSize(.small)
-                    }
-                }.padding(16).librarySurface()
-                if let result = analysis {
-                    if result.exact.isEmpty && result.similar.isEmpty && result.blurry.isEmpty {
-                        LibraryMessage(symbol: "checkmark.circle", title: "本次没有发现待整理的照片").frame(minHeight: 160).librarySurface()
-                    }
-                    groups(result.exact, title: "内容重复", exact: true)
-                    groups(result.similar, title: "画面相似", exact: false)
-                    if !result.blurry.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(StationL10n.text("可能模糊")).stationFont(size: 15, weight: .semibold)
-                                Text(StationL10n.format("{0} 项", String(result.blurry.count))).font(.callout).foregroundStyle(.secondary)
-                                Spacer()
-                                if let first = result.blurry.first {
-                                    Button(StationL10n.text("逐张查看")) {
-                                        inspection = InspectionContext(initial: first, tiles: result.blurry, groupTitle: "可能模糊")
-                                    }.controlSize(.small)
-                                }
-                            }
-                            tiles(result.blurry, context: result.blurry, groupTitle: "可能模糊")
-                        }.padding(14).librarySurface()
-                    }
-                    if result.unchecked > 0 {
-                        Text(StationL10n.format("{0} 张未能完成全部检查", String(result.unchecked))).font(.caption).foregroundStyle(.secondary)
-                    }
-                } else if scanID == nil {
-                    Text(StationL10n.text("重复按原文件内容核对，相似和模糊按缩略图筛选。点开照片可对照查看或请求 AI 建议。"))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(StationL10n.text("本机检查")).stationFont(size: 16, weight: .semibold)
+                    Text(StationL10n.format("检查当前已载入的最近 {0} 张照片", String(candidates.count)))
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
-        }
-    }
-    @ViewBuilder private func groups(_ groups: [[PhotoTile]], title: String, exact: Bool) -> some View {
-        if !groups.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(StationL10n.text(title)).stationFont(size: 16, weight: .semibold)
-                    Text(StationL10n.format("{0} 组", String(groups.count))).font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(groups, id: \.first?.id) { group in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            if exact {
-                                let reclaimable = group.dropFirst().reduce(Int64(0)) { $0 + $1.bytes }
-                                Text(StationL10n.format("{0} 张内容相同 · 约可释放 {1}", String(group.count), TransferBytes.text(reclaimable)))
-                                    .font(.callout).foregroundStyle(.secondary)
-                            } else {
-                                Text(StationL10n.format("{0} 张相似照片", String(group.count)))
-                                    .font(.callout).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if let first = group.first {
-                                Button(StationL10n.text("对照查看")) {
-                                    inspection = InspectionContext(initial: first, tiles: group, groupTitle: title)
-                                }.controlSize(.small)
-                            }
-                        }
-                        tiles(group, context: group, groupTitle: title)
-                    }.padding(14).librarySurface()
+                Spacer()
+                if scanID != nil || visualID != nil {
+                    let total = visualID == nil ? candidates.count : (analysis?.sample.count ?? 0)
+                    ProgressView().controlSize(.small)
+                    Text("\(scanned) / \(total)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Button(StationL10n.text("取消")) { visualID = nil; scanID = nil }
+                } else {
+                    Button(StationL10n.text(analysis == nil ? "开始检查" : "重新检查")) {
+                        resetReview(); model.notice = ""; scanned = 0; scanID = UUID()
+                    }.disabled(candidates.isEmpty || model.loadingMore || model.refreshing)
                 }
             }
-        }
-    }
-}
-
-struct PhotoReviewResult {
-    var exact: [[PhotoTile]] = []
-    var similar: [[PhotoTile]] = []
-    var blurry: [PhotoTile] = []
-    var versions: [String: String] = [:]
-    var unchecked = 0
-
-    @MainActor static func scan(_ images: [PhotoTile], model: PhotoLibraryModel, station: Station, route: WorkstationReadRoute,
-                                progress: (Int) -> Void) async throws -> Self {
-        var result = Self()
-        let sizes = Dictionary(grouping: images, by: \.bytes)
-        var byHash: [String: [PhotoTile]] = [:]
-        var samples: [String: [UInt8]] = [:]
-        for (index, tile) in images.enumerated() {
-            try Task.checkCancellation()
-            var incomplete = false
-            if tile.bytes > 0 && (sizes[tile.bytes]?.count ?? 0) > 1 {
-                let stat = try await station.libraryCall(route, "files_stat", ["path": tile.path, "contentHash": true], timeout: 90)
-                if let digest = stat["sha256"] as? String, digest.count == 64,
-                   let version = stat["targetVersion"] as? String, !version.isEmpty,
-                   (stat["size"] as? NSNumber)?.int64Value == tile.bytes,
-                   (stat["mtime"] as? NSNumber).map({ $0.int64Value / 1000 }) == tile.modified / 1000 {
-                    byHash[digest, default: []].append(tile); result.versions[tile.path] = version
-                } else { incomplete = true }
-            }
-            if let preview = try await model.thumbnail(tile, station: station, route: route), let sample = PhotoPixels.sample(preview.data) {
-                samples[tile.path] = sample
-                if PhotoSignals.blurry(sample, width: 16, height: 16) { result.blurry.append(tile) }
-            } else { incomplete = true }
-            if incomplete { result.unchecked += 1 }; progress(index + 1)
-        }
-        result.exact = byHash.values.filter { $0.count > 1 }.sorted { $0[0].modified > $1[0].modified }
-        let extraCopies = Set(result.exact.flatMap { $0.dropFirst().map(\.id) })
-        var assigned = extraCopies
-        for (index, tile) in images.enumerated() where !assigned.contains(tile.id) {
-            guard let left = samples[tile.id] else { continue }
-            var group = [tile]
-            for other in images.dropFirst(index + 1) where !assigned.contains(other.id) {
-                if let right = samples[other.id], PhotoSignals.similar(left, right) {
-                    group.append(other); assigned.insert(other.id)
+            if let provider = station.aiProvider.active {
+                Text(StationL10n.format("按需识别时，抽样缩略图会发到 {0}，每次最多 {1} 张，每批最多 {2} 张。",
+                                         provider.recipient, String(VisualReview.sampleLimit), String(AIChatClient.imageBatchLimit)))
+                    .font(.callout).foregroundStyle(StationPalette.secondaryInk).fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(StationL10n.text("本机检查不会上传照片。要识别画面，先配置模型服务。"))
+                        .font(.callout).foregroundStyle(StationPalette.secondaryInk).fixedSize(horizontal: false, vertical: true)
+                    Button(StationL10n.text("打开 AI 接入")) { station.showAI(.model) }.buttonStyle(.bordered)
                 }
             }
-            if group.count > 1 { result.similar.append(group) }
+            if let result = analysis {
+                if !result.sample.isEmpty, station.aiProvider.active != nil {
+                    Button {
+                        guard station.configuredAI() != nil else { return }
+                        model.notice = ""; scanned = 0; visualID = UUID()
+                    } label: {
+                        Label(StationL10n.format("识别 {0} 张抽样缩略图", String(result.sample.count)), systemImage: "sparkles")
+                    }.disabled(reviewBusy)
+                }
+                if !result.unchecked.isEmpty {
+                    Text(StationL10n.format("{0} 张未能完成全部检查", String(result.unchecked.count)))
+                        .font(.caption).foregroundStyle(StationPalette.caution)
+                }
+                if result.groups.isEmpty {
+                    LibraryMessage(symbol: "checkmark.circle", title: "本次没有发现待整理的照片").librarySurface()
+                } else {
+                    PhotoCleanupChoices(groups: result.groups) { group, tile in
+                        inspection = InspectionContext(initial: tile, tiles: group.tiles, groupTitle: group.kind.title)
+                    } move: { checked in
+                        guard !reviewBusy else { return }
+                        let targets = result.selected(checked, current: model.items)
+                        if !targets.isEmpty { removal = Removal(tiles: targets, versions: result.versions) }
+                    }.disabled(reviewBusy)
+                }
+            } else if scanID == nil {
+                Text(StationL10n.text("用文件名、路径、文件指纹和本机缩略图查找截图、模糊及相似照片。"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
         }
-        return result
+        .padding(16).librarySurface()
     }
 }
 
@@ -647,12 +651,11 @@ private struct PhotoInspector: View {
     @StationViewState private var list: [PhotoTile]
     @StationViewState private var tile: PhotoTile
     @StationViewState private var analyze = false
-    @StationViewState private var settings = false
     @StationViewState private var confirm = false
     @StationViewState private var busy = false
     @StationViewState private var advice = ""
     @StationViewState private var notice = ""
-    @StationViewState private var provider = PhotoProvider.saved
+    private var provider: AIProvider? { station.aiProvider.active }
 
     init(station: Station, model: PhotoLibraryModel, route: WorkstationReadRoute, initial: PhotoTile,
          contextTiles: [PhotoTile], groupTitle: String?, versions: [String: String], didRemove: @escaping () -> Void) {
@@ -750,26 +753,29 @@ private struct PhotoInspector: View {
                     Button { analyze = true } label: {
                         Label(StationL10n.format("发送缩略图至 {0} 分析", provider.endpoint.host ?? ""), systemImage: "sparkles")
                     }.disabled(model.previews[tile] == nil || busy)
-                    LibraryButton(title: "AI 设置", symbol: "slider.horizontal.3", iconOnly: true) { settings = true }
+                    LibraryButton(title: "AI 设置", symbol: "slider.horizontal.3", iconOnly: true) { openSettings() }
                         .disabled(busy)
                 } else {
-                    Button { settings = true } label: {
+                    Button { openSettings() } label: {
                         Label(StationL10n.text("配置 AI 分析…"), systemImage: "sparkles")
                     }
                 }
                 Spacer()
                 LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { saveOriginal() }
                     .disabled(busy || analyze || !route.available)
-                LibraryButton(title: "移入回收站", symbol: "trash") { confirm = true }.disabled(busy || analyze)
+                if groupTitle == nil {
+                    LibraryButton(title: "移入回收站", symbol: "trash") { confirm = true }.disabled(busy || analyze)
+                }
             }
         }.padding(18).frame(minWidth: 480, idealWidth: 600, maxWidth: 660)
         .task(id: tile) { await model.showThumbnail(tile, station: station, route: route) }
-        .sheet(isPresented: $settings, onDismiss: { provider = PhotoProvider.saved }) { PhotoProviderSettings() }
         .task(id: analyze) {
             guard analyze, let provider, let preview = model.previews[tile] else { return }
             notice = ""; advice = ""
             do {
-                let response = try await provider.analyze(image: preview.data, mime: preview.mime)
+                let client = try station.aiProvider.client(for: provider)
+                guard let image = AIThumbnailFit.chatImage(preview.data, mime: preview.mime) else { throw AIError("没有可分析的缩略图") }
+                let response = try await client.analyze(AIThumbnail(id: "p1", data: image.data, mime: image.mime))
                 try Task.checkCancellation(); advice = response
             } catch { if !Task.isCancelled { notice = error.localizedDescription } }
             if !Task.isCancelled { analyze = false }
@@ -794,6 +800,11 @@ private struct PhotoInspector: View {
                 }
             }
         } message: { Text(StationL10n.format("“{0}”可以从最近删除中恢复。", tile.name)) }
+    }
+
+    private func openSettings() {
+        dismiss()
+        station.showAI(.model)
     }
 
     private func saveOriginal() {
