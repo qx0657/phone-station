@@ -110,6 +110,12 @@ struct PhoneBrowser: View {
     @StationViewState private var makingFolder = false
     @StationViewState private var folderName = ""
     @StationViewState private var claimed = Set<String>()
+    @StationViewState private var highlighted: String?
+    @StationViewState private var dragNote = ""
+    @StationViewState private var dragSent: Int64 = 0
+    @StationViewState private var dragTotal: Int64 = 0
+    @StationViewState private var segmentWidths: [CGFloat] = []
+    @StationViewState private var inboxRevision = 0
     @StationViewState private var preview: PreviewImage?
     @FocusState private var focusedField: Field?
 
@@ -159,6 +165,7 @@ struct PhoneBrowser: View {
     private var folderLoadID: String {
         "\(model.phonePath)|\(route.available)|\(route.device ?? "")|\(route.endpoint)|\(model.revision)"
     }
+    private var inboxRoot: String { Self.receivedFolder.path }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -167,7 +174,19 @@ struct PhoneBrowser: View {
                     Text(StationL10n.text("手机存储")).tag(PhoneFilesModel.Pane.phone)
                     Text(StationL10n.text("Mac 收件夹")).tag(PhoneFilesModel.Pane.received)
                     Text(StationL10n.text("最近删除")).tag(PhoneFilesModel.Pane.trash)
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .background { SegmentWidths { segmentWidths = $0 } }
+                .overlay {
+                    if highlighted == "segment-phone" || highlighted == "segment-inbox" {
+                        segmentHighlight
+                    }
+                }
+                .onDrop(of: [.fileURL, .phoneStationFile, .macInboxGroup], delegate: SegmentDrop(
+                    widths: segmentWidths, inboxRoot: inboxRoot, highlighted: $highlighted,
+                    perform: { index, providers, paths, modifiers in
+                        dropOnSegment(index, providers: providers, externalPaths: paths, modifiers: modifiers)
+                    }))
                 Spacer(minLength: 4)
                 if !station.transfers.items.isEmpty {
                     LibraryButton(title: "传送队列", symbol: "arrow.left.arrow.right", iconOnly: true) { showQueue.toggle() }
@@ -184,7 +203,12 @@ struct PhoneBrowser: View {
             }
             switch model.pane {
             case .phone: phonePane
-            case .received: ReceivedFiles(folder: Self.receivedFolder)
+            case .received: ReceivedFiles(folder: Self.receivedFolder, revision: inboxRevision,
+                                           highlighted: $highlighted, inboxRoot: inboxRoot,
+                                           notice: $notice, dragNote: $dragNote, dragSent: $dragSent, dragTotal: $dragTotal,
+                                           onDrop: { providers, paths, modifiers, folder in
+                                               handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: nil, macFolder: folder)
+                                           })
             case .trash: TrashBrowser(station: station)
             }
             StationOperationFeedback(station: station)
@@ -286,24 +310,47 @@ struct PhoneBrowser: View {
         } else if rows.isEmpty {
             LibraryMessage(symbol: "folder", title: query.isEmpty ? "没有可见项目" : "没有匹配的文件",
                            actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }
+                .fileDrop(target: .phone, inboxRoot: inboxRoot, highlightKey: "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
+                    handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: nil, macFolder: nil)
+                }
         } else {
             Table(of: PhoneEntry.self, selection: $selected, sortOrder: $sort) {
-                TableColumn(StationL10n.text("名称"), value: \.name) { entry in nameCell(entry) }
+                TableColumn(StationL10n.text("名称"), value: \.name) { entry in
+                    nameCell(entry).fileDrop(target: .phone, inboxRoot: inboxRoot,
+                                              highlightKey: entry.directory ? entry.id : "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
+                        handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: entry, macFolder: nil)
+                    }
+                }
                 TableColumn(StationL10n.text("修改时间"), value: \.modified) { entry in
-                    if entry.modified > 0 {
-                        Text(Date(timeIntervalSince1970: Double(entry.modified) / 1000), format: .dateTime.month().day().hour().minute())
-                            .foregroundStyle(.secondary)
+                    Group {
+                        if entry.modified > 0 {
+                            Text(Date(timeIntervalSince1970: Double(entry.modified) / 1000), format: .dateTime.month().day().hour().minute())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .fileDrop(target: .phone, inboxRoot: inboxRoot,
+                              highlightKey: entry.directory ? entry.id : "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
+                        handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: entry, macFolder: nil)
                     }
                 }.width(min: 90, ideal: 128, max: 160)
                 TableColumn(StationL10n.text("大小"), value: \.size) { entry in
                     Text(entry.directory ? "—" : TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .fileDrop(target: .phone, inboxRoot: inboxRoot,
+                                  highlightKey: entry.directory ? entry.id : "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
+                            handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: entry, macFolder: nil)
+                        }
                 }.width(min: 52, ideal: 70, max: 95)
             } rows: {
                 ForEach(rows) { entry in
                     TableRow(entry)
-                        .itemProvider { entry.isParent ? nil : PhoneDragExporter.provider(dragItem(entry)) }
-                        .dropDestination(for: PhoneDragItem.self) { items in acceptPhone(items, row: entry) }
-                        .dropDestination(for: URL.self) { urls in _ = acceptURLs(urls, row: entry) }
+                        .itemProvider {
+                            guard !entry.isParent else { return nil }
+                            let item = dragItem(entry)
+                            FileDragHandoff.beginPhone(item)
+                            return PhoneDragExporter.provider(item)
+                        }
                 }
             }
             .tableStyle(.inset(alternatesRowBackgrounds: false))
@@ -316,12 +363,31 @@ struct PhoneBrowser: View {
             } primaryAction: { ids in
                 if let id = ids.first, let entry = rows.first(where: { $0.id == id }) { openEntry(entry) }
             }
-            .dropDestination(for: PhoneDragItem.self) { items, _ in
-                acceptPhone(items, row: nil)
-                return true
+            .fileDrop(target: .phone, inboxRoot: inboxRoot, highlightKey: "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
+                handleDrop(providers: providers, externalPaths: paths, modifiers: modifiers, phoneRow: nil, macFolder: nil)
             }
-            .dropDestination(for: URL.self) { urls, _ in acceptURLs(urls, row: nil) }
+            .modifier(FileDragOperations())
+            .overlay {
+                if highlighted == "phone-list" {
+                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                }
+            }
         }
+    }
+
+    private var segmentHighlight: some View {
+        let index = highlighted == "segment-inbox" ? 1 : 0
+        let widths = segmentWidths
+        let offset = widths.prefix(index).reduce(0, +)
+        let width = index < widths.count ? widths[index] : 0
+        return HStack(spacing: 0) {
+            Color.clear.frame(width: offset)
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.accentColor, lineWidth: 2)
+                .frame(width: max(width, 1))
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
     }
 
     private func nameCell(_ entry: PhoneEntry) -> some View {
@@ -340,6 +406,12 @@ struct PhoneBrowser: View {
             }
         }
         .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if highlighted == entry.id {
+                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18))
+            }
+        }
         .accessibilityLabel(entry.isParent ? StationL10n.text("上一级") : entry.name)
     }
 
@@ -390,7 +462,7 @@ struct PhoneBrowser: View {
         let active = items.last { $0.state == .sending } ?? items.last { $0.state == .queued }
         let failed = items.filter { $0.state == .failed }.map(\.displayName)
         let show = (!route.available && slot.value != nil) || !slot.refreshFailure.isEmpty || !notice.isEmpty
-            || pending != nil || running || !failed.isEmpty || busy || slot.refreshing
+            || pending != nil || running || !failed.isEmpty || busy || slot.refreshing || !dragNote.isEmpty
         return VStack(alignment: .leading, spacing: 4) {
             if !route.available && slot.value != nil {
                 Text(StationL10n.text("未连接")).font(.caption).foregroundStyle(StationPalette.caution)
@@ -411,7 +483,15 @@ struct PhoneBrowser: View {
                     Button(StationL10n.text("取消")) { self.pending = nil }.controlSize(.small)
                 }
             }
-            if running, let active {
+            if !dragNote.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView(value: dragTotal > 0 ? Double(dragSent) / Double(dragTotal) : nil)
+                        .controlSize(.small)
+                    Text(dragNote).lineLimit(1).truncationMode(.middle)
+                    Text("\(TransferBytes.text(dragSent)) / \(TransferBytes.text(dragTotal))")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+            } else if running, let active {
                 HStack(spacing: 8) {
                     ProgressView(value: active.total > 0 ? Double(active.sent) / Double(active.total) : nil)
                         .controlSize(.small)
@@ -588,73 +668,288 @@ struct PhoneBrowser: View {
         return fresh
     }
 
-    private func acceptPhone(_ items: [PhoneDragItem], row: PhoneEntry?) {
-        guard let folder = dropFolder(row) else { return }
-        var paths: [String] = []
-        for item in items {
-            for path in (item.group.isEmpty ? [item.path] : item.group) where !paths.contains(path) { paths.append(path) }
-        }
-        let fresh = claim(paths)
-        guard !fresh.isEmpty else { return }
-        guard route.available, !busy else {
-            claimed.subtract(fresh)
-            return
-        }
-        perform({
-            var failed: [String] = []
-            for path in fresh {
-                let name = (path as NSString).lastPathComponent
-                guard let dest = Self.child(name, in: folder) else { failed.append(name); continue }
-                if dest == path { continue }
-                if dest.hasPrefix(path + "/") { failed.append(name); continue }
-                do {
-                    let version = try await station.libraryStat(route, path: path, timeout: FolderOpen.mutationTimeout).version
-                    _ = try await station.libraryCall(route, "files_manage", [
-                        "action": "move", "path": path, "to": dest, "targetVersion": version
-                    ], timeout: FolderOpen.mutationTimeout)
-                } catch {
-                    failed.append(name)
-                }
+    private func dropOnSegment(_ index: Int, providers: [NSItemProvider], externalPaths: [String], modifiers: FileDragModifiers) {
+        guard !busy else { return }
+        let stored = index == 0 && modifiers.contains(.command) ? FileDragStage.hold(externalPaths) : externalPaths
+        busy = true
+        let handed = FileDragHandoff.consume(providers: providers)
+        let task = Task { @MainActor in
+            let payload = await FileDrag.load(providers, externalPaths: stored, inboxPaths: handed.inbox, phone: handed.phone)
+            let source = payloadSource(payload)
+            guard let target = FileDrop.segmentTarget(index: index, source: source) else {
+                stored.forEach(FileDragStage.abandon)
+                busy = false
+                return
             }
-            claimed.subtract(fresh)
-            changedFiles()
-            if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
-        }, deadline: FolderOpen.mutationTimeout)
-    }
-
-    private func acceptURLs(_ urls: [URL], row: PhoneEntry?) -> Bool {
-        var moves: [PhoneDragItem] = []
-        var uploads: [URL] = []
-        for url in urls {
-            if let item = PhoneDragExporter.exported[url.path] { moves.append(item) }
-            else if !FinderJunk.ignored(url.lastPathComponent) { uploads.append(url) }
+            busy = false
+            if target == .phone {
+                handleDrop(providers: providers, externalPaths: stored, modifiers: modifiers, phoneRow: nil, macFolder: nil, loaded: payload)
+            } else {
+                stored.forEach(FileDragStage.abandon)
+                handleDrop(providers: providers, externalPaths: externalPaths, modifiers: modifiers, phoneRow: nil, macFolder: Self.receivedFolder, loaded: payload)
+            }
         }
-        if !moves.isEmpty { acceptPhone(moves, row: row) }
-        if !uploads.isEmpty { upload(uploads, row: row) }
-        return !moves.isEmpty || !uploads.isEmpty
+        mutation = task
     }
 
-    private func upload(_ urls: [URL], row: PhoneEntry?) {
-        guard let folder = dropFolder(row), route.available else {
-            notice = StationL10n.text("手机未连接")
+    private func handleDrop(providers: [NSItemProvider], externalPaths: [String], modifiers: FileDragModifiers, phoneRow: PhoneEntry?, macFolder: URL?,
+                            loaded: FileDragPayload? = nil) {
+        if loaded == nil, let macFolder, FileDragHandoff.leaveForChild(providers: providers, folder: macFolder) {
             return
+        }
+        guard !busy else { return }
+        let handed = loaded == nil ? FileDragHandoff.consume(providers: providers) : (inbox: [String](), phone: PhoneDragItem?.none)
+        let stored = loaded == nil && macFolder == nil && modifiers.contains(.command) ? FileDragStage.hold(externalPaths) : externalPaths
+        busy = true
+        notice = ""
+        dragNote = ""
+        dragSent = 0
+        dragTotal = 0
+        let task = Task { @MainActor in
+            var cancelled = false
+            defer {
+                busy = false
+                mutation = nil
+                dragNote = ""
+                dragSent = 0
+                dragTotal = 0
+                if cancelled { notice = StationL10n.text("已取消") }
+            }
+            let payload: FileDragPayload
+            if let loaded { payload = loaded }
+            else { payload = await FileDrag.load(providers, externalPaths: stored, inboxPaths: handed.inbox, phone: handed.phone) }
+            if Task.isCancelled { cancelled = true; return }
+            let failed: [String]
+            if let macFolder {
+                failed = await dropOnMac(payload, folder: macFolder, modifiers: modifiers)
+                inboxRevision += 1
+            } else {
+                guard let dest = dropFolder(phoneRow) else { return }
+                failed = await dropOnPhone(payload, folder: dest, modifiers: modifiers)
+            }
+            if Task.isCancelled { cancelled = true; return }
+            if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
+        }
+        mutation = task
+    }
+
+    private func payloadSource(_ payload: FileDragPayload) -> FileDragSide {
+        if !payload.phone.isEmpty { return .phone }
+        let paths = payload.inboxPaths + payload.urls.map(\.path)
+        if !paths.isEmpty, paths.allSatisfy({ FileDrop.side(path: $0, inboxRoot: inboxRoot) == .macInbox }) {
+            return .macInbox
+        }
+        return .finder
+    }
+
+    private func dropOnPhone(_ payload: FileDragPayload, folder: String, modifiers: FileDragModifiers) async -> [String] {
+        var failed: [String] = []
+        var phones = payload.phone
+        var files: [URL] = payload.inboxPaths.map { URL(fileURLWithPath: $0) }
+        for url in payload.urls {
+            if let item = PhoneDragExporter.exported[url.path] { phones.append(item) }
+            else { files.append(url) }
+        }
+        if !phones.isEmpty {
+            var paths: [String] = []
+            for item in phones {
+                for path in (item.group.isEmpty ? [item.path] : item.group) where !paths.contains(path) { paths.append(path) }
+            }
+            failed.append(contentsOf: await moveOnPhone(paths, to: folder))
+        }
+        let uploads = files.filter { !FinderJunk.ignored($0.lastPathComponent) }
+        if !uploads.isEmpty {
+            guard route.available else {
+                notice = StationL10n.text("手机未连接")
+                return failed + uploads.map(\.lastPathComponent)
+            }
+            failed.append(contentsOf: await upload(uploads, to: folder, modifiers: modifiers))
+        }
+        return failed
+    }
+
+    private func dropOnMac(_ payload: FileDragPayload, folder: URL, modifiers: FileDragModifiers) async -> [String] {
+        var failed: [String] = []
+        var local = payload.inboxPaths
+        var phones = payload.phone
+        for url in payload.urls {
+            if let item = PhoneDragExporter.exported[url.path] { phones.append(item) }
+            else if FileDrop.side(path: url.path, inboxRoot: inboxRoot) == .macInbox { local.append(url.path) }
+        }
+        if !local.isEmpty {
+            let effect = FileDrop.effect(from: .macInbox, onto: .macInbox, modifiers: modifiers) ?? .move
+            failed.append(contentsOf: MacFolderTransfer.apply(paths: local, to: folder, effect: effect))
+        }
+        if !phones.isEmpty {
+            failed.append(contentsOf: await savePhones(phones, to: folder, modifiers: modifiers))
+        }
+        return failed
+    }
+
+    private func moveOnPhone(_ paths: [String], to folder: String) async -> [String] {
+        let fresh = claim(paths)
+        guard !fresh.isEmpty else { return [] }
+        defer { claimed.subtract(fresh) }
+        guard route.available else {
+            notice = StationL10n.text("手机未连接")
+            return fresh.map { ($0 as NSString).lastPathComponent }
         }
         var failed: [String] = []
-        for url in FileDrop.uploadNames(urls.map(\.lastPathComponent)).compactMap({ name in urls.first { $0.lastPathComponent == name } }) {
-            let original = url.lastPathComponent
-            guard let dest = Self.child(original, in: folder), let temp = Self.shareTempName(original) else {
-                failed.append(original)
-                continue
+        for path in fresh {
+            if Task.isCancelled { break }
+            let name = (path as NSString).lastPathComponent
+            guard let dest = Self.child(name, in: folder) else { failed.append(name); continue }
+            if dest == path { continue }
+            if dest.hasPrefix(path + "/") { failed.append(name); continue }
+            do {
+                let version = try await station.libraryStat(route, path: path, timeout: FolderOpen.mutationTimeout).version
+                _ = try await station.libraryCall(route, "files_manage", [
+                    "action": "move", "path": path, "to": dest, "targetVersion": version
+                ], timeout: FolderOpen.mutationTimeout)
+            } catch {
+                failed.append(name)
             }
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values?.isRegularFile == true, let size = values?.fileSize, Int64(size) <= FileShare.maxShareBytes, Int64(size) >= 0 else {
-                failed.append(original)
-                continue
-            }
-            _ = station.transfers.enqueue(name: temp, file: url, total: Int64(size), endpoint: route.endpoint, token: route.token,
-                                          displayName: original, destination: dest)
         }
-        if !failed.isEmpty { notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、")) }
+        changedFiles()
+        return failed
+    }
+
+    private func upload(_ files: [URL], to folder: String, modifiers: FileDragModifiers) async -> [String] {
+        var failed: [String] = []
+        var changed = false
+        for url in files {
+            if Task.isCancelled { break }
+            let name = url.lastPathComponent
+            let source = FileDrop.side(path: url.path, inboxRoot: inboxRoot)
+            guard let effect = FileDrop.effect(from: source, onto: .phone, modifiers: modifiers),
+                  let dest = Self.child(name, in: folder) else {
+                FileDragStage.abandon(url.path)
+                failed.append(name)
+                continue
+            }
+            let scoped = FileDragAccess.begin(url)
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true, let size = values?.fileSize,
+                  Int64(size) >= 0, Int64(size) <= FileShare.maxShareBytes else {
+                failed.append(name)
+                continue
+            }
+            switch await phoneFileExists(dest) {
+            case .some(true):
+                FileDragStage.abandon(url.path)
+                failed.append(name)
+                continue
+            case nil:
+                FileDragStage.abandon(url.path)
+                failed.append(name)
+                continue
+            case .some(false):
+                break
+            }
+            dragNote = name
+            dragTotal = Int64(size)
+            dragSent = 0
+            var started = false
+            do {
+                started = true
+                try await FileChannelWriter.put(file: url, phonePath: dest, size: Int64(size), call: { tool, args in
+                    try await station.libraryCall(route, tool, args, timeout: 45)
+                }, progress: { sent in
+                    dragSent = sent
+                })
+                let stat = try await station.libraryStat(route, path: dest, timeout: 45)
+                guard stat.size == Int64(size) else { throw CocoaError(.fileReadCorruptFile) }
+                changed = true
+            } catch is CancellationError {
+                FileDragStage.abandon(url.path)
+                if started { await trashPhone(dest) }
+                break
+            } catch {
+                FileDragStage.abandon(url.path)
+                if started { await trashPhone(dest) }
+                failed.append(name)
+                continue
+            }
+            if effect == .move {
+                if FileDragStage.isStaged(url.path) {
+                    if let left = FileDragStage.completeMove(url.path) { failed.append(left) }
+                } else if url.deletingLastPathComponent().lastPathComponent.hasPrefix("phonestation-drag-") {
+                    failed.append(name)
+                } else {
+                    do { try FileManager.default.removeItem(at: url) }
+                    catch { failed.append(name) }
+                }
+            } else {
+                FileDragStage.abandon(url.path)
+            }
+        }
+        if changed { changedFiles() }
+        return failed
+    }
+
+    private func savePhones(_ items: [PhoneDragItem], to folder: URL, modifiers: FileDragModifiers) async -> [String] {
+        guard let effect = FileDrop.effect(from: .phone, onto: .macInbox, modifiers: modifiers) else { return [] }
+        guard route.available else {
+            notice = StationL10n.text("手机未连接")
+            return items.map(\.name)
+        }
+        var paths: [String] = []
+        var directories = Set<String>()
+        for item in items {
+            for path in (item.group.isEmpty ? [item.path] : item.group) where !paths.contains(path) { paths.append(path) }
+            if item.directory { directories.insert(item.path) }
+        }
+        let fresh = claim(paths)
+        defer { claimed.subtract(fresh) }
+        guard !fresh.isEmpty else { return [] }
+        var failed: [String] = []
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for path in fresh {
+            if Task.isCancelled { break }
+            let name = (path as NSString).lastPathComponent
+            if directories.contains(path) { failed.append(name); continue }
+            let dest = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: dest.path) { failed.append(name); continue }
+            do {
+                let reply = try await station.libraryCall(route, "files_stat", ["path": path], timeout: 45)
+                guard reply["type"] as? String == "file", let version = reply["targetVersion"] as? String, !version.isEmpty,
+                      let size = (reply["size"] as? NSNumber)?.int64Value, size >= 0, size <= FileShare.maxShareBytes else {
+                    failed.append(name)
+                    continue
+                }
+                dragNote = name
+                dragTotal = size
+                dragSent = 0
+                let data = try await FileTransfer.pull(path: path, size: size, endpoint: route.endpoint, token: route.token)
+                guard Int64(data.count) == size else { failed.append(name); continue }
+                try data.write(to: dest, options: .withoutOverwriting)
+                dragSent = size
+                if effect == .move {
+                    _ = try await station.libraryCall(route, "trash_put", ["path": path, "targetVersion": version], timeout: FolderOpen.mutationTimeout)
+                }
+            } catch {
+                failed.append(name)
+            }
+        }
+        changedFiles()
+        return failed
+    }
+
+    /// `true` when a regular file is already there. `false` when the phone says it is missing.
+    private func phoneFileExists(_ path: String) async -> Bool? {
+        do {
+            _ = try await station.libraryStat(route, path: path, timeout: 20)
+            return true
+        } catch {
+            if error.localizedDescription.contains("没有这个文件") { return false }
+            return nil
+        }
+    }
+
+    private func trashPhone(_ path: String) async {
+        guard let stat = try? await station.libraryStat(route, path: path, timeout: 20) else { return }
+        _ = try? await station.libraryCall(route, "trash_put", ["path": path, "targetVersion": stat.version], timeout: 20)
     }
 
     private func dropFolder(_ row: PhoneEntry?) -> String? {
@@ -842,18 +1137,6 @@ struct PhoneBrowser: View {
         ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())
     }
 
-    static func shareTempName(_ original: String) -> String? {
-        let ext = (original as NSString).pathExtension
-        let ascii = ext.unicodeScalars.allSatisfy { scalar in
-            let value = scalar.value
-            return (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122)
-        }
-        let suffix = ext.isEmpty || !ascii ? "" : "." + ext
-        let token = UUID().uuidString.filter { $0.isLetter || $0.isNumber }.prefix(12)
-        let name = "ps" + token + suffix
-        return FileShare.shareText(name) ? name : nil
-    }
-
     static func child(_ name: String, in folder: String) -> String? {
         let path = folder + "/" + name
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.contains("/"), name != ".", name != "..",
@@ -862,10 +1145,30 @@ struct PhoneBrowser: View {
     }
 }
 
+private struct InboxRow: Identifiable, Hashable {
+    var id: String { url.path }
+    let url: URL
+    let size: Int64
+    let modified: Date?
+    let directory: Bool
+}
+
 private struct ReceivedFiles: View {
     let folder: URL
-    @StationViewState private var items: [(url: URL, size: Int64, modified: Date?)] = []
-    @StationViewState private var notice = ""
+    let revision: Int
+    @Binding var highlighted: String?
+    let inboxRoot: String
+    @Binding var notice: String
+    @Binding var dragNote: String
+    @Binding var dragSent: Int64
+    @Binding var dragTotal: Int64
+    var onDrop: ([NSItemProvider], [String], FileDragModifiers, URL) -> Void
+
+    @StationViewState private var items: [InboxRow] = []
+    @StationViewState private var selected = Set<String>()
+    @StationViewState private var anchor: String?
+    @StationViewState private var localNotice = ""
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -876,47 +1179,116 @@ private struct ReceivedFiles: View {
                     do {
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                         NSWorkspace.shared.open(folder)
-                    } catch { notice = error.localizedDescription }
+                    } catch { localNotice = error.localizedDescription }
                 }
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) { reload() }
             }.padding(.horizontal, 12).padding(.vertical, 10)
             Divider()
-            if !notice.isEmpty { Text(notice).foregroundStyle(StationPalette.caution).padding(12) }
-            if items.isEmpty {
-                LibraryMessage(symbol: "tray", title: "收件夹是空的", detail: "从手机送到 Mac 的文件会出现在这里。")
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(items, id: \.url) { item in
-                            HStack(spacing: 10) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                                    .resizable().frame(width: 22, height: 22)
-                                Text(item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 8)
-                                if let date = item.modified {
-                                    Text(date, format: .dateTime.month().day().hour().minute())
-                                        .font(.callout).foregroundStyle(.secondary)
-                                }
-                                if item.size >= 0 {
-                                    Text(TransferBytes.text(item.size))
-                                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                                        .frame(minWidth: 62, alignment: .trailing)
-                                }
-                                LibraryButton(title: "在访达中显示", symbol: "magnifyingglass", iconOnly: true) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
-                                }.controlSize(.small)
-                            }
-                            .padding(.horizontal, 13).padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                            .background { HoverWash(radius: 0) }
-                            .onTapGesture(count: 2) { NSWorkspace.shared.open(item.url) }
-                            if item.url != items.last?.url { Divider().padding(.leading, 45) }
+            Group {
+                if items.isEmpty {
+                    LibraryMessage(symbol: "tray", title: "收件夹是空的", detail: "从手机送到 Mac 的文件会出现在这里。可以把文件拖到这里。")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(items) { item in row(item) }
                         }
                     }
                 }
             }
-        }.librarySurface().onAppear { reload() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .fileDrop(target: .macInbox, inboxRoot: inboxRoot, highlightKey: "inbox-list", highlighted: $highlighted) { providers, paths, modifiers in
+                onDrop(providers, paths, modifiers, folder)
+            }
+            .modifier(FileDragOperations())
+            .overlay {
+                if highlighted == "inbox-list" {
+                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                }
+            }
+            if !dragNote.isEmpty || !notice.isEmpty || !localNotice.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    if !dragNote.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView(value: dragTotal > 0 ? Double(dragSent) / Double(dragTotal) : nil)
+                                .controlSize(.small)
+                            Text(dragNote).lineLimit(1).truncationMode(.middle)
+                            Text("\(TransferBytes.text(dragSent)) / \(TransferBytes.text(dragTotal))")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    if !notice.isEmpty {
+                        Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if !localNotice.isEmpty {
+                        Text(localNotice).font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+        }
+        .librarySurface()
+        .onAppear { reload() }
+        .onChange(of: revision) { _, _ in reload() }
     }
+
+    private func row(_ item: InboxRow) -> some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                .resizable().frame(width: 22, height: 22)
+            Text(item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let date = item.modified {
+                Text(date, format: .dateTime.month().day().hour().minute())
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Text(item.directory ? "—" : TransferBytes.text(item.size))
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(minWidth: 62, alignment: .trailing)
+            LibraryButton(title: "在访达中显示", symbol: "magnifyingglass", iconOnly: true) {
+                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+            }.controlSize(.small)
+        }
+        .padding(.horizontal, 13).padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .background {
+            if highlighted == item.id {
+                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18))
+            } else if selected.contains(item.id) {
+                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.10))
+            } else {
+                HoverWash(radius: 0)
+            }
+        }
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(item.url) }
+        .onTapGesture { choose(item.id) }
+        .onDrag {
+            let ids = FileDrop.draggedIDs(anchor: item.id, selected: selected, ordered: items.map(\.id))
+            FileDragHandoff.beginInbox(ids)
+            return FileDrag.inboxProvider(ids)
+        }
+        .modifier(FileDragOperations())
+        .fileDrop(target: .macInbox, inboxRoot: inboxRoot,
+                  highlightKey: item.directory ? item.id : "inbox-list", highlighted: $highlighted) { providers, paths, modifiers in
+            onDrop(providers, paths, modifiers, item.directory ? item.url : folder)
+        }
+    }
+
+    private func choose(_ path: String) {
+        let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.shift), let anchor, let start = items.firstIndex(where: { $0.id == anchor }),
+           let end = items.firstIndex(where: { $0.id == path }) {
+            selected = Set(items[min(start, end)...max(start, end)].map(\.id))
+        } else if flags.contains(.command) {
+            if selected.contains(path) { selected.remove(path) } else { selected.insert(path) }
+            self.anchor = path
+        } else {
+            selected = [path]
+            anchor = path
+        }
+    }
+
     private func reload() {
         do {
             let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]
@@ -924,11 +1296,18 @@ private struct ReceivedFiles: View {
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             items = found.map { url in
                 let values = try? url.resourceValues(forKeys: keys)
-                let size = values?.isDirectory == true ? -1 : Int64(values?.fileSize ?? 0)
-                return (url, size, values?.contentModificationDate)
+                let directory = values?.isDirectory == true
+                let size = directory ? -1 : Int64(values?.fileSize ?? 0)
+                return InboxRow(url: url, size: size, modified: values?.contentModificationDate, directory: directory)
             }
-            notice = ""
-        } catch { items = []; notice = (error as NSError).code == NSFileReadNoSuchFileError ? "" : error.localizedDescription }
+            let live = Set(items.map(\.id))
+            selected = selected.intersection(live)
+            if let anchor, !live.contains(anchor) { self.anchor = nil }
+            localNotice = ""
+        } catch {
+            items = []
+            localNotice = (error as NSError).code == NSFileReadNoSuchFileError ? "" : error.localizedDescription
+        }
     }
 }
 

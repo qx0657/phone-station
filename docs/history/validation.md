@@ -2,6 +2,18 @@
 
 以下为迁移前的日期、版本、测试与部署记录，叙述中的“当前”“本轮”均指当时。不能据此判断今天运行的版本或把模拟测试当成生产验收。当前规则见 [validation.md](../validation.md)，部署状态见 [发布记录](../releases.md)。
 
+## 2026-12-13 文件页拖放
+
+Mac 0.1.0 (86) 装在 `/Applications/手机工位.app`，整包 SHA-256 `32a2d72174e19b0f314955ebcd1e861fe654ec2740529794c39a4313de66bbd8`，43,709,846 字节。进程 97672 于 2026-12-13 09:22:28 从这份应用启动。`scripts/check.sh --scope mac` 在安装前通过，耗时 22.4 秒。手机是荣耀 PGT-AN20，adb 只有 `192.168.0.100:40099`。没有跑 `connect.sh`，没有改 `adb_wifi_enabled`。
+
+从访达把 `/tmp/ps-copy-f/copy-f.txt` 拖进 `Download/ps-mac-drag-86` 的名单空白处。落下前名单有蓝色描边，拖动的是 `copy-f.txt`。手机文件 10 字节，十六进制 `636F70792D662D38360A`，`targetVersion` 为 `sha256:DDC19675C9B323B86D0FD439F6370B369E378BF844AA36540A3112F06F4F196D`，mtime `1797171770000`。Mac 上的原文件仍在，10 字节。`Download/手机工位/copy-f.txt` 返回「没有这个文件」。
+
+按住 Command 把 `/tmp/ps-move-f/move-f.txt` 拖到同一名单。落下前描边同样亮着。手机文件 10 字节，十六进制 `6D6F76652D662D38360A`，`targetVersion` 为 `sha256:8CBEBC52C923F712F5DD55FC62A39D83093FFFD0CFBD33178BD912CC1A4A9E3E`，mtime `1797171782000`。Mac 上的原文件已经没有。`Download/手机工位/move-f.txt` 返回「没有这个文件」。没有出现「未完成」。光标上的加号没有单独核对。
+
+Mac 收件夹里把 `ps-drag-shift.txt` 拖到 `ps-drag-dest` 上，目标行高亮。文件离开收件夹根目录，目标里的内容是 `inbox-shift-86`。按住 Option 把 `ps-drag-opt.txt` 拖到同一文件夹，目标行高亮。根目录和目标里都是 `inbox-opt-86`。`seed-sgfvtu.txt` 和原来的 textClipping 还在。
+
+没有拖多个文件，没有把文件拖到分段按钮上，没有从手机列表拖进收件夹，也没有在关掉无线调试时再提交分享 POST。测完把 `ps-mac-drag-86` 移入回收站再彻底删除，回执 `ef785f3c7d7e07e8e88c8e395dda3f27`；另外两份 `move-b.txt` 回执 `d5095eaa7b84117216a87b0ebb775258` 和 `b98b5ff9cf5ca617f9916e0175c9728b` 也已彻底删除。回收站列表现在是空的。这个目录的 stat 返回「没有这个文件」。Mac 上的临时目录和收件夹里的临时文件已删掉。[部署记录](../releases.md#2026-12-13-mac-86-文件页拖放)
+
 ## 2026-12-12 应用页加载
 
 改前在已安装的手机工位上量过，手机是荣耀 PGT-AN20，名单不带图标。339 个应用的第一次 `apps_list` 用了 856 毫秒，第二次 1027 毫秒，没有变快。8 个图标 398 毫秒，32 个图标 742 毫秒。名字要等这一次名单返回，图标在主线程按 8 个一批接着取。

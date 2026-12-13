@@ -391,9 +391,20 @@ enum ClipboardRPC {
             throw Failure(message: "手机暂时未连接，请检查 MCP 服务和手机版本")
         }
         if result["isError"] as? Bool == true {
-            let detail = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-            throw Failure(message: detail?["error"] as? String ?? "请更新手机工位后重试")
+            throw Failure(message: toolErrorMessage(text))
         }
         return Data(text.utf8)
+    }
+
+    /// The phone emits `{"error": ...}`. The gateway often unwraps that into plain text such as `没有这个文件`.
+    /// Keeping the plain text lets a missing file stay distinct from a transport failure.
+    static func toolErrorMessage(_ text: String) -> String {
+        let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
+        if let detail = parsed as? [String: Any], let message = detail["error"] as? String {
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? "请更新手机工位后重试" : plain
     }
 }

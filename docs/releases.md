@@ -2,6 +2,12 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-13 Mac 86 文件页拖放
+
+在 `qx0657/mac-drag`（基线 `71bd05a`）执行 `scripts/install-mac-app.sh`，退出码为 0。`CFBundleVersion` 仍是 86。安装前 `scripts/check.sh --scope mac` 通过，耗时 22.4 秒。没有改 Android，没有动中继。麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。没有重装音频组件。钥匙串辅助程序按未变化复用。源码此时还未提交。[验证记录](history/validation.md#2026-12-13-文件页拖放)
+
+Mac 0.1.0 (86) 安装包大小 43,709,846 字节，整包摘要 `32a2d72174e19b0f314955ebcd1e861fe654ec2740529794c39a4313de66bbd8`。旧包归档为 `~/Library/Application Support/Phone Station/Backups/手机工位-20261213-092227-1b7c6ff3.zip`。新进程 97672 于 2026-12-13 09:22:28 从 `/Applications/手机工位.app` 启动。替换后有一瞬间设备列表为空，随后仍是 `192.168.0.100:40099` 的 PGT-AN20。没有执行 `connect.sh`，没有改 `adb_wifi_enabled`。文件页拖放用临时文件在这版上拖过：访达复制保留了 Mac 原文件，Command 移动删掉了 Mac 原文件，收件夹里完成了一次移动和一次 Option 复制。临时文件测完已删除。
+
 ## 2026-12-12 Mac 81 运行中切换镜头
 
 从 `main` 工作区（基线 `f8fa2fc`，含未提交修改）把 `CFBundleVersion` 从 80 改为 81，执行 `scripts/install-mac-app.sh`，退出码为 0。打包包含 `CameraSessionTest` 与 Mac 应用编译。完整 `scripts/check.sh` 这次没有跑完。没有改 Android，没有动中继。麦克风包生成时仍有签名写入被拒绝，安装包仍然写出。源码未提交、未推送。[验证记录](history/validation.md#2026-12-12-外设页运行中切换镜头)
