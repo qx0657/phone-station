@@ -53,6 +53,29 @@ struct AppGroupDrag: Codable {
     }
 }
 
+struct AppGroupMotion: ViewModifier {
+    let active: Bool
+    let id: String
+    let space: Namespace.ID
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content.matchedGeometryEffect(id: id, in: space, properties: .position).transition(.opacity)
+        } else {
+            content
+        }
+    }
+}
+
+struct OptionalAppDrag: ViewModifier {
+    let enabled: Bool
+    let provider: () -> NSItemProvider
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.onDrag(provider) } else { content }
+    }
+}
+
 struct AppGroupDropZone: ViewModifier {
     let enabled: Bool
     let move: @MainActor (AppGroupDrag) -> Void

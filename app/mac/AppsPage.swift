@@ -398,8 +398,14 @@ struct AppsPage: View {
         }
     }
 
-    @ViewBuilder private func appCell(_ app: PhoneApp, geometryID: String) -> some View {
-        let button = Button {
+    private func appCell(_ app: PhoneApp, geometryID: String) -> some View {
+        appTile(app)
+            .modifier(AppGroupMotion(active: !app.system && !reduceMotion, id: geometryID, space: positions))
+            .modifier(OptionalAppDrag(enabled: !app.system) { self.dragProvider(for: app) })
+    }
+
+    private func appTile(_ app: PhoneApp) -> some View {
+        Button {
             if !app.system && NSEvent.modifierFlags.contains(.command) {
                 if !selected.insert(app.id).inserted { selected.remove(app.id) }
             } else {
@@ -407,19 +413,7 @@ struct AppsPage: View {
                 detail = fresh(app)
             }
         } label: {
-            HStack(spacing: 10) {
-                appIcon(app, size: 40).opacity(app.enabled == false ? 0.4 : 1)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(app.label).fontWeight(.medium).lineLimit(1)
-                    Text(caption(app))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(app.enabled == false ? StationPalette.caution : .secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(9).contentShape(Rectangle())
-            .background(selected.contains(app.id) ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .background { HoverWash(radius: 7) }
+            appTileLabel(app)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected.contains(app.id) ? .isSelected : [])
@@ -428,14 +422,27 @@ struct AppsPage: View {
             icons.want(package: app.package, version: app.version, owner: route.cacheKey)
         }
         .contextMenu { manageActions(fresh(app)) }
-        if app.system || reduceMotion { button } else {
-            button.matchedGeometryEffect(id: geometryID, in: positions, properties: .position)
-                .transition(.opacity)
-                .onDrag {
-                    if !selected.contains(app.id) { selected = [app.id] }
-                    return AppGroupDrag(page: dragPage, packages: selected).provider
-                }
+    }
+
+    private func appTileLabel(_ app: PhoneApp) -> some View {
+        HStack(spacing: 10) {
+            appIcon(app, size: 40).opacity(app.enabled == false ? 0.4 : 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(app.label).fontWeight(.medium).lineLimit(1)
+                Text(caption(app))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(app.enabled == false ? StationPalette.caution : .secondary)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(9).contentShape(Rectangle())
+        .background(selected.contains(app.id) ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background { HoverWash(radius: 7) }
+    }
+
+    private func dragProvider(for app: PhoneApp) -> NSItemProvider {
+        if !selected.contains(app.id) { selected = [app.id] }
+        return AppGroupDrag(page: dragPage, packages: selected).provider
     }
 
     private func caption(_ app: PhoneApp) -> String {
