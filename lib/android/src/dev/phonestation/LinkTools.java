@@ -58,6 +58,8 @@ final class LinkTools {
                 return failed("没有这个方法");
             }
             return OperationEnvelope.admit(method, McpProtocol.invokeLink(tool, params, files, host));
+        } catch (GalleryContract.Fault error) {
+            return OperationEnvelope.admit(method, McpProtocol.toolError(error).emit().getBytes(StandardCharsets.UTF_8));
         } catch (Exception error) {
             return failed(new String(CallFailure.body(error), StandardCharsets.UTF_8));
         }

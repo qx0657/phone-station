@@ -162,6 +162,13 @@ final class FileOps {
         return policy.home;
     }
 
+    /** The two gallery reads. Callers keep the older helpers for a single album or page. */
+    Json galleryRead(String name, Json arguments) {
+        Json request = arguments == null ? Json.obj() : arguments;
+        return MediaLibrary.serve(name, request, policy.home, payload ->
+                McpProtocol.toolOk(payload).emit().getBytes(StandardCharsets.UTF_8).length);
+    }
+
     Json mediaAlbums() {
         return mediaAlbums(false);
     }

@@ -15,7 +15,7 @@ final class GalleryWireTest {
     private static final Path HOME = Path.of("/storage/emulated/0");
     private static final String SNAP = "0123456789abcdef0123456789abcdef";
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         samples();
         frame();
         prefixes();
@@ -25,6 +25,7 @@ final class GalleryWireTest {
         special();
         shrink();
         errors();
+        entries();
         System.out.println("GalleryWireTest ok");
     }
 
@@ -248,6 +249,45 @@ final class GalleryWireTest {
         expect(kept.session.published() && published.get("snapshot").string().equals(kept.session.snapshot()), "a later oversized summary keeps the published generation");
     }
 
+    /** The tool entry rejects version 2 until a test injects opt-in, and then uses the real envelope meter. */
+    private static void entries() throws Exception {
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
+        try {
+            Library blocked = new Library(sampleRows());
+            Harness legacy = new Harness(blocked, () -> SNAP);
+            ToLongFunction<Json> meter = payload -> McpProtocol.toolOk(payload).emit().getBytes(StandardCharsets.UTF_8).length;
+            GalleryWire direct = new GalleryWire(legacy.session, meter, GalleryContract.Mode.OPT_IN);
+            Json published = direct.albums(HOME, Json.obj().put("galleryVersion", 2), legacy.budget);
+            expect(legacy.session.published() && blocked.scans == 1, "fixture published");
+            MediaLibrary.session = legacy.session;
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            FileOps files = new FileOps(HOME);
+            byte[] rejected = McpProtocol.invokeTool("media_albums",
+                    "{\"galleryVersion\":2,\"fresh\":true}".getBytes(StandardCharsets.UTF_8), files, null);
+            Json body = Json.parse(Json.parse(new String(rejected, StandardCharsets.UTF_8)).get("content").array().get(0).get("text").string());
+            expect("UNSUPPORTED_GALLERY_VERSION".equals(body.get("code").string()), "tool legacy rejects v2");
+            expect(blocked.scans == 1 && legacy.session.published(), "rejection keeps the generation");
+            expect(legacy.session.snapshot().equals(published.get("snapshot").string()), "snapshot id unchanged");
+
+            Library opted = new Library(sampleRows());
+            Harness opt = new Harness(opted, () -> SNAP);
+            MediaLibrary.session = opt.session;
+            MediaLibrary.toolMode = GalleryContract.Mode.OPT_IN;
+            byte[] served = McpProtocol.invokeTool("media_albums",
+                    "{\"galleryVersion\":2}".getBytes(StandardCharsets.UTF_8), files, null);
+            Json servedPayload = Json.parse(Json.parse(new String(served, StandardCharsets.UTF_8)).get("content").array().get(0).get("text").string());
+            GalleryWire same = new GalleryWire(opt.session, meter, GalleryContract.Mode.OPT_IN);
+            Json again = same.albums(HOME, Json.obj().put("galleryVersion", 2), opt.budget);
+            expect(servedPayload.emit().equals(again.emit()), "tool uses the wrapped meter");
+            expect(opted.scans == 1, "opt-in tool scans once");
+        } finally {
+            MediaLibrary.session = previousSession;
+            MediaLibrary.toolMode = previousMode;
+            MediaLibrary.dropSnapshot();
+        }
+    }
+
     private static void errors() {
         Json failure = GalleryWire.failure(GalleryContract.Code.SNAPSHOT_EXPIRED);
         String text = Json.obj().put("error", "图库已变化，请重新读取。").put("code", "SNAPSHOT_EXPIRED").emit();
@@ -255,6 +295,7 @@ final class GalleryWireTest {
                 .put("content", Json.arr().add(Json.obj().put("type", "text").put("text", text)))
                 .put("isError", true);
         expect(failure.emit().equals(expected.emit()), "snapshot error envelope");
+        expect(McpProtocol.toolError(new GalleryContract.Fault(GalleryContract.Code.SNAPSHOT_EXPIRED)).emit().equals(failure.emit()), "tool error uses the gallery envelope");
         expect(GalleryWire.message(GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION).equals("当前手机暂不支持这个图库版本。"), "unsupported");
         expect(GalleryWire.message(GalleryContract.Code.INVALID_REQUEST).equals("图库请求无效，请刷新后再试。"), "invalid request");
         expect(GalleryWire.message(GalleryContract.Code.INVALID_CURSOR).equals("读取位置无效，请重新读取。"), "invalid cursor");

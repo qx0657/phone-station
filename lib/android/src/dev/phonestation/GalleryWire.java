@@ -231,7 +231,41 @@ final class GalleryWire {
         return id;
     }
 
-    private Request parseAlbums(Json arguments) {
+    /** Validates one tool object and returns the version-1 fields. It does not open a generation. */
+    static Checked inspect(Json arguments, boolean albums) {
+        if (albums) {
+            Request request = parseAlbums(arguments);
+            return new Checked(request.version, request.fresh, "all", 0, 0, false);
+        }
+        PageRequest request = parseItems(arguments);
+        int offset = 0;
+        boolean fresh = false;
+        if (request.read.position() instanceof GalleryContract.Offset placed) {
+            offset = placed.value();
+            fresh = placed.fresh();
+        }
+        return new Checked(request.version, fresh, request.read.album(), offset, request.read.limit(), request.includeAlbums);
+    }
+
+    static final class Checked {
+        final GalleryContract.Version version;
+        final boolean fresh;
+        final String album;
+        final int offset;
+        final int limit;
+        final boolean includeAlbums;
+
+        Checked(GalleryContract.Version version, boolean fresh, String album, int offset, int limit, boolean includeAlbums) {
+            this.version = version;
+            this.fresh = fresh;
+            this.album = album;
+            this.offset = offset;
+            this.limit = limit;
+            this.includeAlbums = includeAlbums;
+        }
+    }
+
+    private static Request parseAlbums(Json arguments) {
         if (arguments == null || !arguments.isObject()) {
             throw fault(GalleryContract.Code.INVALID_REQUEST);
         }
@@ -244,7 +278,7 @@ final class GalleryWire {
         return new Request(version, bool(arguments, "fresh", false));
     }
 
-    private PageRequest parseItems(Json arguments) {
+    private static PageRequest parseItems(Json arguments) {
         if (arguments == null || !arguments.isObject()) {
             throw fault(GalleryContract.Code.INVALID_REQUEST);
         }

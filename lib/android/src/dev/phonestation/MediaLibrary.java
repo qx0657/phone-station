@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -52,6 +53,8 @@ final class MediaLibrary {
     static volatile Library library;
     /** New gallery session. Absent until a host installs one; reads then stay on the old core. */
     static volatile GalleryContract.Reader session;
+    /** Tool entry stays on the old reader until a test injects OPT_IN. Explicit version 2 is refused. */
+    static volatile GalleryContract.Mode toolMode = GalleryContract.Mode.LEGACY_ONLY;
     /** Fixture tests walk directories. The phone turns this off so a missing library cannot scan shared storage. */
     static volatile boolean directoryWalk = true;
     static volatile Thumbnailer thumbnailer;
@@ -83,6 +86,36 @@ final class MediaLibrary {
 
     static Json albums(Path home) {
         return albums(home, false);
+    }
+
+    /**
+     * Both gallery reads. The arguments are checked before any snapshot is dropped.
+     * Version 1 stays on the old reader. Version 2 runs only when a test sets {@link #toolMode}.
+     */
+    static Json serve(String tool, Json arguments, Path home, ToLongFunction<Json> meter) {
+        boolean albums = "station_media_albums".equals(tool);
+        if (!albums && !"station_media_items".equals(tool)) {
+            throw new GalleryContract.Fault(GalleryContract.Code.INVALID_REQUEST);
+        }
+        GalleryWire.Checked checked = GalleryWire.inspect(arguments, albums);
+        if (checked.version == GalleryContract.Version.V2) {
+            if (toolMode != GalleryContract.Mode.OPT_IN && toolMode != GalleryContract.Mode.SHARED) {
+                throw new GalleryContract.Fault(GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION);
+            }
+            if (!(session instanceof GallerySession live) || meter == null) {
+                throw new GalleryContract.Fault(GalleryContract.Code.SOURCE_UNAVAILABLE);
+            }
+            GalleryWire wire = new GalleryWire(live, meter, toolMode);
+            GalleryContract.Budget budget = MediaPages.legacyBudget();
+            return albums ? wire.albums(home, arguments, budget) : wire.items(home, arguments, budget);
+        }
+        if (albums) {
+            return albums(home, checked.fresh);
+        }
+        if (checked.fresh) {
+            dropSnapshot();
+        }
+        return items(home, checked.album, checked.offset, checked.limit, checked.includeAlbums);
     }
 
     /** Production entry before the link is switched. A missing session is not an empty library. */

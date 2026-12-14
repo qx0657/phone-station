@@ -45,15 +45,20 @@ final class McpCatalog {
                         .put("previewId", text("Preview id."))
                         .put("batchId", text("Batch id."))
                         .put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")))));
-        tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false,
-                schema(new String[] {}, props().put("fresh", bool("True drops the saved snapshot and reads again.")))));
-        tools.add(tool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails.", true, false,
+        tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data. Omit galleryVersion or pass 1 for the current summary, with fresh defaulting to false. Integer 2 accepts only galleryVersion and fresh. Version 1 rejects snapshot and cursor. The two versions do not share fields.", true, false,
                 schema(new String[] {}, props()
-                        .put("album", text("Album id, or all."))
-                        .put("fresh", bool("True drops the saved snapshot before this read."))
-                        .put("offset", integer("First item to skip. Defaults to 0."))
-                        .put("limit", integer("Page size, at most 200. Defaults to 200."))
-                        .put("includeAlbums", bool("True attaches the album summary.")))));
+                        .put("fresh", bool("Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false."))
+                        .put("galleryVersion", integer("Optional. Omitted or 1 is the current summary. 2 requests a snapshot summary. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected. Version 1 rejects snapshot and cursor. Version 2 accepts only galleryVersion and fresh.")))));
+        tools.add(tool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails. Version 1 defaults are album all, offset 0, limit 200, includeAlbums false, and fresh false. Version 2 requires galleryVersion and snapshot, defaults album to all and limit to 36, and omits cursor on the first page. Version 2 rejects fresh, includeAlbums, and offset even when those values are false or 0. Version 1 rejects snapshot and cursor.", true, false,
+                schema(new String[] {}, props()
+                        .put("album", text("Album id. Version 1 uses all or a relative directory and defaults to all. Version 2 uses an id from the summary and defaults to all."))
+                        .put("fresh", bool("Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false. Version 2 rejects this field."))
+                        .put("offset", integer("Version 1 only. Items to skip. Defaults to 0. Version 2 rejects this field."))
+                        .put("limit", integer("Page size. Version 1 defaults to 200. Version 2 defaults to 36. Maximum 200."))
+                        .put("includeAlbums", bool("Version 1 only. True attaches the album summary. Defaults to false. Version 2 rejects this field."))
+                        .put("galleryVersion", integer("Optional. Omitted or 1 uses offset and limit. 2 requires snapshot and pages with cursor. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected."))
+                        .put("snapshot", text("Required for version 2. 32 lowercase hex characters. Version 1 rejects this field."))
+                        .put("cursor", text("The previous nextCursor. Omit it on the first version 2 page. Version 1 rejects this field.")))));
         tools.add(tool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
         tools.add(tool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
         tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. Critical packages include guardReason.", true, false, schema(new String[] {}, props())));

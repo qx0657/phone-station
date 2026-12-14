@@ -89,6 +89,8 @@ final class McpProtocolTest {
         expect(linkEnvelope.get("isError").boolValue() && "invalid".equals(linkInner.get("code").string())
                 && linkInner.get("error").string().contains("版本无效"), "link batch version");
         legacyGalleryFreeze(files, listResult);
+        galleryChannels(files);
+        Files.deleteIfExists(home.resolve("g07.txt"));
         Files.delete(home);
         System.out.println("McpProtocolTest ok");
     }
@@ -103,14 +105,19 @@ final class McpProtocolTest {
         }
         expect(albumsTool != null && itemsTool != null, "old media tools");
         Json albumProps = albumsTool.get("inputSchema").get("properties");
-        expect(albumProps.keys().size() == 1 && albumProps.get("fresh") != null, "albums fields");
+        expect(albumProps.keys().size() == 2 && albumProps.get("fresh") != null && albumProps.get("galleryVersion") != null, "albums fields");
         expect(albumsTool.get("inputSchema").get("required") == null, "albums has no new required field");
-        expect(albumProps.get("galleryVersion") == null && albumProps.get("snapshot") == null, "albums schema is not v2");
+        expect(albumProps.get("snapshot") == null && "integer".equals(albumProps.get("galleryVersion").get("type").string()), "albums version is optional");
+        String albumRules = albumProps.get("galleryVersion").get("description").string();
+        expect(albumRules.contains("Version 1") && albumRules.contains("Version 2"), "album versions stay exclusive");
         Json itemProps = itemsTool.get("inputSchema").get("properties");
-        expect(itemProps.keys().size() == 5 && itemProps.get("album") != null && itemProps.get("fresh") != null
-                && itemProps.get("offset") != null && itemProps.get("limit") != null && itemProps.get("includeAlbums") != null, "items fields");
+        expect(itemProps.keys().size() == 8 && itemProps.get("album") != null && itemProps.get("fresh") != null
+                && itemProps.get("offset") != null && itemProps.get("limit") != null && itemProps.get("includeAlbums") != null
+                && itemProps.get("galleryVersion") != null && itemProps.get("snapshot") != null && itemProps.get("cursor") != null, "items fields");
         expect(itemsTool.get("inputSchema").get("required") == null, "items has no new required field");
-        expect(itemProps.get("galleryVersion") == null && itemProps.get("snapshot") == null && itemProps.get("cursor") == null, "items schema is not v2");
+        expect("integer".equals(itemProps.get("galleryVersion").get("type").string())
+                && "string".equals(itemProps.get("snapshot").get("type").string())
+                && "string".equals(itemProps.get("cursor").get("type").string()), "items version fields");
 
         String summary = "{\"albums\":[{\"id\":\"all\",\"name\":\"全部\",\"count\":2,\"bytes\":3096},{\"id\":\"DCIM/Camera\",\"name\":\"相机\",\"count\":2,\"bytes\":3096,\"path\":\"/storage/emulated/0/DCIM/Camera\"}],\"truncated\":false}";
         Json envelope = McpProtocol.toolOk(Json.parse(summary));
@@ -171,8 +178,180 @@ final class McpProtocolTest {
             MediaLibrary.dropSnapshot();
         }
     }
+    /** HTTP, invokeTool, and the link return one tool result. Bad versions do not refresh. */
+    private static void galleryChannels(FileOps files) throws Exception {
+        Json internal = Json.parse(new String(McpProtocol.linkTools(null), java.nio.charset.StandardCharsets.UTF_8));
+        Json internalAlbums = null;
+        Json internalItems = null;
+        for (Json tool : internal.get("tools").array()) {
+            if ("station_media_albums".equals(tool.get("name").string())) { internalAlbums = tool; }
+            if ("station_media_items".equals(tool.get("name").string())) { internalItems = tool; }
+        }
+        expect(internalAlbums != null && internalItems != null, "internal media tools");
+        Json internalAlbumProps = internalAlbums.get("inputSchema").get("properties");
+        String internalAlbumRules = internalAlbumProps.get("galleryVersion").get("description").string();
+        expect("integer".equals(internalAlbumProps.get("galleryVersion").get("type").string()) && internalAlbumProps.get("snapshot") == null, "internal summary fields");
+        expect(internalAlbums.get("inputSchema").get("required") == null, "internal albums stay optional");
+        expect(internalAlbumRules.contains("版本 1") && internalAlbumRules.contains("版本 2"), "internal album versions stay exclusive");
+        Json internalItemProps = internalItems.get("inputSchema").get("properties");
+        expect("integer".equals(internalItemProps.get("galleryVersion").get("type").string())
+                && "string".equals(internalItemProps.get("snapshot").get("type").string())
+                && "string".equals(internalItemProps.get("cursor").get("type").string()), "internal page fields");
+        expect(internalItems.get("inputSchema").get("required") == null, "internal items stay optional");
+        String retired = reply(files, call("station_file_stat", Json.obj().put("path", "missing.txt"))).body;
+        expect(retired.contains("\"code\":\"unknown_tool\""), "retired alias still rejected");
+
+        MediaLibrary.Library previous = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
+        long previousClock = MediaLibrary.clockMillis;
+        int[] albums = {0};
+        int[] items = {0};
+        try {
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            MediaLibrary.clockMillis = 1_700_000_000_000L;
+            MediaLibrary.directoryWalk = false;
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(java.nio.file.Path ignored) {
+                    albums[0]++;
+                    return Json.parse("{\"albums\":[{\"id\":\"all\",\"name\":\"全部\",\"count\":0,\"bytes\":0}],\"truncated\":false}");
+                }
+                @Override public Json items(java.nio.file.Path ignored, String album, int offset, int limit) {
+                    items[0]++;
+                    return Json.parse("{\"album\":\"" + album + "\",\"items\":[],\"count\":0,\"offset\":" + offset + ",\"hasMore\":false,\"truncated\":false}");
+                }
+            };
+            byte[] empty = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String http = envelope(reply(files, call("media_albums", Json.obj())).body);
+            String invoked = envelope(McpProtocol.invokeTool("media_albums", empty, files, null));
+            String linked = envelope(LinkTools.exec("media.albums", empty, files, null, "test"));
+            expect(http.equals(invoked) && http.equals(linked), "three album entries match");
+            expect(albums[0] == 1, "album source once");
+            String pageHttp = envelope(reply(files, call("media_items", Json.obj())).body);
+            String pageInvoked = envelope(McpProtocol.invokeTool("media_items", empty, files, null));
+            String pageLinked = envelope(LinkTools.exec("media.items", empty, files, null, "test"));
+            expect(pageHttp.equals(pageInvoked) && pageHttp.equals(pageLinked), "three item entries match");
+            expect(items[0] == 1, "item source once");
+
+            int seenAlbums = albums[0];
+            int seenItems = items[0];
+            byte[] versionTwo = "{\"galleryVersion\":2,\"fresh\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String unsupported = envelope(reply(files, call("media_albums", Json.obj().put("galleryVersion", 2).put("fresh", true))).body);
+            String unsupportedTool = envelope(McpProtocol.invokeTool("media_albums", versionTwo, files, null));
+            String unsupportedLink = envelope(LinkTools.exec("media.albums", versionTwo, files, null, "test"));
+            expect(unsupported.equals(unsupportedTool) && unsupported.equals(unsupportedLink), "unsupported matches");
+            Json unsupportedBody = Json.parse(Json.parse(unsupported).get("content").array().get(0).get("text").string());
+            expect("UNSUPPORTED_GALLERY_VERSION".equals(unsupportedBody.get("code").string()), "legacy rejects v2");
+            reply(files, call("media_albums", Json.obj().put("galleryVersion", 9).put("fresh", true)));
+            reply(files, call("media_items", Json.obj().put("galleryVersion", true).put("fresh", true)));
+            reply(files, call("media_items", Json.obj().put("offset", "0").put("fresh", true)));
+            reply(files, call("media_albums", Json.obj().put("snapshot", "0123456789abcdef0123456789abcdef").put("fresh", true)));
+            expect(albums[0] == seenAlbums && items[0] == seenItems, "bad arguments do not read or refresh");
+            String again = envelope(reply(files, call("media_albums", Json.obj())).body);
+            expect(again.equals(http) && albums[0] == seenAlbums, "generation stays cached");
+
+            StationHost denied = (StationHost) java.lang.reflect.Proxy.newProxyInstance(
+                    StationHost.class.getClassLoader(), new Class<?>[] {StationHost.class}, (proxy, method, args) -> {
+                        if ("authorize".equals(method.getName())) { throw new FileFailure("没有这项权限"); }
+                        if ("noteAuthenticated".equals(method.getName())) { return null; }
+                        throw new AssertionError(method.getName());
+                    });
+            int before = albums[0] + items[0];
+            String httpDenied = reply(files, call("media_albums", Json.obj()), denied).body;
+            byte[] toolDenied = McpProtocol.invokeTool("media_albums", empty, files, denied);
+            byte[] linkDenied = LinkTools.exec("media.albums", empty, files, denied, "test");
+            expect(albums[0] + items[0] == before, "denied source stays at zero new calls");
+            expect(httpDenied.contains("没有这项权限") && !httpDenied.contains("UNSUPPORTED_GALLERY_VERSION"), "http auth stays a permission error");
+            expect(new String(toolDenied, java.nio.charset.StandardCharsets.UTF_8).contains("没有这项权限"), "tool auth stays a permission error");
+            expect(new String(linkDenied, java.nio.charset.StandardCharsets.UTF_8).contains("没有这项权限"), "link auth stays a permission error");
+            lockProbe(files);
+        } finally {
+            MediaLibrary.library = previous;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.session = previousSession;
+            MediaLibrary.toolMode = previousMode;
+            MediaLibrary.clockMillis = previousClock;
+            MediaLibrary.dropSnapshot();
+        }
+    }
+
+    private static void lockProbe(FileOps files) throws Exception {
+        Object gate = new Object();
+        boolean[] held = {false};
+        boolean[] release = {false};
+        Thread holder = new Thread(() -> {
+            synchronized (FileOps.TRANSACTIONS) {
+                synchronized (gate) {
+                    held[0] = true;
+                    gate.notifyAll();
+                }
+                synchronized (gate) {
+                    long end = System.currentTimeMillis() + 3000;
+                    while (!release[0] && System.currentTimeMillis() < end) {
+                        try {
+                            gate.wait(200);
+                        } catch (InterruptedException stopped) {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        holder.setDaemon(true);
+        holder.start();
+        synchronized (gate) {
+            while (!held[0]) { gate.wait(2000); }
+        }
+        long start = System.nanoTime();
+        String albums = reply(files, call("media_albums", Json.obj())).body;
+        String items = reply(files, call("media_items", Json.obj())).body;
+        long elapsed = System.nanoTime() - start;
+        expect(elapsed < 1_500_000_000L, "gallery reads finish while the file lock is held");
+        expect(!albums.contains("\"isError\":true") && !items.contains("\"isError\":true"), "gallery reads succeed under the lock");
+        boolean[] wrote = {false};
+        Thread writer = new Thread(() -> {
+            reply(files, call("files_write", Json.obj().put("path", "g07.txt").put("text", "held")));
+            wrote[0] = true;
+        });
+        writer.setDaemon(true);
+        writer.start();
+        Thread.sleep(200);
+        expect(!wrote[0], "file write waits for the lock");
+        synchronized (gate) {
+            release[0] = true;
+            gate.notifyAll();
+        }
+        writer.join(5000);
+        holder.join(5000);
+        expect(wrote[0], "file write finishes after the lock");
+        expect(Files.exists(files.home().resolve("g07.txt")), "write landed");
+    }
+
+    private static String call(String name, Json arguments) {
+        return Json.obj()
+                .put("jsonrpc", "2.0")
+                .put("id", "g07")
+                .put("method", "tools/call")
+                .put("params", Json.obj().put("name", name).put("arguments", arguments))
+                .emit();
+    }
+
+    private static String envelope(String http) {
+        return Json.parse(http).get("result").emit();
+    }
+
+    private static String envelope(byte[] body) {
+        return Json.parse(new String(body, java.nio.charset.StandardCharsets.UTF_8)).emit();
+    }
+
     private static McpProtocol.Reply reply(FileOps files, String body) {
-        return McpProtocol.handle(body, "Bearer token", "token", files, null, "test");
+        return reply(files, body, null);
+    }
+
+    private static McpProtocol.Reply reply(FileOps files, String body, StationHost host) {
+        return McpProtocol.handle(body, "Bearer token", "token", files, host, "test");
     }
     private static void expect(boolean value) { if (!value) { throw new AssertionError(); } }
     private static void expect(boolean value, String message) { if (!value) { throw new AssertionError(message); } }
