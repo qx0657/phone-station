@@ -428,9 +428,10 @@ final class McpProtocol {
                     boolOrFalse(args, "confirm"), stringList(args, "packages"), optional(args, "id"));
         }
         if ("station_media_albums".equals(name)) {
-            return files.mediaAlbums();
+            return files.mediaAlbums(boolOrFalse(args, "fresh"));
         }
         if ("station_media_items".equals(name)) {
+            if (boolOrFalse(args, "fresh")) { MediaLibrary.dropSnapshot(); }
             return files.mediaItems(optional(args, "album"), optionalInt(args, "offset", 0),
                     optionalInt(args, "limit", MediaLibrary.MAX_ITEMS), boolOrFalse(args, "includeAlbums"));
         }
@@ -742,11 +743,13 @@ final class McpProtocol {
                         .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
                         .put("id", text("status 要查的回执编号。")))));
         tools.add(tool("station_media_albums",
-                "只读列出共享存储里的照片和视频相册。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
-                true, false, schema(new String[0], Json.obj())));
+                "只读列出共享存储里的照片和视频相册。fresh 为 true 时放弃图库快照再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
+                true, false, schema(new String[0], Json.obj().put("fresh", bool("为 true 时放弃图库快照再读。")))));
         tools.add(tool("station_media_items",
-                "只读按时间列出一个相册里的照片和视频。album 省略时是全部。不需要 Shizuku，标准模式和增强模式都能用。",
-                true, false, schema(new String[0], Json.obj().put("album", text("相册 id，all 或相对目录。")))));
+                "只读按时间列出一个相册里的照片和视频。album 省略时是全部。这一页的缩略图只用系统缓存，不解码原文件。fresh 为 true 时先放弃图库快照。不需要 Shizuku，标准模式和增强模式都能用。",
+                true, false, schema(new String[0], Json.obj()
+                        .put("album", text("相册 id，all 或相对目录。"))
+                        .put("fresh", bool("为 true 时先放弃图库快照。")))));
         tools.add(tool("station_media_thumbnail",
                 "由手机生成缩略图。format 为 jpeg 时返回 base64，默认 PNG 返回 png。解不了原图时返回占位，decoded 为 false。不读取 Android/data。不需要 Shizuku。",
                 true, false, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));

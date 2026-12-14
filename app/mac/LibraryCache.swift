@@ -8,7 +8,7 @@ extension WorkstationReadRoute {
 }
 
 /// Results of the Files, Photos, Apps and Cleanup pages, kept while the main window switches pages.
-/// Each page shows its copy immediately on return and refreshes it quietly once it is older than its limit.
+/// Files and trash reread after 30 seconds, apps after 5 minutes. Photos keep the last groups until the user refreshes or a file change.
 @MainActor
 final class LibraryCache {
     /// Folders change often, so a revisit after 30 seconds rereads behind the shown list.

@@ -159,7 +159,11 @@ final class FileOps {
     }
 
     Json mediaAlbums() {
-        return MediaLibrary.albums(policy.home);
+        return mediaAlbums(false);
+    }
+
+    Json mediaAlbums(boolean fresh) {
+        return MediaLibrary.albums(policy.home, fresh);
     }
 
     Json mediaItems(String album) {

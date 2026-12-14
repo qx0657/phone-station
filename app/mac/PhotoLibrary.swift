@@ -8,6 +8,9 @@ struct PhotoTile: Identifiable, Hashable {
     let kind: String
     let modified: Int64
     let bytes: Int64
+    let album: String
+    let albumName: String
+    let duration: Int64
     var id: String { path }
     var date: Date { Date(timeIntervalSince1970: Double(modified) / 1000) }
     init?(_ row: [String: Any]) {
@@ -15,9 +18,20 @@ struct PhotoTile: Identifiable, Hashable {
               let time = row["modified"] as? NSNumber else { return nil }
         self.path = path; self.name = name; kind = row["kind"] as? String ?? "photo"
         modified = time.int64Value; bytes = (row["bytes"] as? NSNumber)?.int64Value ?? 0
+        album = row["album"] as? String ?? ""
+        albumName = row["albumName"] as? String ?? ""
+        duration = (row["duration"] as? NSNumber)?.int64Value ?? 0
     }
 }
-struct PhotoAlbum: Identifiable { let id: String; let name: String; let count: Int }
+
+struct PhotoGroup: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var count: Int
+    var items: [PhotoTile]
+    var hasMore: Bool
+    var loaded: Bool
+}
 struct PhotoPreview {
     let data: Data
     let mime: String
@@ -61,31 +75,42 @@ enum AIThumbnailFit {
 @MainActor
 final class PhotoLibraryModel: ObservableObject {
     @Published var items: [PhotoTile] = []
-    @Published var albums: [PhotoAlbum] = []
+    @Published var groups: [PhotoGroup] = []
     @Published var previews: [PhotoTile: PhotoPreview] = [:]
     @Published var unavailable: Set<PhotoTile> = []
     @Published var text: [PhotoTile: String] = [:]
-    @Published var hasMore = false
     @Published var partial = false
     @Published var loading = true
     @Published var loadingMore = false
+    @Published var refreshing = false
     @Published var failure = ""
     @Published var notice = ""
+    @Published var hasLaterGroups = false
+    /// True only when this read failed before anything was shown, so the page can show the error.
+    @Published var replacesPage = false
+    @Published private(set) var userScrolled = false
     private let thumbnailDirectory: URL
     init(thumbnailDirectory: URL) { self.thumbnailDirectory = thumbnailDirectory }
 
-    private var offset = 0
     private var epoch = UUID()
     private var activeThumbnails = 0
     private var thumbnailWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
-    @Published var refreshing = false
-    /// A loaded album stays on screen. Coming back within this age does not read the phone again.
-    static let maxAge: TimeInterval = 30
-    private var loadedAlbum: String?
-    private var loadedAt: Date?
+    private var pendingPlans: [PhotoGroupPlan] = []
+    private var cursors: [String: [AlbumCursor]] = [:]
+    private var settled = false
+    private var stale = false
     private var readID = 0
-    private var activeAlbum: String?
-    private var activeRoute: WorkstationReadRoute?
+    private var pageID = 0
+    private var busy = false
+    private static let pageSize = 36
+    private static let firstGroupCount = 3
+    private static let readTimeout: TimeInterval = 60
+
+    private struct AlbumCursor {
+        var ref: PhotoAlbumRef
+        var offset: Int
+        var hasMore: Bool
+    }
 
     private func acquireThumbnailSlot() async throws {
         while activeThumbnails >= 2 {
@@ -126,170 +151,243 @@ final class PhotoLibraryModel: ObservableObject {
         wakeThumbnailWaiter()
     }
 
-    func load(station: Station, route: WorkstationReadRoute, album: String, more: Bool = false) async {
-        if more {
-            guard hasMore, !loadingMore, !loading, !refreshing else { return }
-            loadingMore = true
-        } else {
-            epoch = UUID(); items = []; offset = 0; hasMore = false; partial = false
-            previews = [:]; text = [:]; unavailable = []; loading = true; loadingMore = false
-        }
-        let request = epoch
-        let generation = readID
-        defer { if request == epoch, generation == readID { loading = false; loadingMore = false } }
-        failure = ""
-        do {
-            let page = try await station.libraryCall(route, "media_items", ["album": album, "offset": offset, "limit": 36, "includeAlbums": !more], timeout: 60)
-            guard request == epoch, generation == readID else { return }
-            guard let rows = page["items"] as? [[String: Any]], page["album"] as? String == album else { throw ClipboardRPC.Failure(message: "手机没有返回相册内容，请检查手机版本。") }
-            var known = Set(items.map(\.id))
-            items += rows.compactMap(PhotoTile.init).filter { known.insert($0.id).inserted }
-            items.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.path < $1.path }
-            offset += rows.count
-            hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
-            partial = !hasMore && page["truncated"] as? Bool == true
-            rememberThumbnails(rows)
-            loading = false
-            if !more {
-                let raw: [[String: Any]]?
-                if let embedded = page["albums"] as? [[String: Any]] { raw = embedded }
-                else {
-                    let legacy = try await station.libraryCall(route, "media_albums", timeout: 60)
-                    raw = legacy["albums"] as? [[String: Any]]
-                }
-                guard request == epoch, generation == readID else { return }
-                albums = (raw ?? []).compactMap {
-                    guard let id = $0["id"] as? String, let name = $0["name"] as? String else { return nil }
-                    return PhotoAlbum(id: id, name: name, count: ($0["count"] as? NSNumber)?.intValue ?? 0)
-                }
-            }
-        } catch { if request == epoch, generation == readID, !Task.isCancelled, !(error is CancellationError) { failure = error.localizedDescription } }
+    /// Show the groups already kept for this phone. Read only when they are missing or a file change marked them stale.
+    func ensure(station: Station, route: WorkstationReadRoute) {
+        if busy { return }
+        if settled && !stale { return }
+        start(station: station, route: route, fresh: stale)
     }
 
-    /// Show the album already loaded for this phone. Read only when it is missing or older than `maxAge`.
-    func ensure(station: Station, route: WorkstationReadRoute, album: String) {
-        if activeAlbum == album, activeRoute == route, loading || refreshing || loadingMore { return }
-        if loadedAlbum == album, let loadedAt, Date().timeIntervalSince(loadedAt) < Self.maxAge { return }
-        start(station: station, route: route, album: album, quiet: loadedAlbum == album)
-    }
-
-    /// The user asked to refresh. A loaded album updates behind the grid.
-    func reload(station: Station, route: WorkstationReadRoute, album: String) {
-        start(station: station, route: route, album: album, quiet: loadedAlbum == album)
+    /// The user asked to refresh. Shown groups stay until the new read finishes.
+    func reload(station: Station, route: WorkstationReadRoute) {
+        start(station: station, route: route, fresh: true)
     }
 
     /// The phone's files changed elsewhere. The grid stays until the next visit reads behind it.
-    func expire() { loadedAt = nil }
+    func expire() { stale = true }
+
+    /// The page was opened again at the top, so a later page waits for a new scroll.
+    func armScroll() { userScrolled = false }
+
+    func noteScrolled() {
+        if !userScrolled { userScrolled = true }
+    }
 
     /// Drop the in-flight read when this model is replaced by another phone's library.
     func cancel() {
         readID += 1
-        activeAlbum = nil
-        activeRoute = nil
+        pageID += 1
         epoch = UUID()
+        busy = false
         loading = false
         refreshing = false
         loadingMore = false
     }
 
-    private func start(station: Station, route: WorkstationReadRoute, album: String, quiet: Bool) {
+    func loadNextGroup(station: Station, route: WorkstationReadRoute) async {
+        guard !busy, !loadingMore, let plan = pendingPlans.first else { return }
+        loadingMore = true
+        let page = pageID
+        let generation = readID
+        defer { if pageID == page, readID == generation { loadingMore = false } }
+        do {
+            let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: generation)
+            guard pageID == page, readID == generation else { return }
+            pendingPlans.removeFirst()
+            hasLaterGroups = !pendingPlans.isEmpty
+            if !loaded.group.items.isEmpty || loaded.group.hasMore {
+                groups.append(loaded.group)
+                cursors[plan.id] = loaded.cursors
+                if loaded.partial { partial = true }
+                publishItems(keepingPreviews: true)
+            }
+            failure = ""
+            replacesPage = false
+        } catch {
+            guard pageID == page, readID == generation else { return }
+            keepShown(error)
+        }
+    }
+
+    func loadPage(_ groupID: String, station: Station, route: WorkstationReadRoute) async {
+        guard userScrolled, !busy, !loadingMore, let current = cursors[groupID], current.contains(where: \.hasMore),
+              let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        loadingMore = true
+        let page = pageID
+        let generation = readID
+        let existing = groups[index].items
+        let plan = PhotoGroupPlan(id: groups[index].id, title: groups[index].title, count: groups[index].count, albums: current.map(\.ref))
+        defer { if pageID == page, readID == generation { loadingMore = false } }
+        do {
+            let loaded = try await oneGroup(plan, existing: existing, cursors: current, station: station, route: route, generation: generation)
+            guard pageID == page, readID == generation, let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
+            groups[idx].items = loaded.group.items
+            groups[idx].hasMore = loaded.group.hasMore
+            groups[idx].loaded = true
+            cursors[groupID] = loaded.cursors
+            if loaded.partial { partial = true }
+            publishItems(keepingPreviews: true)
+            failure = ""
+            replacesPage = false
+        } catch {
+            guard pageID == page, readID == generation else { return }
+            keepShown(error)
+        }
+    }
+
+    private func start(station: Station, route: WorkstationReadRoute, fresh: Bool) {
         readID += 1
+        pageID += 1
         let id = readID
-        activeAlbum = album
-        activeRoute = route
-        if quiet {
-            refreshing = true
-            failure = ""
-        } else {
-            epoch = UUID()
-            items = []
-            offset = 0
-            hasMore = false
-            partial = false
-            previews = [:]
-            text = [:]
-            unavailable = []
+        busy = true
+        loadingMore = false
+        userScrolled = false
+        failure = ""
+        replacesPage = false
+        if items.isEmpty {
             loading = true
-            loadingMore = false
             refreshing = false
-            failure = ""
-            notice = ""
-            loadedAlbum = nil
-            loadedAt = nil
+        } else {
+            refreshing = true
+            loading = false
         }
         Task { @MainActor [weak self] in
-            await self?.finishRead(id: id, station: station, route: route, album: album, quiet: quiet)
+            await self?.finishRead(id: id, station: station, route: route, fresh: fresh)
         }
     }
 
-    private func finishRead(id: Int, station: Station, route: WorkstationReadRoute, album: String, quiet: Bool) async {
+    private func finishRead(id: Int, station: Station, route: WorkstationReadRoute, fresh: Bool) async {
+        defer {
+            if readID == id {
+                loading = false
+                refreshing = false
+                busy = false
+            }
+        }
         do {
-            let page = try await station.libraryCall(route, "media_items", ["album": album, "offset": quiet ? 0 : offset, "limit": 36, "includeAlbums": true], timeout: 60)
+            var albumArgs: [String: Any] = [:]
+            if fresh { albumArgs["fresh"] = true }
+            let albumPage = try await station.libraryCall(route, "media_albums", albumArgs, timeout: Self.readTimeout)
             try Task.checkCancellation()
             guard readID == id else { return }
-            guard let rows = page["items"] as? [[String: Any]], page["album"] as? String == album else {
+            guard let raw = albumPage["albums"] as? [[String: Any]] else {
                 throw ClipboardRPC.Failure(message: "手机没有返回相册内容，请检查手机版本。")
             }
-            let tiles = Self.uniqueTiles(rows)
-            if quiet {
-                let sameHead = items.prefix(tiles.count).elementsEqual(tiles)
-                let hasMorePage = page["hasMore"] as? Bool == true && !rows.isEmpty
-                let unchanged = sameHead && (items.count == tiles.count || (hasMorePage && tiles.count >= 36 && items.count >= tiles.count))
-                if !unchanged {
-                    let kept = Set(tiles)
-                    previews = previews.filter { kept.contains($0.key) }
-                    text = text.filter { kept.contains($0.key) }
-                    unavailable = unavailable.filter { kept.contains($0) }
-                    items = tiles
-                    offset = rows.count
-                    hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
-                    partial = !hasMore && page["truncated"] as? Bool == true
-                }
-            } else {
-                var known = Set(items.map(\.id))
-                items += tiles.filter { known.insert($0.id).inserted }
-                items.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.path < $1.path }
-                offset += rows.count
-                hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
-                partial = !hasMore && page["truncated"] as? Bool == true
-                loading = false
+            let albums = raw.compactMap { row -> PhotoAlbumRef? in
+                guard let albumID = row["id"] as? String, let name = row["name"] as? String else { return nil }
+                return PhotoAlbumRef(id: albumID, name: name, count: (row["count"] as? NSNumber)?.intValue ?? 0)
             }
-            rememberThumbnails(rows)
-            try await applyAlbums(page, id: id, station: station, route: route)
+            let plans = PhotoGroups.plan(albums)
+            var built: [PhotoGroup] = []
+            var builtCursors: [String: [AlbumCursor]] = [:]
+            var sawPartial = albumPage["truncated"] as? Bool == true
+            for plan in plans.prefix(Self.firstGroupCount) {
+                let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: id)
+                guard readID == id else { return }
+                if loaded.partial { sawPartial = true }
+                if loaded.group.items.isEmpty && !loaded.group.hasMore { continue }
+                built.append(loaded.group)
+                builtCursors[plan.id] = loaded.cursors
+            }
             guard readID == id else { return }
-            loadedAlbum = album
-            loadedAt = Date()
+            pendingPlans = Array(plans.dropFirst(Self.firstGroupCount))
+            hasLaterGroups = !pendingPlans.isEmpty
+            groups = built
+            cursors = builtCursors
+            partial = sawPartial
+            settled = true
+            stale = false
             failure = ""
+            replacesPage = false
+            publishItems(keepingPreviews: true)
         } catch {
             guard readID == id else { return }
-            if !(error is CancellationError), !Task.isCancelled { failure = error.localizedDescription }
-        }
-        if readID == id {
-            loading = false
-            refreshing = false
-            activeAlbum = nil
-            activeRoute = nil
+            if error is CancellationError || Task.isCancelled { return }
+            let kept = PhotoRead.retain(items, error: error)
+            items = kept.items
+            failure = kept.decision.message
+            replacesPage = kept.decision.replacesPage
         }
     }
 
-    private static func uniqueTiles(_ rows: [[String: Any]]) -> [PhotoTile] {
+    private func cursors(for plan: PhotoGroupPlan) -> [AlbumCursor] {
+        plan.albums.map { AlbumCursor(ref: $0, offset: 0, hasMore: true) }
+    }
+
+    private struct GroupLoad {
+        var group: PhotoGroup
+        var cursors: [AlbumCursor]
+        var partial: Bool
+    }
+
+    /// One page from each album that still has more, merged newest first. Nothing is published here.
+    private func oneGroup(_ plan: PhotoGroupPlan, existing: [PhotoTile], cursors: [AlbumCursor], station: Station, route: WorkstationReadRoute, generation: Int) async throws -> GroupLoad {
+        var tiles = existing
+        var known = Set(tiles.map(\.id))
+        var next = cursors
+        var partial = false
+        for index in next.indices where next[index].hasMore {
+            let ref = next[index].ref
+            let page = try await station.libraryCall(route, "media_items", [
+                "album": ref.id, "offset": next[index].offset, "limit": Self.pageSize, "includeAlbums": false
+            ], timeout: Self.readTimeout)
+            try Task.checkCancellation()
+            guard readID == generation else { throw CancellationError() }
+            guard let echoed = page["album"] as? String, echoed == ref.id, let rows = page["items"] as? [[String: Any]] else {
+                throw ClipboardRPC.Failure(message: "手机没有返回相册内容，请检查手机版本。")
+            }
+            for row in rows {
+                var copy = row
+                if copy["album"] == nil { copy["album"] = ref.id }
+                if (copy["albumName"] as? String)?.isEmpty != false { copy["albumName"] = ref.name }
+                guard let tile = PhotoTile(copy), known.insert(tile.id).inserted else { continue }
+                tiles.append(tile)
+            }
+            next[index].offset += rows.count
+            next[index].hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
+            if page["truncated"] as? Bool == true { partial = true }
+            PhotoThumbCache.absorb(rows, directory: thumbnailDirectory)
+        }
+        tiles.sort { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
+        let group = PhotoGroup(id: plan.id, title: plan.title, count: plan.count, items: tiles, hasMore: next.contains(where: \.hasMore), loaded: true)
+        return GroupLoad(group: group, cursors: next, partial: partial)
+    }
+
+    private func publishItems(keepingPreviews: Bool) {
+        let next = merged(groups)
+        if keepingPreviews {
+            let kept = Set(next.map(\.id))
+            previews = previews.filter { kept.contains($0.key.id) }
+            text = text.filter { kept.contains($0.key.id) }
+            unavailable = unavailable.filter { kept.contains($0.id) }
+        }
+        items = next
+        applyCachedPreviews(next)
+    }
+
+    private func merged(_ groups: [PhotoGroup]) -> [PhotoTile] {
+        var result: [PhotoTile] = []
         var known = Set<String>()
-        return rows.compactMap(PhotoTile.init).filter { known.insert($0.id).inserted }
-            .sorted { $0.modified != $1.modified ? $0.modified > $1.modified : $0.path < $1.path }
+        for group in groups {
+            for tile in group.items where known.insert(tile.id).inserted { result.append(tile) }
+        }
+        result.sort { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
+        return result
     }
 
-    private func applyAlbums(_ page: [String: Any], id: Int, station: Station, route: WorkstationReadRoute) async throws {
-        let raw: [[String: Any]]?
-        if let embedded = page["albums"] as? [[String: Any]] { raw = embedded }
-        else {
-            let legacy = try await station.libraryCall(route, "media_albums", timeout: 60)
-            guard readID == id else { return }
-            raw = legacy["albums"] as? [[String: Any]]
-        }
-        guard readID == id else { return }
-        albums = (raw ?? []).compactMap {
-            guard let albumID = $0["id"] as? String, let name = $0["name"] as? String else { return nil }
-            return PhotoAlbum(id: albumID, name: name, count: ($0["count"] as? NSNumber)?.intValue ?? 0)
+    private func keepShown(_ error: Error) {
+        if error is CancellationError || Task.isCancelled { return }
+        let kept = PhotoRead.retain(items, error: error)
+        items = kept.items
+        failure = kept.decision.message
+        replacesPage = false
+    }
+
+    private func applyCachedPreviews(_ tiles: [PhotoTile]) {
+        for tile in tiles where previews[tile] == nil {
+            guard let cached = PhotoThumbCache.load(key: PhotoThumbCache.Key(path: tile.path, modified: tile.modified, bytes: tile.bytes), directory: thumbnailDirectory),
+                  let image = NSImage(data: cached.data) else { continue }
+            previews[tile] = PhotoPreview(data: cached.data, mime: cached.mime, image: image)
         }
     }
 
@@ -318,15 +416,20 @@ final class PhotoLibraryModel: ObservableObject {
         return preview
     }
 
-    private func rememberThumbnails(_ rows: [[String: Any]]) {
-        PhotoThumbCache.absorb(rows, directory: thumbnailDirectory)
-        for row in rows {
-            guard let tile = PhotoTile(row), items.contains(tile), previews[tile] == nil,
-                  let cached = PhotoThumbCache.load(key: PhotoThumbCache.Key(path: tile.path, modified: tile.modified, bytes: tile.bytes), directory: thumbnailDirectory),
-                  let image = NSImage(data: cached.data) else { continue }
+    /// The grid paints a cached thumbnail and reads its text. It does not ask the phone to decode the original.
+    func presentCached(_ tile: PhotoTile) async {
+        let request = epoch
+        if previews[tile] == nil,
+           let cached = PhotoThumbCache.load(key: PhotoThumbCache.Key(path: tile.path, modified: tile.modified, bytes: tile.bytes), directory: thumbnailDirectory),
+           let image = NSImage(data: cached.data) {
             previews[tile] = PhotoPreview(data: cached.data, mime: cached.mime, image: image)
         }
+        guard let preview = previews[tile], text[tile] == nil, tile.kind != "video" else { return }
+        let label = await PhotoText.read(preview.data)
+        guard request == epoch, !Task.isCancelled, items.contains(where: { $0.id == tile.id }) else { return }
+        text[tile] = label
     }
+
     func showThumbnail(_ tile: PhotoTile, station: Station, route: WorkstationReadRoute) async {
         let request = epoch
         do {
@@ -344,8 +447,19 @@ final class PhotoLibraryModel: ObservableObject {
               expectedVersion == nil || expectedVersion == stat.version else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
         let reply = try await station.libraryCall(route, "media_delete", ["path": tile.path, "targetVersion": stat.version])
         guard reply["id"] as? String != nil else { throw ClipboardRPC.Failure(message: "请刷新并核实操作结果") }
-        items.removeAll { $0 == tile }; offset = max(0, offset - 1)
-        previews[tile] = nil; text[tile] = nil
+        var next: [PhotoGroup] = []
+        for var group in groups {
+            let before = group.items.count
+            group.items.removeAll { $0.id == tile.id }
+            if group.items.count != before { group.count = max(0, group.count - 1) }
+            if group.items.isEmpty && group.loaded && !group.hasMore { continue }
+            next.append(group)
+        }
+        groups = next
+        previews[tile] = nil
+        text[tile] = nil
+        unavailable.remove(tile)
+        publishItems(keepingPreviews: true)
         notice = StationL10n.format("“{0}”已移入回收站。", tile.name)
         station.library.phoneFilesChanged(route.cacheKey)
     }
@@ -355,7 +469,6 @@ struct PhotosPage: View {
     @ObservedObject var station: Station
     @ObservedObject private var model: PhotoLibraryModel
     private let route: WorkstationReadRoute
-    @StationViewState private var album: String
     @StationViewState private var review: Bool
     @StationViewState private var query = ""
     @StationViewState private var removal: Removal?
@@ -374,17 +487,26 @@ struct PhotosPage: View {
         let initial: PhotoTile
         let tiles: [PhotoTile]
         let groupTitle: String?
+        var localizeTitle = true
     }
     init(station: Station) {
         self.station = station
         route = station.workstationReadRoute
         let library = station.library
         _model = ObservedObject(wrappedValue: library.photos(for: route.cacheKey))
-        _album = State(initialValue: library.photoAlbum)
         _review = State(initialValue: station.pendingPhotoReview || (library.photoReview && station.aiProvider.active != nil))
     }
-    private var visible: [PhotoTile] {
-        model.items.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || model.text[$0]?.localizedCaseInsensitiveContains(query) == true }
+    private var visibleGroups: [PhotoGroup] {
+        model.groups.compactMap { group in
+            let items = group.items.filter { tile in
+                query.isEmpty || tile.name.localizedCaseInsensitiveContains(query) || model.text[tile]?.localizedCaseInsensitiveContains(query) == true
+            }
+            if items.isEmpty { return nil }
+            var copy = group
+            copy.items = items
+            if !query.isEmpty { copy.count = items.count }
+            return copy
+        }
     }
     private var candidates: [PhotoTile] { Array(model.items.lazy.filter { $0.kind != "video" }.prefix(120)) }
 
@@ -404,57 +526,62 @@ struct PhotosPage: View {
                         .frame(maxWidth: 220)
                         .disabled(!route.available)
                 }
-                LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) {
-                    model.reload(station: station, route: route, album: album)
-                }.disabled(!route.available || reviewBusy)
-            }
-            HStack(spacing: 10) {
-                Picker(StationL10n.text("相册"), selection: $album) {
-                    Text(StationL10n.text("最近项目")).tag("all")
-                    ForEach(model.albums.filter { $0.id != "all" }) { a in
-                        Text((a.id.isEmpty ? StationL10n.text("手机存储") : StationL10n.text(a.name)) + "  ·  " + String(a.count)).tag(a.id)
-                    }
-                }.labelsHidden().fixedSize(horizontal: false, vertical: true).frame(maxWidth: 260, alignment: .leading).disabled(!route.available || reviewBusy)
-                Spacer()
                 if route.available && !(model.loading && model.items.isEmpty) {
-                    if model.refreshing {
+                    if model.refreshing || model.loadingMore {
                         ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
                     }
                     Text(StationL10n.format("已载入 {0} 项", String(model.items.count))).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
+                LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) {
+                    model.reload(station: station, route: route)
+                }.disabled(!route.available || reviewBusy)
             }
             if !route.available {
-                LibraryConnection(station: station, detail: "连接后将按时间显示手机上最新的照片和视频。").librarySurface()
+                LibraryConnection(station: station, detail: "连接后按来源显示手机上的照片和视频。").librarySurface()
             } else if model.loading && model.items.isEmpty {
-                LibraryMessage(symbol: "photo", title: "正在读取最近照片", loading: true).librarySurface()
-            } else if !model.failure.isEmpty && model.items.isEmpty {
+                LibraryMessage(symbol: "photo", title: "正在读取照片和视频", loading: true).librarySurface()
+            } else if model.items.isEmpty && (model.replacesPage || !model.failure.isEmpty) {
                 LibraryReadError(station: station, message: model.failure) {
-                    model.reload(station: station, route: route, album: album)
+                    model.reload(station: station, route: route)
                 }.librarySurface()
             } else if review {
                 reviewPane
-            } else if visible.isEmpty {
-                LibraryMessage(symbol: "photo.on.rectangle", title: query.isEmpty ? "这个相册里没有照片或视频" : "没有匹配的照片",
+            } else if visibleGroups.isEmpty {
+                LibraryMessage(symbol: "photo.on.rectangle", title: query.isEmpty ? "没有照片或视频" : "没有匹配的照片或视频",
                                actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }.librarySurface()
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(days, id: \.date) { day in
+                        ForEach(visibleGroups) { group in
                             VStack(alignment: .leading, spacing: 9) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(day.date, format: .dateTime.year().month(.wide).day()).stationFont(size: 15, weight: .semibold)
-                                    Text(StationL10n.format("{0} 项", String(day.items.count))).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                groupHeader(group)
+                                tiles(group.items, context: group.items, groupTitle: title(of: group))
+                                if group.hasMore {
+                                    Color.clear.frame(height: 24)
+                                        .onAppear { loadMore(group.id) }
+                                        .task(id: model.userScrolled) {
+                                            guard model.userScrolled else { return }
+                                            await model.loadPage(group.id, station: station, route: route)
+                                        }
                                 }
-                                tiles(day.items, context: visible, groupTitle: nil)
                             }
                         }
-                    }.padding(.bottom, 6)
+                        if query.isEmpty && model.hasLaterGroups {
+                            Color.clear.frame(height: 1)
+                                .onAppear { Task { await model.loadNextGroup(station: station, route: route) } }
+                        }
+                    }
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: PhotoScrollOffset.self, value: proxy.frame(in: .named("photo-groups")).minY)
+                        }
+                    }
+                    .padding(.bottom, 6)
                 }
-            }
-            if model.hasMore {
-                Button(StationL10n.text(model.loadingMore ? "正在载入…" : "载入更多照片")) {
-                    Task { await model.load(station: station, route: route, album: album, more: true) }
-                }.disabled(model.loadingMore || model.refreshing || reviewBusy)
+                .coordinateSpace(name: "photo-groups")
+                .onPreferenceChange(PhotoScrollOffset.self) { minY in
+                    if minY < -24 { model.noteScrolled() }
+                }
             }
             if model.partial { Text(StationL10n.text("手机仅返回了部分图库。")).font(.caption).foregroundStyle(.secondary) }
             if !model.failure.isEmpty && !model.items.isEmpty { Text(StationL10n.text(model.failure)).foregroundStyle(StationPalette.caution) }
@@ -462,16 +589,12 @@ struct PhotosPage: View {
         }
         .libraryPageInsets()
         .onAppear {
+            model.armScroll()
             if station.pendingPhotoReview {
                 station.pendingPhotoReview = false
                 review = true
             }
             station.library.photoReview = review
-        }
-        .onChange(of: album) { _, next in
-            station.library.rememberAlbum(next, owner: route.cacheKey)
-            resetReview()
-            inspection = nil
         }
         .onChange(of: review) { _, next in
             station.library.photoReview = next
@@ -480,13 +603,14 @@ struct PhotosPage: View {
         .onChange(of: model.items) { _, _ in
             if removal == nil { resetReview() }
         }
-        .task(id: album) {
+        .task(id: route.available) {
             guard route.available else { return }
-            model.ensure(station: station, route: route, album: album)
+            model.ensure(station: station, route: route)
         }
         .sheet(item: $inspection) { context in
             PhotoInspector(station: station, model: model, route: route, initial: context.initial,
-                           contextTiles: context.tiles, groupTitle: context.groupTitle, versions: analysis?.versions ?? [:]) {
+                           contextTiles: context.tiles, groupTitle: context.groupTitle,
+                           localizeGroupTitle: context.localizeTitle, versions: analysis?.versions ?? [:]) {
                 resetReview()
             }
         }
@@ -540,30 +664,71 @@ struct PhotosPage: View {
         }
         .disabled(removal != nil)
     }
-    private var days: [(date: Date, items: [PhotoTile])] {
-        let groups = Dictionary(grouping: visible) { Calendar.current.startOfDay(for: $0.date) }
-        return groups.keys.sorted(by: >).map { ($0, groups[$0] ?? []) }
+    private func groupHeader(_ group: PhotoGroup) -> some View {
+        HStack(spacing: 7) {
+            Text(title(of: group))
+                .font(.system(size: 14, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(String(group.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Rectangle().fill(.primary.opacity(0.08)).frame(height: 1).padding(.leading, 3)
+        }
+        .padding(.horizontal, 7).padding(.top, 8).padding(.bottom, 3)
     }
+
+    private func title(of group: PhotoGroup) -> String {
+        switch group.id {
+        case "camera", "screenshots", "wechat", "storage":
+            return StationL10n.text(group.title)
+        default:
+            return group.title
+        }
+    }
+
+    private func loadMore(_ groupID: String) {
+        guard model.userScrolled else { return }
+        Task { await model.loadPage(groupID, station: station, route: route) }
+    }
+
+    private func accessibilityName(_ tile: PhotoTile) -> String {
+        guard tile.kind == "video" else { return tile.name }
+        var parts = [tile.name, StationL10n.text("视频")]
+        if let duration = PhotoDuration.label(ms: tile.duration) { parts.append(duration) }
+        return parts.joined(separator: " ")
+    }
+
     private func tiles(_ items: [PhotoTile], context: [PhotoTile], groupTitle: String?) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 125, maximum: 210), spacing: 10)], alignment: .leading, spacing: 12) {
             ForEach(items) { tile in
-                Button { inspection = InspectionContext(initial: tile, tiles: context, groupTitle: groupTitle) } label: {
+                Button { inspection = InspectionContext(initial: tile, tiles: context, groupTitle: groupTitle, localizeTitle: false) } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Rectangle().fill(Color.secondary.opacity(0.10)).aspectRatio(1.25, contentMode: .fit)
                             .overlay {
                                 if let preview = model.previews[tile] { Image(nsImage: preview.image).resizable().scaledToFill() }
-                                else { Image(systemName: model.unavailable.contains(tile) ? "eye.slash" : "photo").foregroundStyle(.secondary) }
+                                else { Image(systemName: "photo").foregroundStyle(.secondary) }
                             }.clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)) }
                             .overlay(alignment: .bottomTrailing) {
-                                if tile.kind == "video" { Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).padding(5).background(.black.opacity(0.65), in: Circle()).padding(5) }
+                                if tile.kind == "video" {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "play.fill")
+                                        if let duration = PhotoDuration.label(ms: tile.duration) {
+                                            Text(duration).monospacedDigit()
+                                        }
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6).padding(.vertical, 3)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .padding(5)
+                                    .accessibilityHidden(true)
+                                }
                             }
                         Text(tile.name).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                     .help(tile.name + " · " + TransferBytes.text(tile.bytes))
-                    .accessibilityLabel(tile.name)
-                    .task(id: tile) { await model.showThumbnail(tile, station: station, route: route) }
+                    .accessibilityLabel(accessibilityName(tile))
+                    .task(id: tile.id) { await model.presentCached(tile) }
             }
         }
     }
@@ -645,6 +810,7 @@ private struct PhotoInspector: View {
     @ObservedObject var model: PhotoLibraryModel
     let route: WorkstationReadRoute
     let groupTitle: String?
+    let localizeGroupTitle: Bool
     let versions: [String: String]
     let didRemove: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -658,11 +824,12 @@ private struct PhotoInspector: View {
     private var provider: AIProvider? { station.aiProvider.active }
 
     init(station: Station, model: PhotoLibraryModel, route: WorkstationReadRoute, initial: PhotoTile,
-         contextTiles: [PhotoTile], groupTitle: String?, versions: [String: String], didRemove: @escaping () -> Void) {
+         contextTiles: [PhotoTile], groupTitle: String?, localizeGroupTitle: Bool = true, versions: [String: String], didRemove: @escaping () -> Void) {
         self.station = station
         self.model = model
         self.route = route
         self.groupTitle = groupTitle
+        self.localizeGroupTitle = localizeGroupTitle
         self.versions = versions
         self.didRemove = didRemove
         let resolved = contextTiles.contains(initial) ? contextTiles : [initial]
@@ -672,20 +839,29 @@ private struct PhotoInspector: View {
 
     private var currentIndex: Int { list.firstIndex(of: tile) ?? 0 }
 
+    private var inspectorSubtitle: String {
+        var parts = [tile.date.formatted(), TransferBytes.text(tile.bytes)]
+        if tile.kind == "video" {
+            parts.append(StationL10n.text("视频"))
+            if let duration = PhotoDuration.label(ms: tile.duration) { parts.append(duration) }
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         if let groupTitle {
-                            Text(StationL10n.text(groupTitle))
+                            Text(localizeGroupTitle ? StationL10n.text(groupTitle) : groupTitle)
                                 .font(.caption.weight(.medium))
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(.primary.opacity(0.08), in: Capsule())
                         }
                         Text(tile.name).font(.headline).lineLimit(1).truncationMode(.middle)
                     }
-                    Text(tile.date.formatted() + "  ·  " + TransferBytes.text(tile.bytes)).font(.callout).foregroundStyle(.secondary)
+                    Text(inspectorSubtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if list.count > 1 {
@@ -849,6 +1025,11 @@ private struct PhotoInspector: View {
         guard list.indices.contains(target) else { return }
         select(list[target])
     }
+}
+
+private struct PhotoScrollOffset: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 enum PhotoPixels {
