@@ -202,7 +202,8 @@ final class McpProtocol {
 
     /** Photo page generation must stay off the file-mutation lock so a small read can proceed. */
     private static boolean locksFile(String tool) {
-        return McpCatalog.fileTool(tool) && !"station_media_items".equals(tool) && !"media_items".equals(tool);
+        return McpCatalog.fileTool(tool) && !"station_media_items".equals(tool) && !"media_items".equals(tool)
+                && !"station_media_albums".equals(tool) && !"media_albums".equals(tool);
     }
 
     static boolean authorized(String header, String token) {
@@ -743,7 +744,7 @@ final class McpProtocol {
                         .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
                         .put("id", text("status 要查的回执编号。")))));
         tools.add(tool("station_media_albums",
-                "只读列出共享存储里的照片和视频相册。fresh 为 true 时放弃图库快照再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
+                "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
                 true, false, schema(new String[0], Json.obj().put("fresh", bool("为 true 时放弃图库快照再读。")))));
         tools.add(tool("station_media_items",
                 "只读按时间列出一个相册里的照片和视频。album 省略时是全部。这一页的缩略图只用系统缓存，不解码原文件。fresh 为 true 时先放弃图库快照。不需要 Shizuku，标准模式和增强模式都能用。",

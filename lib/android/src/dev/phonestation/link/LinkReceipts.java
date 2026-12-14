@@ -509,11 +509,12 @@ public final class LinkReceipts implements AutoCloseable {
                     return;
                 }
                 if (failure != null) {
+                    byte[] explanation = dev.phonestation.CallFailure.body(failure);
                     stored.state = "failed";
                     stored.applied = applied;
-                    stored.held = null;
-                    stored.body = null;
-                    stored.resultKept = false;
+                    stored.held = explanation;
+                    stored.resultKept = explanation.length <= BODY_LIMIT;
+                    stored.body = stored.resultKept ? explanation : null;
                 } else {
                     byte[] full = body == null ? new byte[0] : body;
                     stored.state = "complete";

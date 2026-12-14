@@ -10,6 +10,47 @@ import (
 	"testing"
 )
 
+func TestCallFailureMessageKeepsChinese(t *testing.T) {
+	permission := []byte(`{"error":"没有读取照片和视频的权限。","detail":"Permission Denial"}`)
+	got := callFailureMessage("failed", permission)
+	if got != "没有读取照片和视频的权限。" || strings.Contains(got, "Permission") || strings.Contains(got, "failed") {
+		t.Fatal(got)
+	}
+	bare := callFailureMessage("failed", nil)
+	if bare == "failed" || strings.Contains(strings.ToLower(bare), "failed") || !strings.Contains(bare, "没有完成") {
+		t.Fatal(bare)
+	}
+	if empty := callFailureMessage("failed", []byte{}); empty != bare {
+		t.Fatal(empty)
+	}
+	envelope := []byte(`{"content":[{"type":"text","text":"系统图库暂时读不出来。"}],"isError":true}`)
+	if callFailureMessage("failed", envelope) != "系统图库暂时读不出来。" {
+		t.Fatal(callFailureMessage("failed", envelope))
+	}
+	word := callFailureMessage("failed", []byte(`{"error":"failed","detail":"boom"}`))
+	if word == "failed" || strings.Contains(strings.ToLower(word), "failed") || strings.Contains(word, "boom") {
+		t.Fatal(word)
+	}
+
+	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
+	g.linkLocal = true
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "failed", permission, nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	response := callGateway(g, `{"jsonrpc":"2.0","id":"p","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	body := response.Body.String()
+	if strings.Contains(strings.ToLower(body), "failed") || strings.Contains(body, "Permission") || !strings.Contains(body, "没有读取照片和视频的权限") {
+		t.Fatal(response.Code, body)
+	}
+}
+
 func TestCatalogToolsListIsLocal(t *testing.T) {
 	var methods []string
 	g := testGateway("ws://127.0.0.1:9/v2/link", nil)

@@ -547,7 +547,7 @@ struct PhotosPage: View {
             } else if review {
                 reviewPane
             } else if visibleGroups.isEmpty {
-                LibraryMessage(symbol: "photo.on.rectangle", title: query.isEmpty ? "没有照片或视频" : "没有匹配的照片或视频",
+                LibraryMessage(symbol: "photo.on.rectangle", title: PhotoRead.emptyTitle(searching: !query.isEmpty),
                                actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }.librarySurface()
             } else {
                 ScrollView {

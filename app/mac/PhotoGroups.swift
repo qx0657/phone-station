@@ -162,10 +162,37 @@ enum PhotoRead {
             let message = hasContent ? "读取超时，已保留刚才的照片和视频。" : "读取超时，可以再试。"
             return Decision(message: message, replacesPage: false, finished: false)
         }
+        let message = spoken(error.localizedDescription)
         if hasContent {
-            return Decision(message: error.localizedDescription, replacesPage: false, finished: false)
+            return Decision(message: message, replacesPage: false, finished: false)
         }
-        return Decision(message: error.localizedDescription, replacesPage: true, finished: false)
+        return Decision(message: message, replacesPage: true, finished: false)
+    }
+
+    static let permissionAction = "查看连接与权限"
+
+    static func emptyTitle(searching: Bool) -> String {
+        searching ? "没有匹配的照片或视频" : "没有照片或视频"
+    }
+
+    /// Protocol words and other English stay off the photo page. A Chinese sentence is kept.
+    static func spoken(_ message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "读取照片和视频没有完成。" }
+        if trimmed.contains("没有读取照片") { return trimmed }
+        if trimmed.lowercased().contains("permission") { return "没有读取照片和视频的权限。" }
+        if protocolWord(trimmed.lowercased()) { return "读取照片和视频没有完成。" }
+        if trimmed.unicodeScalars.contains(where: { $0.value > 127 }) { return trimmed }
+        return "读取照片和视频没有完成。"
+    }
+
+    private static func protocolWord(_ lower: String) -> Bool {
+        switch lower {
+        case "failed", "failure", "error", "expired", "unknown", "canceled", "cancelled":
+            return true
+        default:
+            return false
+        }
     }
 
     static func isTimeout(_ error: Error) -> Bool {

@@ -107,6 +107,8 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/AppMic.java" \
   "$here/src/dev/phonestation/StorageScan.java" \
   "$here/src/dev/phonestation/StorageClean.java" \
+  "$here/src/dev/phonestation/CallFailure.java" \
+  "$here/src/dev/phonestation/MediaCatalog.java" \
   "$here/src/dev/phonestation/MediaLibrary.java" \
   "$here/src/dev/phonestation/MediaPages.java" \
   "$here/src/dev/phonestation/AppGuard.java" \

@@ -221,6 +221,133 @@ final class MediaLibraryTest {
                 MediaLibrary.clockMillis = -1;
                 MediaLibrary.dropSnapshot();
             }
+            MediaLibrary.Library previousLibrary = MediaLibrary.library;
+            boolean previousWalk = MediaLibrary.directoryWalk;
+            try {
+                MediaLibrary.dropSnapshot();
+                MediaLibrary.clockMillis = 90_000;
+                MediaLibrary.scans = 0;
+                MediaLibrary.library = null;
+                MediaLibrary.directoryWalk = false;
+                mustThrow(() -> MediaLibrary.albums(home, true), "系统图库");
+                expect(MediaLibrary.scans == 0, "missing library does not walk");
+
+                MediaLibrary.library = new MediaLibrary.Library() {
+                    @Override public Json albums(Path ignored) { throw new RuntimeException("failed"); }
+                    @Override public Json items(Path ignored, String album, int offset, int limit) { throw new RuntimeException("failed"); }
+                };
+                try {
+                    MediaLibrary.albums(home, true);
+                    throw new AssertionError("expected failure");
+                } catch (FileFailure error) {
+                    expect(error.getMessage().contains("没有完成") && !error.getMessage().toLowerCase(java.util.Locale.ROOT).contains("failed"), "failed is not the page text");
+                }
+                expect(MediaLibrary.scans == 0, "failed library does not walk");
+
+                MediaLibrary.library = new MediaLibrary.Library() {
+                    @Override public Json albums(Path ignored) { throw new SecurityException("Permission Denial"); }
+                    @Override public Json items(Path ignored, String album, int offset, int limit) { throw new SecurityException("Permission Denial"); }
+                };
+                try {
+                    MediaLibrary.albums(home, true);
+                    throw new AssertionError("expected permission");
+                } catch (FileFailure error) {
+                    expect(error.getMessage().contains("没有读取照片和视频的权限") && !error.getMessage().contains("Permission"), "permission is Chinese");
+                }
+                expect(MediaLibrary.scans == 0, "permission failure does not walk");
+
+                MediaLibrary.library = new MediaLibrary.Library() {
+                    @Override public Json albums(Path ignored) { return MediaCatalog.summaries(home, java.util.List.of(), false); }
+                    @Override public Json items(Path ignored, String album, int offset, int limit) {
+                        return MediaCatalog.page(album, java.util.List.of(), 0, offset, false, false);
+                    }
+                };
+                Json empty = MediaLibrary.albums(home, true);
+                expect(empty.get("albums").array().size() == 1, "empty library has only 全部");
+                expect(empty.get("albums").array().get(0).get("count").longValue() == 0, "empty count");
+                expect("全部".equals(empty.get("albums").array().get(0).get("name").string()), "empty name");
+                expect(empty.get("error") == null, "empty library is not a read failure");
+                expect(MediaLibrary.scans == 0, "empty library does not walk");
+
+                expect("DCIM/Camera".equals(MediaCatalog.albumId("DCIM/Camera/")), "album id strips the slash");
+                expect("".equals(MediaCatalog.albumId(".")), "dot album id");
+                expect("Camera".equals(MediaCatalog.albumName("DCIM/Camera", "Camera")), "phone camera name");
+                expect("相机".equals(MediaCatalog.albumName("DCIM/Camera", " ")), "blank bucket uses the leaf");
+                expect("Trip".equals(MediaCatalog.albumName("Pictures/Trip", "Trip")), "ordinary phone name");
+                expect("video".equals(MediaCatalog.kindOf(3, "application/octet-stream")), "video media type");
+                expect("video".equals(MediaCatalog.kindOf(1, "video/mp4")), "video mime");
+                expect("photo".equals(MediaCatalog.kindOf(1, "image/jpeg")), "photo mime");
+                Json omitted = MediaCatalog.summaries(home, java.util.List.of(
+                        new MediaCatalog.Album("Empty/Gone", "空", 0, 0),
+                        new MediaCatalog.Album("Pictures/Trip", "Trip", 2, 9)), false);
+                expect(omitted.get("albums").array().size() == 2, "zero albums stay hidden");
+                expect(!omitted.emit().contains("空"), "empty name stays hidden");
+
+                java.util.List<MediaCatalog.Row> rows = java.util.List.of(
+                        new MediaCatalog.Row(home.resolve("DCIM/Camera/a.jpg").toString(), "DCIM/Camera", "相机", "photo", 4, 2_000, 0),
+                        new MediaCatalog.Row(home.resolve("DCIM/Camera/clip.mp4").toString(), "DCIM/Camera", "相机", "video", 8, 5_000, 15_500),
+                        new MediaCatalog.Row(home.resolve("Pictures/Screenshots/shot.png").toString(), "Pictures/Screenshots", "截图", "photo", 3, 1_000, 0),
+                        new MediaCatalog.Row(home.resolve("tencent/MicroMsg/WeiXin/a.jpg").toString(), "tencent/MicroMsg/WeiXin", "WeiXin", "photo", 2, 4_000, 0),
+                        new MediaCatalog.Row(home.resolve("Pictures/Trip/day.jpg").toString(), "Pictures/Trip", "Trip", "photo", 6, 6_000, 0),
+                        new MediaCatalog.Row(home.resolve("Android/data/other.app/secret.jpg").toString(), "Android/data/other.app", "secret", "photo", 1, 9_000, 0),
+                        new MediaCatalog.Row(home.resolve(".phonestation-trash/item/gone.jpg").toString(), ".phonestation-trash/item", "gone", "photo", 1, 9_000, 0));
+                int[] albumCalls = {0};
+                int[] itemCalls = {0};
+                MediaLibrary.library = new MediaLibrary.Library() {
+                    @Override public Json albums(Path ignored) {
+                        albumCalls[0]++;
+                        return MediaCatalog.summarize(home, rows, false);
+                    }
+                    @Override public Json items(Path ignored, String album, int offset, int limit) {
+                        itemCalls[0]++;
+                        return MediaCatalog.select(home, rows, album, offset, limit);
+                    }
+                };
+                MediaLibrary.dropSnapshot();
+                AtomicBoolean decodedCatalog = new AtomicBoolean(false);
+                MediaLibrary.installPageSources(path -> null, path -> {
+                    decodedCatalog.set(true);
+                    return new byte[] {1};
+                });
+                Json grouped = MediaLibrary.albums(home, false);
+                String groupedText = grouped.emit();
+                expect(groupedText.contains("相机") && groupedText.contains("截图") && groupedText.contains("WeiXin") && groupedText.contains("Trip"), "groups");
+                expect(groupedText.contains("DCIM/Camera") && groupedText.contains("Pictures/Screenshots") && groupedText.contains("tencent/MicroMsg/WeiXin"), "album ids");
+                expect(!groupedText.contains("secret.jpg") && !groupedText.contains("gone.jpg") && !groupedText.contains("Android/data"), "private albums omitted");
+                Json camera = MediaLibrary.items(home, "DCIM/Camera", 0, 10, false);
+                expect("DCIM/Camera".equals(camera.get("album").string()), "page echoes the album");
+                expect(camera.get("count").longValue() == 2, "camera has the photo and the video");
+                Json videoRow = camera.get("items").array().get(0);
+                expect("clip.mp4".equals(videoRow.get("name").string()) && "video".equals(videoRow.get("kind").string()), "video is in the camera group");
+                expect(videoRow.get("duration").longValue() == 15_500, "video duration");
+                expect(videoRow.get("thumbnail") != null && !videoRow.get("thumbnail").get("decoded").boolValue(), "page thumbnail does not decode");
+                expect(!decodedCatalog.get(), "library page does not decode the original");
+                Json again = MediaLibrary.albums(home, false);
+                expect(albumCalls[0] == 1 && again.get("albums") != null, "second open reuses the summary");
+                Json refreshed = MediaLibrary.albums(home, true);
+                expect(albumCalls[0] == 2 && refreshed.get("albums").array().size() > 1, "fresh reads the summary again");
+                int beforePage = itemCalls[0];
+                MediaLibrary.items(home, "DCIM/Camera", 0, 1, false);
+                MediaLibrary.items(home, "DCIM/Camera", 0, 1, false);
+                expect(itemCalls[0] == beforePage + 1, "the same page is reused");
+                MediaLibrary.items(home, "DCIM/Camera", 1, 1, false);
+                expect(itemCalls[0] == beforePage + 2, "the next page is another small read");
+                expect(MediaLibrary.scans == 0, "catalog reads do not walk");
+
+                String failedBody = new String(CallFailure.body(new RuntimeException("failed")), java.nio.charset.StandardCharsets.UTF_8);
+                Json failedJson = Json.parse(failedBody);
+                expect("这次没有完成。".equals(failedJson.get("error").string()) && failedJson.get("detail") == null, "failed has no english detail");
+                Json startedJson = Json.parse(new String(CallFailure.body(new IllegalStateException("started")), java.nio.charset.StandardCharsets.UTF_8));
+                expect(startedJson.get("error").string().contains("没有完成") && "started".equals(startedJson.get("detail").string()), "started keeps the cause");
+                Json deniedJson = Json.parse(new String(CallFailure.body(new SecurityException("Permission Denial")), java.nio.charset.StandardCharsets.UTF_8));
+                expect("没有读取照片和视频的权限。".equals(deniedJson.get("error").string()), "permission sentence");
+            } finally {
+                MediaLibrary.library = previousLibrary;
+                MediaLibrary.directoryWalk = previousWalk;
+                MediaLibrary.installPageSources(null, null);
+                MediaLibrary.clockMillis = -1;
+                MediaLibrary.dropSnapshot();
+            }
             System.out.println("MediaLibraryTest ok");
         } finally {
             MediaLibrary.thumbnailer = previous;
