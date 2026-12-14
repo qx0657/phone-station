@@ -39,7 +39,73 @@ final class ShellRunnerTest {
         reject("id", 60_001, 1);
         reject("id", 100, 0);
         reject("id", 100, 65_537);
+        shapes();
         System.out.println("ShellRunnerTest ok");
+    }
+
+    /** 替身进程锁定退出码、超时和空输出的字段形状，不依赖本机 shell 的退出时机。 */
+    private static void shapes() throws Exception {
+        Json exited = scripted("42\n", "", 7, false);
+        expect(7, exited.get("exitCode").longValue());
+        expect(false, exited.get("timedOut").boolValue());
+        expect("", exited.get("stdout").string());
+        expect("", exited.get("stderr").string());
+        expect(false, exited.get("outputTruncated").boolValue());
+        expect(false, exited.has("outputIncomplete") && exited.get("outputIncomplete").boolValue());
+
+        Json empty = scripted("42\n", "", 0, false);
+        expect(0, empty.get("exitCode").longValue());
+        expect(false, empty.get("timedOut").boolValue());
+        expect("", empty.get("stdout").string());
+        expect("", empty.get("stderr").string());
+
+        Json timed = scripted("42\n开始", "err", 0, true);
+        expect(true, timed.get("timedOut").boolValue());
+        expect(true, timed.get("exitCode").isNull());
+        expect("开始", timed.get("stdout").string());
+        expect("err", timed.get("stderr").string());
+        if (timed.get("durationMs").longValue() > 3_000) {
+            throw new AssertionError("stand-in timeout did not return");
+        }
+    }
+
+    private static Json scripted(String stdout, String stderr, int code, boolean stayAlive) throws Exception {
+        Process process = new ScriptedProcess(stdout, stderr, code, stayAlive);
+        return ShellRunner.run(process, new ShellRequest("id", 100, 1024), pid -> { });
+    }
+
+    private static final class ScriptedProcess extends Process {
+        private final java.io.ByteArrayInputStream stdout;
+        private final java.io.ByteArrayInputStream stderr;
+        private final java.io.ByteArrayOutputStream stdin = new java.io.ByteArrayOutputStream();
+        private final int code;
+        private final boolean stayAlive;
+        private volatile boolean alive;
+
+        ScriptedProcess(String stdout, String stderr, int code, boolean stayAlive) {
+            this.stdout = new java.io.ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
+            this.stderr = new java.io.ByteArrayInputStream(stderr.getBytes(StandardCharsets.UTF_8));
+            this.code = code;
+            this.stayAlive = stayAlive;
+            this.alive = stayAlive;
+        }
+
+        @Override public java.io.OutputStream getOutputStream() { return stdin; }
+        @Override public java.io.InputStream getInputStream() { return stdout; }
+        @Override public java.io.InputStream getErrorStream() { return stderr; }
+        @Override public int waitFor() { return code; }
+        @Override public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException();
+            }
+            return code;
+        }
+        @Override public void destroy() {
+            if (!stayAlive) {
+                alive = false;
+            }
+        }
+        @Override public boolean isAlive() { return alive; }
     }
 
     private static Json run(String command, int timeout, int bytes) throws Exception {

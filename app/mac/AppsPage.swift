@@ -880,22 +880,23 @@ struct AppsPage: View {
         notice = StationL10n.text("正在安装…")
         Task {
             defer { if station.library.installingAPK == token { station.library.installingAPK = nil } }
+            let verdict: InstallVerdict
             do {
-                let result = try await station.libraryCall(route, "app_install", ["path": path], timeout: 90)
-                if let exit = result["exitCode"] as? NSNumber, exit.intValue != 0 {
-                    let err = (result["stderr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let out = (result["stdout"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let reason = !err.isEmpty ? err : (!out.isEmpty ? out : "安装失败")
-                    throw ClipboardRPC.Failure(message: String(reason.prefix(180)))
-                }
+                let data = try await station.libraryCallData(route, "app_install", ["path": path], timeout: 90)
+                verdict = InstallVerdict.judge(data)
+            } catch {
+                verdict = InstallVerdict.afterInterrupt()
+            }
+            switch verdict {
+            case .succeeded:
                 notice = StationL10n.text("已安装。")
                 station.pendingAPK = nil
                 loadApps(force: true)
-            } catch {
-                if !(error is CancellationError) {
-                    installFailed = true
-                    notice = StationL10n.text(error.localizedDescription)
-                }
+            case .failed(_, let detail):
+                installFailed = true
+                notice = detail == "安装失败" ? StationL10n.text(detail) : detail
+            case .unverified:
+                notice = StationL10n.text("安装结果待核实。")
             }
         }
     }

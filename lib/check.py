@@ -36,6 +36,7 @@ MAC_TESTS = {
     "NotificationSession": ["OperationContract", "ClipboardProtocol", "NotificationProtocol", "NotificationDelivery", "NotificationSession", "NotificationBanner"],
     "NotificationBanner": ["NotificationProtocol", "NotificationBanner"],
     "InstallTask": ["InstallTask"],
+    "InstallVerdict": ["OperationContract", "ClipboardProtocol", "InstallVerdict"],
     "StationRunner": ["StationRunner", "UsageCounters"],
     "AdbDeviceStream": ["AdbDeviceStream"],
     "MicrophonePhone": ["MicrophonePhone", "AdbDeviceStream", "PhoneRoster", "StationRunner", "UsageCounters", "OperationContract", "ClipboardProtocol"],

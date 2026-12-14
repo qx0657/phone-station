@@ -1026,6 +1026,7 @@
   "尚未提交新操作": "No new operation submitted",
   "远程安装未授权，尚未开始安装。": "Remote installation is not authorized. Installation has not started.",
   "已安装。": "Installed.",
+  "安装结果待核实。": "The installation result still needs to be checked.",
   "安装结果未确认。任务：{0}。请查询原任务，避免重复安装。": "Installation result is not confirmed. Task: {0}. Check the original task to avoid duplicate installation.",
   "正在检查设备…": "Checking device…",
   "正在重新连接": "Reconnecting",
