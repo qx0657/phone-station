@@ -40,6 +40,7 @@ final class McpSession: ObservableObject {
 
     private let feedback: StationFeedback
     private var generation = 0
+    private var testingLocked = false
     private var statusInFlight = false
     private var statusTimer: Timer?
     private var statusStream: ConnectionStream?
@@ -156,6 +157,15 @@ final class McpSession: ObservableObject {
     func stopWatch() {
         statusStream?.stop(); statusStream = nil
         statusTimer?.invalidate(); statusTimer = nil
+    }
+
+    /// Tests publish one route. A later status snapshot must not replace it.
+    func testingUse(endpoint: String, token: String, channel: String, available: Bool) {
+        testingLocked = true
+        self.endpoint = endpoint
+        self.token = token
+        self.channel = channel
+        requestAvailable = available
     }
 
     func noteSerial(_ serial: String?) {
@@ -408,6 +418,7 @@ final class McpSession: ObservableObject {
     }
 
     private func apply(_ output: String) {
+        if testingLocked { return }
         let status = McpStatus(output)
         if endpoint != status.endpoint { endpoint = status.endpoint }
         if token != status.token {

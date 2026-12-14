@@ -352,6 +352,8 @@ enum ClipboardRPC {
     private static let logger = Logger(subsystem: "com.qx0657.phonestation", category: "rpc")
     /// 网关或手机令牌被拒时刷新本地转发。挂起等待不占这条单请求队列。
     static var onUnauthorized: (@MainActor () -> Void)?
+    /// Tests replace the HTTP send. A nil result keeps the real request. Production leaves this nil.
+    static var testSend: ((String, String, String, [String: Any], TimeInterval) async throws -> Data?)?
     static func noteUnauthorized() {
         let notify = onUnauthorized
         Task { @MainActor in notify?() }
@@ -427,6 +429,9 @@ enum ClipboardRPC {
         return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
     }
     private static func send(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval) async throws -> Data {
+        if let testSend, let data = try await testSend(endpoint, token, name, arguments, timeout) {
+            return data
+        }
         guard let url = URL(string: endpoint), url.scheme == "http", url.host == "127.0.0.1", url.path == "/mcp",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil, !token.isEmpty else {
             throw Failure(message: "请先连接 MCP 服务")

@@ -26,6 +26,7 @@ struct ConnectionStatusTest {
     static func main() async {
         legacyGalleryFreeze()
         await galleryReadBinding()
+        await galleryGenerationSeam()
         workstationPresentationTest()
         operationBindingTest()
         activityReceiptsTest()
@@ -1419,6 +1420,115 @@ struct ConnectionStatusTest {
                 return "items \(page.album) \(page.position)"
             }
         }
+    }
+
+    /// Task 10. Device generation invalidates an in-flight gallery page. The album request is sent again.
+    @MainActor
+    private static func galleryGenerationSeam() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-seam-\(UUID().uuidString)", isDirectory: true)
+        let thumbs = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-seam-thumbs-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            ClipboardRPC.testSend = nil
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: thumbs)
+        }
+        try! FileManager.default.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        let station = Station(operationFolder: folder)
+        let endpoint = "http://127.0.0.1:18765/mcp"
+        station.mcp.testingUse(endpoint: endpoint, token: "seam-token", channel: "local", available: true)
+        station.link.testingSerial("phone-a")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: endpoint, channel: "local")
+        let route = station.workstationReadRoute
+        precondition(route.available && route.device == "phone-a" && route.endpoint == endpoint, "seam route")
+        let generation = station.operations.generation
+
+        final class Gate: @unchecked Sendable {
+            struct Call { var name: String; var album: String?; var versioned: Bool }
+            let lock = NSLock()
+            var calls: [Call] = []
+            var replies: [Data] = []
+            var entered: CheckedContinuation<Void, Never>?
+            var hanging: CheckedContinuation<Data, Error>?
+
+            func takeOrHang(name: String, album: String?, versioned: Bool) -> (Data?, CheckedContinuation<Void, Never>?) {
+                lock.lock()
+                calls.append(Call(name: name, album: album, versioned: versioned))
+                let wake = entered
+                entered = nil
+                let data = replies.isEmpty ? nil : replies.removeFirst()
+                lock.unlock()
+                return (data, wake)
+            }
+
+            func park(_ continuation: CheckedContinuation<Data, Error>) -> Data? {
+                lock.lock()
+                defer { lock.unlock() }
+                if !replies.isEmpty { return replies.removeFirst() }
+                hanging = continuation
+                return nil
+            }
+
+            func claim(_ count: Int, _ cont: CheckedContinuation<Void, Never>?) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if calls.count >= count { return true }
+                entered = cont
+                return false
+            }
+
+            func enter(name: String, album: String?, versioned: Bool) async throws -> Data {
+                let (ready, wake) = takeOrHang(name: name, album: album, versioned: versioned)
+                wake?.resume()
+                if let ready { return ready }
+                return try await withCheckedThrowingContinuation { continuation in
+                    if let ready = park(continuation) { continuation.resume(returning: ready) }
+                }
+            }
+
+            func waitUntil(_ count: Int) async {
+                while !claim(count, nil) {
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        if claim(count, cont) { cont.resume() }
+                    }
+                }
+            }
+
+            func push(_ data: Data) {
+                lock.lock()
+                let pending = hanging
+                if pending != nil { hanging = nil } else { replies.append(data) }
+                lock.unlock()
+                pending?.resume(returning: data)
+            }
+        }
+
+        let gate = Gate()
+        let summary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        let page = Data(#"{"album":"DCIM/Camera","offset":0,"count":1,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/seam.jpg","name":"seam.jpg","kind":"photo","bytes":1,"modified":5,"album":"DCIM/Camera"}]}"#.utf8)
+        gate.push(summary)
+        ClipboardRPC.testSend = { _, _, name, arguments, _ in
+            guard name == "media_albums" || name == "media_items" else { return nil }
+            return try await gate.enter(name: name, album: arguments["album"] as? String, versioned: arguments["galleryVersion"] != nil)
+        }
+        let model = PhotoLibraryModel(thumbnailDirectory: thumbs)
+        let first = Task { await model.ensure(station: station, route: route) }
+        await gate.waitUntil(2)
+        precondition(gate.calls.map(\.name) == ["media_albums", "media_items"], "opened \(gate.calls.map(\.name))")
+        precondition(gate.calls[1].album == "DCIM/Camera" && !gate.calls[1].versioned, "album token \(gate.calls)")
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: endpoint, channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: endpoint, channel: "local")
+        precondition(station.operations.generation != generation, "reconnect rotates generation")
+        precondition(station.workstationReadRoute == route, "route fields came back")
+        gate.push(page)
+        await first.value
+        precondition(model.items.isEmpty, "old generation committed the gallery page")
+        gate.push(page)
+        await model.ensure(station: station, route: route)
+        precondition(model.items.map(\.name) == ["seam.jpg"], "resumed album \(model.items.map(\.name))")
+        precondition(gate.calls.map(\.name) == ["media_albums", "media_items", "media_items"], "resent \(gate.calls.map(\.name))")
+        precondition(gate.calls[2].album == "DCIM/Camera" && !gate.calls[2].versioned, "album token changed")
+        precondition(model.failure.isEmpty, "cancellation became a gallery error")
+        print("Gallery generation seam ok")
     }
 
     @MainActor
