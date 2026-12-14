@@ -71,6 +71,8 @@ MAC_TESTS = {
     "InstallCoordinator": ["OperationContract", "ClipboardProtocol", "FileShare", "InstallVerdict", "InstallCoordinator"],
     # OperationContract supplies FailureLayer, which ClipboardProtocol already uses.
     "GalleryProtocol": ["OperationContract", "GalleryProtocol", "FileShare", "ClipboardProtocol"],
+    # OperationContract supplies FailureLayer. ClipboardProtocol is the envelope parser GalleryProtocol calls.
+    "GalleryReadState": ["OperationContract", "GalleryProtocol", "GalleryReadState", "FileShare", "ClipboardProtocol", "PhotoGroups"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
