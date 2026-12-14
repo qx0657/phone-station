@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
-/** 共享存储里的照片和视频。不进入 Android/data、Android/obb 和回收站。 */
+/** 照片和视频。手机从 MediaStore 按页读取；没有图库时测试夹具才扫描目录。不进入 Android/data、Android/obb 和回收站。 */
 final class MediaLibrary {
     static final int MAX_EDGE = 160;
     static final int MAX_ITEMS = 200;
@@ -41,7 +41,17 @@ final class MediaLibrary {
         Scan collect(Path home);
     }
 
+    /** One album summary, or one page. A null result means the gallery could not be read. */
+    interface Library {
+        Json albums(Path home);
+
+        Json items(Path home, String album, int offset, int limit);
+    }
+
     static volatile Index index;
+    static volatile Library library;
+    /** Fixture tests walk directories. The phone turns this off so a missing library cannot scan shared storage. */
+    static volatile boolean directoryWalk = true;
     static volatile Thumbnailer thumbnailer;
     static volatile Thumbnailer jpegThumbnailer;
     /** Platform thumbnail cache. A non-empty result is the page thumbnail. */
@@ -54,6 +64,11 @@ final class MediaLibrary {
     private static Scan snapshot;
     private static String snapshotHome = "";
     private static long snapshotAt = Long.MIN_VALUE;
+    private static final Object libraryLock = new Object();
+    private static Json libraryAlbumsJson;
+    private static String libraryHome = "";
+    private static long libraryAt = Long.MIN_VALUE;
+    private static final Map<String, Json> libraryPages = new LinkedHashMap<>();
 
     /** Page thumbnails run here, not on the link read loop and not under the file lock. */
     static final ExecutorService pageExecutor = Executors.newSingleThreadExecutor(runnable -> {
@@ -77,6 +92,9 @@ final class MediaLibrary {
 
     static Json albums(Path home, boolean fresh) {
         if (fresh) { dropSnapshot(); }
+        if (library != null || !directoryWalk) {
+            return libraryAlbums(home);
+        }
         return albumResult(home, collect(home));
     }
 
@@ -85,7 +103,7 @@ final class MediaLibrary {
         albums.put("all", new Album("all", "全部", ""));
         for (Item item : scan.items) {
             albums.get("all").add(item.bytes);
-            Album album = albums.computeIfAbsent(item.album, key -> new Album(key, leaf(key), key));
+            Album album = albums.computeIfAbsent(item.album, key -> new Album(key, albumLeaf(key), key));
             album.add(item.bytes);
         }
         Json rows = Json.arr();
@@ -121,6 +139,9 @@ final class MediaLibrary {
         String selected = album == null ? "all" : album;
         if (selected.contains("..") || privateRelative(selected)) {
             throw new FileFailure("这个相册不能浏览");
+        }
+        if (library != null || !directoryWalk) {
+            return libraryItems(home, selected, offset, limit, includeAlbums);
         }
         Scan scan = collect(home);
         scan.items.sort(Comparator.comparingLong((Item item) -> item.modified).reversed().thenComparing(item -> item.path.toString()));
@@ -173,6 +194,105 @@ final class MediaLibrary {
         snapshot = null;
         snapshotHome = "";
         snapshotAt = Long.MIN_VALUE;
+        synchronized (libraryLock) {
+            libraryAlbumsJson = null;
+            libraryHome = "";
+            libraryAt = Long.MIN_VALUE;
+            libraryPages.clear();
+        }
+    }
+
+    private static Json libraryAlbums(Path home) {
+        synchronized (libraryLock) {
+            long at = now();
+            if (libraryAlbumsJson != null && libraryFresh(home, at)) {
+                return libraryAlbumsJson;
+            }
+            Json result = askLibrary(home, null, 0, 0, true);
+            rememberLibrary(home, at);
+            libraryAlbumsJson = result;
+            return result;
+        }
+    }
+
+    private static Json libraryItems(Path home, String album, int offset, int limit, boolean includeAlbums) {
+        synchronized (libraryLock) {
+            long at = now();
+            String key = home + "\0" + album + "\0" + offset + "\0" + limit;
+            Json page = libraryFresh(home, at) ? libraryPages.get(key) : null;
+            if (page == null) {
+                page = askLibrary(home, album, offset, limit, false);
+                stampThumbnails(page);
+                rememberLibrary(home, at);
+                libraryPages.put(key, page);
+            }
+            return present(page, home, includeAlbums);
+        }
+    }
+
+    private static Json askLibrary(Path home, String album, int offset, int limit, boolean albums) {
+        Library current = library;
+        if (current == null) {
+            throw new FileFailure("系统图库暂时读不出来。");
+        }
+        try {
+            Json result = albums ? current.albums(home) : current.items(home, album, offset, limit);
+            if (result == null) {
+                throw new FileFailure("系统图库暂时读不出来。");
+            }
+            return result;
+        } catch (FileFailure error) {
+            throw error;
+        } catch (RuntimeException error) {
+            throw new FileFailure(CallFailure.text(error));
+        }
+    }
+
+    private static boolean libraryFresh(Path home, long at) {
+        return home.toString().equals(libraryHome) && at >= libraryAt && at - libraryAt < SNAPSHOT_MS;
+    }
+
+    private static void rememberLibrary(Path home, long at) {
+        String id = home.toString();
+        if (!id.equals(libraryHome)) {
+            libraryPages.clear();
+            libraryAlbumsJson = null;
+        }
+        libraryHome = id;
+        libraryAt = at;
+    }
+
+    private static void stampThumbnails(Json page) {
+        Json items = page.get("items");
+        if (items == null || !items.isArray()) {
+            return;
+        }
+        for (Json row : items.array()) {
+            if (!row.isObject() || row.get("thumbnail") != null) {
+                continue;
+            }
+            Json path = row.get("path");
+            if (path == null || !path.isString()) {
+                continue;
+            }
+            row.put("thumbnail", pageThumbnail(Path.of(path.string())));
+        }
+    }
+
+    private static Json present(Json page, Path home, boolean includeAlbums) {
+        Json copy = Json.obj();
+        for (String key : page.keys()) {
+            if (!"albums".equals(key)) {
+                copy.put(key, page.get(key));
+            }
+        }
+        if (includeAlbums) {
+            Json albums = libraryAlbums(home).get("albums");
+            if (albums != null) {
+                copy.put("albums", albums);
+            }
+        }
+        return copy;
     }
 
     static long now() {
@@ -401,7 +521,7 @@ final class MediaLibrary {
         out[offset + 3] = (byte) (value & 0xff);
     }
 
-    private static String leaf(String relative) {
+    static String albumLeaf(String relative) {
         int slash = relative.lastIndexOf('/');
         String name = slash < 0 ? relative : relative.substring(slash + 1);
         if ("Camera".equals(name)) {

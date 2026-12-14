@@ -271,15 +271,18 @@ final class LinkReceiptTest {
                 throw new LinkReceipts.NotApplied();
             });
             LinkReceipts.Receipt skipped = awaitState(store, id(62), id(63), "failed");
-            if (skipped.applied || skipped.resultKept) {
+            String skippedText = skipped.body == null ? "" : new String(skipped.body, java.nio.charset.StandardCharsets.UTF_8);
+            if (skipped.applied || !skipped.resultKept || !skippedText.contains("没有执行") || skippedText.contains("\"failed\"")) {
                 throw new AssertionError("not applied");
             }
             store.submit(id(64), id(65), "clipboard.set", "started".getBytes(), () -> {
                 throw new IllegalStateException("started");
             });
             LinkReceipts.Receipt started = awaitState(store, id(64), id(65), "failed");
-            if (!started.applied || started.resultKept) {
-                throw new AssertionError("started");
+            String startedText = started.body == null ? "" : new String(started.body, java.nio.charset.StandardCharsets.UTF_8);
+            if (!started.applied || !started.resultKept || !startedText.contains("没有完成") || !startedText.contains("started")
+                    || startedText.contains("\"error\":\"failed\"")) {
+                throw new AssertionError("started " + startedText);
             }
         }
     }

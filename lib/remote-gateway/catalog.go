@@ -534,12 +534,88 @@ func rawCall(ctx context.Context, op, method string, params []byte, call func(co
 		return nil, rpcErrorBody(nil, -32001, "无法连接手机"), 502
 	}
 	if state != "complete" {
-		return nil, rpcErrorBody(nil, -32001, state), httpOK
+		return nil, rpcErrorBody(nil, -32001, callFailureMessage(state, result)), httpOK
 	}
 	if len(result) == 0 || !json.Valid(result) {
 		result = []byte("{}")
 	}
 	return result, nil, httpOK
+}
+
+// callFailureMessage is the sentence a page can show. A bare protocol word such as
+// "failed", and any English detail, stay off that sentence.
+func callFailureMessage(state string, result []byte) string {
+	if text := spokenFailure(result); text != "" {
+		return text
+	}
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "expired":
+		return "这次已经过期。"
+	case "canceled", "cancelled":
+		return "这次已经取消。"
+	case "unknown":
+		return "这次没有查到结果。"
+	case "running", "queued":
+		return "这次还没有完成。"
+	default:
+		return "这次没有完成。"
+	}
+}
+
+func spokenFailure(result []byte) string {
+	text := strings.TrimSpace(failureText(result))
+	if text == "" || protocolWord(text) || !hasNonASCII(text) {
+		return ""
+	}
+	return text
+}
+
+func failureText(result []byte) string {
+	if len(result) == 0 || !json.Valid(result) {
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal(result, &payload) != nil {
+		return ""
+	}
+	if errorText, ok := payload["error"].(string); ok {
+		return strings.TrimSpace(errorText)
+	}
+	content, _ := payload["content"].([]any)
+	for _, item := range content {
+		row, _ := item.(map[string]any)
+		if row == nil || row["type"] != "text" {
+			continue
+		}
+		text, _ := row["text"].(string)
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		if nested := failureText([]byte(text)); nested != "" {
+			return nested
+		}
+		return text
+	}
+	return ""
+}
+
+func protocolWord(text string) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "failed", "failure", "error", "expired", "unknown", "canceled", "cancelled", "running", "queued":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasNonASCII(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
 }
 
 func completeCall(ctx context.Context, id json.RawMessage, op, method string, params []byte, call func(context.Context, string, string, []byte) (string, []byte, error)) ([]byte, int) {

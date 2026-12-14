@@ -743,8 +743,8 @@ public final class LocalLink {
                 dev.phonestation.SharePull.execute(() -> answerShare(chosen, op, args));
                 return;
             }
-            if ("media.items".equals(method)) {
-                // Return to the read loop. Generation runs on media-page and does not hold the file lock.
+            if ("media.items".equals(method) || "media.albums".equals(method)) {
+                // Return to the read loop. The page thread reads MediaStore and does not hold the file lock.
                 byte[] args = params;
                 String op = msg.op;
                 dev.phonestation.MediaPages.execute(() -> {
@@ -753,7 +753,7 @@ public final class LocalLink {
                         writeMessage(Msg.result(op, "complete", body));
                     } catch (Exception error) {
                         try {
-                            writeMessage(Msg.result(op, "failed", new byte[0]));
+                            writeMessage(Msg.result(op, "failed", dev.phonestation.CallFailure.body(error)));
                         } catch (Exception ignored) {
                             ended = true;
                         }

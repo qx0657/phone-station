@@ -56,8 +56,7 @@ final class LinkTools {
             }
             return McpProtocol.invokeLink(tool, params, files, host);
         } catch (Exception error) {
-            String message = error.getMessage();
-            return failed(message == null || message.isEmpty() ? "没有这个方法" : message);
+            return failed(new String(CallFailure.body(error), StandardCharsets.UTF_8));
         }
     }
 
