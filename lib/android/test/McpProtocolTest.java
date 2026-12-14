@@ -90,6 +90,8 @@ final class McpProtocolTest {
                 && linkInner.get("error").string().contains("版本无效"), "link batch version");
         legacyGalleryFreeze(files, listResult);
         galleryChannels(files);
+        byte[] tooLarge = MediaPages.resultTooLarge();
+        expect(tooLarge.length < 512 && new String(tooLarge, java.nio.charset.StandardCharsets.UTF_8).contains("RESULT_TOO_LARGE"), "result too large stays small");
         Files.deleteIfExists(home.resolve("g07.txt"));
         Files.delete(home);
         System.out.println("McpProtocolTest ok");

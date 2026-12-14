@@ -14,11 +14,17 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.nio.charset.StandardCharsets;
 
 /** One page thread, eight queued reads, and one deadline per accepted read. */
 public final class MediaPages {
     private static final AtomicReference<Thread> WORKER = new AtomicReference<>();
+    private static final AtomicLong CLOCK_OFFSET = new AtomicLong();
+    private static final CopyOnWriteArrayList<PageBudget> ACTIVE = new CopyOnWriteArrayList<>();
+    static final long LINK_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(45);
     private static final ThreadLocal<PageBudget> BOUND = new ThreadLocal<>();
     private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(8),
@@ -43,8 +49,132 @@ public final class MediaPages {
 
     private MediaPages() {}
 
+    /** In-process queue probe. The link uses {@link #submit}. */
     public static void execute(Runnable job) {
         EXECUTOR.execute(job);
+    }
+
+    /**
+     * Queue one gallery read and return to the caller. Busy, timeout, cancellation, and a gallery
+     * fault are already encoded tool errors. Only an unexpected failure is reported through {@code failed}.
+     * The returned cancel is idempotent and does not send a second result.
+     */
+    public static Runnable submit(Callable<byte[]> work, Consumer<byte[]> complete, Consumer<Exception> failed) {
+        if (work == null || complete == null || failed == null) {
+            throw new IllegalArgumentException("submit");
+        }
+        AtomicBoolean settled = new AtomicBoolean();
+        PageBudget budget = new PageBudget(now() + LINK_BUDGET_NANOS);
+        FutureTask<byte[]> task = new FutureTask<>(() -> {
+            Thread.interrupted();
+            BOUND.set(budget);
+            try {
+                budget.check();
+                byte[] value = work.call();
+                settle(budget);
+                finishSubmit(settled, complete, value);
+                return value;
+            } catch (GalleryContract.Fault fault) {
+                finishSubmit(settled, complete, galleryError(fault.code));
+                return null;
+            } catch (Exception error) {
+                finishFailed(settled, failed, error);
+                return null;
+            } finally {
+                BOUND.remove();
+                Thread.interrupted();
+                ACTIVE.remove(budget);
+            }
+        });
+        ACTIVE.add(budget);
+        try {
+            EXECUTOR.execute(task);
+        } catch (RejectedExecutionException rejected) {
+            ACTIVE.remove(budget);
+            finishSubmit(settled, complete, galleryError(GalleryContract.Code.BUSY));
+            return () -> { };
+        }
+        long delay = Math.max(0L, budget.deadlineNanos() - System.nanoTime());
+        ScheduledFuture<?> timer = CLOCK.schedule(() -> budget.due(), delay, TimeUnit.NANOSECONDS);
+        budget.onDue = () -> {
+            timer.cancel(false);
+            if (!settled.compareAndSet(false, true)) {
+                return;
+            }
+            budget.expire(task);
+            ACTIVE.remove(budget);
+            try {
+                complete.accept(galleryError(GalleryContract.Code.TIMEOUT));
+            } catch (RuntimeException ignored) {
+                // The connection is already gone.
+            }
+        };
+        return () -> {
+            if (!settled.compareAndSet(false, true)) {
+                return;
+            }
+            timer.cancel(false);
+            budget.cancel(task);
+            ACTIVE.remove(budget);
+            try {
+                complete.accept(galleryError(GalleryContract.Code.CANCELLED));
+            } catch (RuntimeException ignored) {
+                // A second cancel does not send another result.
+            }
+        };
+    }
+
+    /** Moves the link deadline clock. Pending reads whose 45 second budget is due end once. */
+    static void advance(long nanos) {
+        if (nanos < 0) {
+            throw new IllegalArgumentException("clock");
+        }
+        CLOCK_OFFSET.addAndGet(nanos);
+        for (PageBudget budget : ACTIVE) {
+            Runnable due = budget.onDue;
+            if (due != null && now() >= budget.deadlineNanos()) {
+                CLOCK.execute(due);
+            }
+        }
+    }
+
+    static void resetClock() {
+        CLOCK_OFFSET.set(0);
+    }
+
+    /** Small tool error used when a finished frame is larger than the link allows. */
+    public static byte[] resultTooLarge() {
+        return galleryError(GalleryContract.Code.RESULT_TOO_LARGE);
+    }
+
+    private static long now() {
+        return System.nanoTime() + CLOCK_OFFSET.get();
+    }
+
+    private static byte[] galleryError(GalleryContract.Code code) {
+        return McpProtocol.toolError(new GalleryContract.Fault(code)).emit().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void finishSubmit(AtomicBoolean settled, Consumer<byte[]> complete, byte[] body) {
+        if (!settled.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            complete.accept(body);
+        } catch (RuntimeException ignored) {
+            // One result was already chosen.
+        }
+    }
+
+    private static void finishFailed(AtomicBoolean settled, Consumer<Exception> failed, Exception error) {
+        if (!settled.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            failed.accept(error);
+        } catch (RuntimeException ignored) {
+            // The connection records the failure once.
+        }
     }
 
     static boolean onWorker() {
@@ -176,7 +306,15 @@ public final class MediaPages {
         private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
         private final AtomicBoolean delivered = new AtomicBoolean();
         volatile boolean abandoned;
+        volatile Runnable onDue;
         int claims;
+
+        void due() {
+            Runnable run = onDue;
+            if (run != null) {
+                run.run();
+            }
+        }
 
         PageBudget(long deadlineNanos) {
             this.deadlineNanos = deadlineNanos;
