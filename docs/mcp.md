@@ -1,6 +1,6 @@
 # 手机工位 MCP
 
-当前调用走统一链路 `/v2/link`。已安装手机上的 `127.0.0.1:8765/mcp` 返回 404。电脑仍访问本机网关 `127.0.0.1:18765/mcp`，adb 转发使用 `18766`。源码里的主令牌 `tools/list` 现为 38 个没有 `station_` 前缀的名称，其中包括 `apps_open`、`apps_force_stop` 和 `apps_clear`。正在运行的网关要等这次 Mac 应用安装后才列出新增的三项。`activity_list` 和 `camera_sources` 按只读登记。`camera_snapshot` 会写回执，不放进可重放的只读集合。手机包还没换，照片、应用、活动记录、摄像头、回收站和存储清理在手机上还不能执行。
+当前调用走统一链路 `/v2/link`。已安装手机上的 `127.0.0.1:8765/mcp` 返回 404。电脑仍访问本机网关 `127.0.0.1:18765/mcp`，adb 转发使用 `18766`。源码里的主令牌 `tools/list` 现为 39 个没有 `station_` 前缀的名称，其中包括 `apps_open`、`apps_force_stop`、`apps_clear` 和 `storage_batch`。正在运行的网关要等这次 Mac 应用安装后才列出新增的三项。`activity_list` 和 `camera_sources` 按只读登记。`camera_snapshot` 会写回执，不放进可重放的只读集合。手机包还没换，照片、应用、活动记录、摄像头、回收站和存储清理在手机上还不能执行。
 
 2026-10-18 把当时的完整服务说明转入 [history/mcp-service.md](history/mcp-service.md)。中继 5 合约、控制长连接和独立屏幕 WSS 分别在 [history/relay-contract.md](history/relay-contract.md)、[history/remote-control.md](history/remote-control.md)、[history/remote-screen.md](history/remote-screen.md)。当前协议见 [link-v2.md](link-v2.md)。下面只留仍在使用的入口和边界。
 

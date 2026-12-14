@@ -178,8 +178,12 @@ final class McpProtocol {
         }
         if (!catalogGate) {
             if (host != null) { host.authorize(tool); }
-            Json result = runDispatch(tool, args, files, host);
-            return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
+            try {
+                Json result = runDispatch(tool, args, files, host);
+                return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
+            } catch (StorageClean.BatchFault error) {
+                return batchError(error).emit().getBytes(StandardCharsets.UTF_8);
+            }
         }
         Json params = Json.obj().put("name", tool).put("arguments", args);
         Json result = runCall(tool, params, files, host);
@@ -258,6 +262,8 @@ final class McpProtocol {
             if ("device_status".equals(requested)) { return toolOk(deviceStatus(args, files, host)); }
             if ("device_list".equals(requested)) { return toolOk(deviceList(args, files, host)); }
             return toolOk(dispatch(name, args, files, host));
+        } catch (StorageClean.BatchFault error) {
+            return batchError(error);
         } catch (FileFailure error) {
             return toolError(error.getMessage());
         } catch (IllegalArgumentException error) {
@@ -427,6 +433,9 @@ final class McpProtocol {
         if ("station_storage_clean".equals(name)) {
             return files.storageClean(optional(args, "action"), optional(args, "mode"),
                     boolOrFalse(args, "confirm"), stringList(args, "packages"), optional(args, "id"));
+        }
+        if ("station_storage_batch".equals(name)) {
+            return files.storageBatch(args);
         }
         if ("station_media_albums".equals(name)) {
             return files.mediaAlbums(boolOrFalse(args, "fresh"));
@@ -743,6 +752,19 @@ final class McpProtocol {
                         .put("confirm", bool("execute 时必须为 true。"))
                         .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
                         .put("id", text("status 要查的回执编号。")))));
+        tools.add(tool(
+                "station_storage_batch",
+                "按批次清理缓存。v 必须为 2。preview 只列出目标，execute 必须 confirm 为 true，status 按 batchId 查询。与清理缓存同一能力和确认限制。不能撤销，没有一键全清。",
+                false,
+                true,
+                schema(new String[0], Json.obj()
+                        .put("action", text("preview、execute 或 status。"))
+                        .put("v", integer("必须为 2。", 2, 2))
+                        .put("mode", text("standard 或 enhanced。"))
+                        .put("confirm", bool("execute 时必须为 true。"))
+                        .put("previewId", text("预览编号。"))
+                        .put("batchId", text("批次编号。"))
+                        .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。")))));
         tools.add(tool("station_media_albums",
                 "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
                 true, false, schema(new String[0], Json.obj().put("fresh", bool("为 true 时放弃图库快照再读。")))));
@@ -985,6 +1007,16 @@ final class McpProtocol {
     static Json toolError(String message) {
         return Json.obj()
                 .put("content", Json.arr().add(textContent(Json.obj().put("error", message).emit())))
+                .put("isError", true);
+    }
+
+    private static Json batchError(StorageClean.BatchFault error) {
+        Json inner = Json.obj().put("error", error.getMessage()).put("code", error.code);
+        if (error.batchId != null) {
+            inner.put("batchId", error.batchId);
+        }
+        return Json.obj()
+                .put("content", Json.arr().add(textContent(inner.emit())))
                 .put("isError", true);
     }
 

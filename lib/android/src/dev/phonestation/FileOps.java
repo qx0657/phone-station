@@ -154,6 +154,10 @@ final class FileOps {
         return StorageClean.call(action, mode, confirm, packages, id, ownCache);
     }
 
+    Json storageBatch(Json args) {
+        return StorageClean.batch(args, ownCache);
+    }
+
     Path home() {
         return policy.home;
     }

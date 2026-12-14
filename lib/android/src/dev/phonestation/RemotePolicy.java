@@ -19,6 +19,7 @@ final class RemotePolicy {
                 "station_file_append_bytes", "station_file_patch_bytes", "station_file_create_directory", "station_file_delete_directory",
                 "station_file_truncate_bytes", "station_file_move", "station_file_copy", "station_file_delete",
                 "station_trash_put", "station_trash_restore", "station_trash_purge", "station_storage_clean",
+                "station_storage_batch",
                 "station_media_delete", "station_camera_snapshot");
         add("personal", "station_clipboard_get", "station_clipboard_set", "station_clipboard_state", "station_clipboard_configure",
                 "station_clipboard_exchange", "station_notification_poll", "station_notification_icon", "station_notification_configure");

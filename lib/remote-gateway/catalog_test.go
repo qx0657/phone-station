@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func TestCatalogToolsListIsLocal(t *testing.T) {
 		"device_list", "device_status", "files_list", "files_stat", "files_read", "files_write",
 		"files_edit", "files_manage", "files_grep", "files_transfer",
 		"trash_list", "trash_put", "trash_restore", "trash_purge",
-		"storage_scan", "storage_clean",
+		"storage_scan", "storage_clean", "storage_batch",
 		"media_albums", "media_items", "media_thumbnail", "media_delete",
 		"apps_list", "apps_pin_group", "apps_uninstall", "apps_set_enabled",
 		"apps_open", "apps_force_stop", "apps_clear",
@@ -144,7 +145,8 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 		{"trash_restore", `{"id":"0123456789abcdef0123456789abcdef"}`, "trash.restore", `"id"`},
 		{"trash_purge", `{"id":"0123456789abcdef0123456789abcdef","confirm":true}`, "trash.purge", `"confirm":true`},
 		{"storage_scan", `{}`, "storage.scan", ""},
-		{"storage_clean", `{"action":"preview","mode":"standard"}`, "storage.clean", `"mode":"standard"`},
+		{"storage_clean", `{"action":"preview","mode":"standard"}`, "storage.clean", `"action":"preview"`},
+		{"storage_batch", `{"action":"execute","v":2,"mode":"enhanced","confirm":true,"previewId":"11111111111111111111111111111111","batchId":"22222222222222222222222222222222","packages":["example.first"]}`, "storage.batch", `"batchId":"22222222222222222222222222222222"`},
 		{"media_albums", `{}`, "media.albums", ""},
 		{"media_albums", `{"fresh":true}`, "media.albums", `"fresh":true`},
 		{"media_items", `{"album":"all"}`, "media.items", `"album":"all"`},
@@ -194,6 +196,50 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 	}
 	if method, ok := linkMethodName("station_torch"); !ok || method != "torch.call" {
 		t.Fatal(method, ok)
+	}
+}
+
+func TestStorageBatchKeepsBatchFields(t *testing.T) {
+	raw := `{"action":"execute","v":2,"mode":"enhanced","confirm":true,"previewId":"11111111111111111111111111111111","batchId":"22222222222222222222222222222222","packages":["example.first","example.second"]}`
+	routed, err := rewriteAICall("storage_batch", json.RawMessage(raw))
+	if err != nil || routed.method != "storage.batch" {
+		t.Fatal(routed.method, err)
+	}
+	var params map[string]any
+	if json.Unmarshal(routed.params, &params) != nil {
+		t.Fatal(string(routed.params))
+	}
+	for _, key := range []string{"action", "v", "mode", "confirm", "previewId", "batchId", "packages"} {
+		if params[key] == nil {
+			t.Fatal("missing", key, string(routed.params))
+		}
+	}
+	if params["action"] != "execute" || params["batchId"] != "22222222222222222222222222222222" {
+		t.Fatal(string(routed.params))
+	}
+}
+
+func TestRejectedStorageBatchDoesNotExecuteClean(t *testing.T) {
+	var calls []string
+	params := json.RawMessage(`{"name":"storage_batch","arguments":{"action":"preview","v":2,"mode":"enhanced"}}`)
+	_, _, ok := answerAI(context.Background(), json.RawMessage(`"batch"`), params, func(ctx context.Context, op, method string, args []byte) (string, []byte, error) {
+		calls = append(calls, method+" "+string(args))
+		return "", nil, errors.New("拒绝")
+	})
+	if !ok {
+		t.Fatal("not answered")
+	}
+	executes := 0
+	for _, call := range calls {
+		if strings.Contains(call, `"action":"execute"`) || strings.Contains(call, "storage.clean") {
+			executes++
+		}
+		if !strings.Contains(call, "storage.batch") || !strings.Contains(call, `"action":"preview"`) {
+			t.Fatal(call)
+		}
+	}
+	if executes != 0 || len(calls) != 1 {
+		t.Fatal(calls)
 	}
 }
 

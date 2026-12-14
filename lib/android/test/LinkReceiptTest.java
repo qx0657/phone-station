@@ -251,6 +251,13 @@ final class LinkReceiptTest {
         try (LinkReceipts store = new LinkReceipts(root, new Manual())) {
             String mac = id(60);
             String op = id(61);
+            String exactMac = id(180);
+            String exactOp = id(181);
+            store.submit(exactMac, exactOp, "clipboard.set", "exact".getBytes(), () -> new byte[LinkReceipts.BODY_LIMIT]);
+            LinkReceipts.Receipt exact = awaitState(store, exactMac, exactOp, "complete");
+            if (exact.body == null || exact.body.length != LinkReceipts.BODY_LIMIT || !exact.resultKept || !exact.applied) {
+                throw new AssertionError("exact limit");
+            }
             store.submit(mac, op, "clipboard.set", "over".getBytes(), () -> new byte[LinkReceipts.BODY_LIMIT + 1]);
             LinkReceipts.Receipt receipt = awaitState(store, mac, op, "complete");
             if (receipt.body == null || receipt.body.length != LinkReceipts.BODY_LIMIT + 1 || receipt.resultKept || !receipt.applied) {

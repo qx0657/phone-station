@@ -121,6 +121,14 @@ func aiTools() []catalogTool {
 			field("confirm", "boolean", "Must be true for execute."),
 			field("packages", "array", "Package names from the preview."),
 			field("id", "string", "Receipt id for status."))),
+		aiTool("storage_batch", "Preview, execute, or read one cache-clean batch. Same capability and confirmation rule as storage_clean. Cleanup cannot be undone.", false, true, schema(nil,
+			field("action", "string", "preview, execute, or status."),
+			field("v", "integer", "Must be 2."),
+			field("mode", "string", "standard or enhanced."),
+			field("confirm", "boolean", "Must be true for execute."),
+			field("previewId", "string", "Preview id."),
+			field("batchId", "string", "Batch id."),
+			field("packages", "array", "Package names from the preview."))),
 		aiTool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false, schema(nil,
 			field("fresh", "boolean", "True drops the saved snapshot and reads again."))),
 		aiTool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails.", true, false, schema(nil,
@@ -311,7 +319,11 @@ func rewriteAICall(name string, raw json.RawMessage) (aiRoute, error) {
 	case "storage_scan":
 		return aiRoute{method: "storage.scan", params: mustArgs(args)}, nil
 	case "storage_clean":
+		restoreAction(args, action)
 		return aiRoute{method: "storage.clean", params: mustArgs(args)}, nil
+	case "storage_batch":
+		restoreAction(args, action)
+		return aiRoute{method: "storage.batch", params: mustArgs(args)}, nil
 	case "media_albums":
 		return aiRoute{method: "media.albums", params: mustArgs(args)}, nil
 	case "media_items":
@@ -420,6 +432,17 @@ func copyArg(args map[string]json.RawMessage, from, to string) {
 		return
 	}
 	args[to] = append(json.RawMessage(nil), raw...)
+}
+
+func restoreAction(args map[string]json.RawMessage, action string) {
+	if action == "" {
+		return
+	}
+	quoted, err := json.Marshal(action)
+	if err != nil {
+		return
+	}
+	args["action"] = quoted
 }
 
 func mustArgs(args map[string]json.RawMessage) []byte {

@@ -15,6 +15,9 @@ final class LinkTools {
                 throw new IllegalStateException(tool);
             }
         }
+        if (!"station_storage_batch".equals(TOOLS.get("storage.batch"))) {
+            throw new IllegalStateException("storage.batch");
+        }
     }
 
     private LinkTools() {}

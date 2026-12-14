@@ -347,3 +347,13 @@ func TestExpiredQueuedLinkCallDoesNotTouchSession(t *testing.T) {
 		t.Fatal("cancelled queue entry changed session", err)
 	}
 }
+
+func TestStorageBatchLinkOpIgnoresBatchId(t *testing.T) {
+	const batch = "22222222222222222222222222222222"
+	params := []byte(`{"name":"storage_batch","arguments":{"action":"status","v":2,"batchId":"` + batch + `"}}`)
+	first := linkOperation("tools/call", params)
+	second := linkOperation("tools/call", params)
+	if first == second || first == batch || second == batch || len(first) != 32 || len(second) != 32 {
+		t.Fatal(first, second)
+	}
+}

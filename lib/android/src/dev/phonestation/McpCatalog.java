@@ -36,6 +36,15 @@ final class McpCatalog {
                 schema(new String[] {}, props())));
         tools.add(tool("storage_clean", "Preview or clear app cache only. Standard mode clears this app. Enhanced mode uses Shizuku for other apps. Cache cleanup cannot be undone.", false, true,
                 schema(new String[] {}, props().put("action", text("preview, execute, or status.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true for execute.")).put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")).put("id", text("Receipt id for status.")))));
+        tools.add(tool("storage_batch", "Preview, execute, or read one cache-clean batch. Same capability and confirmation rule as storage_clean. Cleanup cannot be undone.", false, true,
+                schema(new String[] {}, props()
+                        .put("action", text("preview, execute, or status."))
+                        .put("v", integer("Must be 2."))
+                        .put("mode", text("standard or enhanced."))
+                        .put("confirm", bool("Must be true for execute."))
+                        .put("previewId", text("Preview id."))
+                        .put("batchId", text("Batch id."))
+                        .put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")))));
         tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false,
                 schema(new String[] {}, props().put("fresh", bool("True drops the saved snapshot and reads again.")))));
         tools.add(tool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails.", true, false,
@@ -103,6 +112,7 @@ final class McpCatalog {
             case "trash_purge": return "station_trash_purge";
             case "storage_scan": return "station_storage_scan";
             case "storage_clean": return "station_storage_clean";
+            case "storage_batch": return "station_storage_batch";
             case "media_albums": return "station_media_albums";
             case "media_items": return "station_media_items";
             case "media_thumbnail": return "station_media_thumbnail";
@@ -164,6 +174,7 @@ final class McpCatalog {
             case "trash_purge": return "station_trash_purge";
             case "storage_scan": return "station_storage_scan";
             case "storage_clean": return "station_storage_clean";
+            case "storage_batch": return "station_storage_batch";
             case "media_albums": return "station_media_albums";
             case "media_items": return "station_media_items";
             case "media_thumbnail": return "station_media_thumbnail";

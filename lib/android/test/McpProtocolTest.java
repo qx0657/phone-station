@@ -45,7 +45,7 @@ final class McpProtocolTest {
         expect("complete".equals(listResult.get("resultType").string()));
         expect(listResult.get("ttlMs").longValue() == 300000);
         expect("private".equals(listResult.get("cacheScope").string()));
-        expect(listResult.get("tools").array().size() == 38);
+        expect(listResult.get("tools").array().size() == 39);
         for (Json tool : listResult.get("tools").array()) {
             String name = tool.get("name").string();
             expect(!name.startsWith("station_"));
@@ -74,6 +74,20 @@ final class McpProtocolTest {
         expect(java.util.Arrays.equals(albums, OperationEnvelope.admit("media.albums", albums)));
         expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", new byte[0]), java.nio.charset.StandardCharsets.UTF_8)));
         expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)), java.nio.charset.StandardCharsets.UTF_8)));
+        byte[] badBatch = McpProtocol.invokeTool("storage_batch",
+                "{\"action\":\"preview\",\"v\":2,\"mode\":\"standard\",\"extra\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                files, null);
+        Json badEnvelope = Json.parse(new String(badBatch, java.nio.charset.StandardCharsets.UTF_8));
+        expect(badEnvelope.get("isError").boolValue(), "batch error flag");
+        Json badInner = Json.parse(badEnvelope.get("content").array().get(0).get("text").string());
+        expect("invalid".equals(badInner.get("code").string()) && badInner.get("error").string().contains("请求字段无效"), "batch invalid shape");
+        byte[] linkBad = LinkTools.exec("storage.batch",
+                "{\"action\":\"preview\",\"v\":1,\"mode\":\"standard\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                files, null, "test");
+        Json linkEnvelope = Json.parse(new String(linkBad, java.nio.charset.StandardCharsets.UTF_8));
+        Json linkInner = Json.parse(linkEnvelope.get("content").array().get(0).get("text").string());
+        expect(linkEnvelope.get("isError").boolValue() && "invalid".equals(linkInner.get("code").string())
+                && linkInner.get("error").string().contains("版本无效"), "link batch version");
         legacyGalleryFreeze(files, listResult);
         Files.delete(home);
         System.out.println("McpProtocolTest ok");
