@@ -253,6 +253,12 @@ def scopes_for_paths(paths):
         path = str(raw).replace("\\", "/").lstrip("./")
         if not path:
             continue
+        if path in {
+            "lib/android/testdata/operation-contract.json",
+            "lib/test_operation_contract.py",
+        }:
+            selected |= {"python", "java", "go", "mac"}
+            continue
         if path in {"lib/check.py", "scripts/check.sh", ".github/workflows/check.yml", "lib/doc_links.py"}:
             return set(ALL_SCOPES)
         if path.startswith("app/i18n/"):
@@ -449,7 +455,7 @@ def main():
 
         # Wave 1: run Go, Python, Java, C driver, and Swift small test builds/runs in parallel.
         gateway = work / "phone-relay-gateway"
-        base_env = dict(os.environ, PHONE_STATION_TEST_GATEWAY=str(gateway))
+        base_env = dict(os.environ, PHONE_STATION_TEST_GATEWAY=str(gateway), PHONE_TEST_ROOT=str(ROOT))
         go_futures = []
         py_futures = []
         java_futures = []

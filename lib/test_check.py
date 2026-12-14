@@ -21,6 +21,14 @@ class CheckScopeTest(unittest.TestCase):
         self.assertEqual(check.scopes_for_paths(["app/i18n/en.json"]), {"python", "java", "mac"})
         self.assertEqual(check.scopes_for_paths(["scripts/mcp.sh"]), {"docs", "python"})
         self.assertEqual(check.scopes_for_paths(["scripts/build-mac-app.sh"]), {"docs", "python", "mac"})
+        self.assertEqual(
+            check.scopes_for_paths(["lib/android/testdata/operation-contract.json"]),
+            {"python", "java", "go", "mac"},
+        )
+        self.assertEqual(
+            check.scopes_for_paths(["lib/test_operation_contract.py"]),
+            {"python", "java", "go", "mac"},
+        )
         self.assertEqual(check.scopes_for_paths(["lib/check.py"]), set(check.ALL_SCOPES))
         self.assertEqual(check.scopes_for_paths(["unknown-root-file.txt"]), set(check.ALL_SCOPES))
 
