@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -43,6 +44,40 @@ func TestLocalCallRoundTrip(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("respond")
+	}
+}
+
+func TestCallAlreadyDoneDoesNotSend(t *testing.T) {
+	phone, mac := newPair(t)
+	listener := listenPair(t, phone, mac)
+	defer listener.Close()
+	accepted := acceptAsync(listener)
+	session, err := DialLocal(listener.Addr(), mac.identity, phone.peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	remote := awaitSession(t, accepted)
+	defer remote.Close()
+	var calls atomic.Int32
+	go func() {
+		_ = remote.Respond(func(string, string, []byte) (string, []byte) {
+			calls.Add(1)
+			return "failed", nil
+		})
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := session.Call(ctx, "0123456789abcdef0123456789abcdef", "file.pull", []byte(`{"path":"/storage/emulated/0/DCIM/wide.jpg"}`)); err == nil {
+		t.Fatal("cancelled call returned a result")
+	}
+	live, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if _, _, err := session.Call(live, "fedcba9876543210fedcba9876543210", "file.peer", []byte(`{"path":"/storage/emulated/0/DCIM/wide.jpg"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("phone handled %d calls", got)
 	}
 }
 

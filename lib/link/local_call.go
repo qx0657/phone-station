@@ -35,6 +35,9 @@ func (s *LocalSession) Call(ctx context.Context, op, method string, params []byt
 	if s.Ended() {
 		return "", nil, errors.New("ended")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	payload, err := json.Marshal(wireMsg{Type: "call", Op: op, Method: method, Params: base64.StdEncoding.EncodeToString(params)})
 	if err != nil {
 		return "", nil, err
@@ -52,7 +55,14 @@ func (s *LocalSession) Call(ctx context.Context, op, method string, params []byt
 	}
 	_ = s.io.c.SetReadDeadline(time.Time{})
 	s.startInbox()
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	wait := s.waitResult(op)
+	if err := ctx.Err(); err != nil {
+		s.cancelWait(op, wait)
+		return "", nil, err
+	}
 	if err := s.Send(payload); err != nil {
 		s.cancelWait(op, wait)
 		return "", nil, err
