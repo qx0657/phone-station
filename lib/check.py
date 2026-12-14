@@ -69,6 +69,8 @@ MAC_TESTS = {
     "OperationEnvelope": ["OperationContract", "ClipboardProtocol"],
     "CleanProtocol": ["OperationContract", "ClipboardProtocol", "CleanProtocol", "CleanSession"],
     "InstallCoordinator": ["OperationContract", "ClipboardProtocol", "FileShare", "InstallVerdict", "InstallCoordinator"],
+    # OperationContract supplies FailureLayer, which ClipboardProtocol already uses.
+    "GalleryProtocol": ["OperationContract", "GalleryProtocol", "FileShare", "ClipboardProtocol"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
