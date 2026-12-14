@@ -67,6 +67,8 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/FilePolicy.java" \
   "$here/src/dev/phonestation/Json.java" \
   "$here/src/dev/phonestation/OperationEnvelope.java" \
+  "$here/src/dev/phonestation/GalleryContract.java" \
+  "$here/src/dev/phonestation/GalleryIndex.java" \
   "$here/src/dev/phonestation/StationPlaces.java" \
   "$here/src/dev/phonestation/StayAwake.java" \
   "$here/src/dev/phonestation/FileTypes.java" \
@@ -191,6 +193,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/CleanBatchTest.java" \
   "$here/test/CleanStoreTest.java" \
   "$here/test/MediaLibraryTest.java" \
+  "$here/test/GalleryIndexTest.java" \
   "$here/test/AppGuardTest.java" \
   "$here/test/AppFolderLayoutTest.java" \
   "$here/test/AppFolderLinkTest.java" \
@@ -263,6 +266,7 @@ java -cp "$work/policy" dev.phonestation.StorageScanTest
 java -cp "$work/policy" dev.phonestation.CleanBatchTest
 java -cp "$work/policy" dev.phonestation.CleanStoreTest
 java -cp "$work/policy" dev.phonestation.MediaLibraryTest
+java -cp "$work/policy" dev.phonestation.GalleryIndexTest
 java -cp "$work/policy" dev.phonestation.AppGuardTest
 java -cp "$work/policy" dev.phonestation.AppFolderLayoutTest
 java -cp "$work/policy" dev.phonestation.AppFolderLinkTest
