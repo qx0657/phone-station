@@ -214,6 +214,10 @@ final class Station: ObservableObject {
         bindPage()
         phoneVolume.attach(self)
         transfers.onFinished = { [weak self] item in self?.placeUploaded(item) }
+        transfers.routeFor = { [weak self] owner in
+            guard let self, self.operations.currentOwner == owner else { return nil }
+            return TransferRoute(owner: owner, endpoint: self.mcp.endpoint, token: self.mcp.token)
+        }
     }
 
     func startLocalEvents() { localEvents.start() }
@@ -337,10 +341,10 @@ final class Station: ObservableObject {
     var torchOn: Bool { link.serial != nil || torch.isBeating ? torch.torchOn : remoteControls.torchOn }
 
     @discardableResult
-    func acceptDroppedFile(_ url: URL) -> UUID? {
+    func acceptDroppedFile(_ url: URL, purpose: TransferPurpose = .place) -> UUID? {
         let name = url.lastPathComponent
         guard let dest = FileShare.phoneDownload(name) else { return nil }
-        guard mcp.requestAvailable else {
+        guard mcp.requestAvailable, let owner = operations.currentOwner else {
             feedback.notice = StationL10n.format("将保存到 {0}。文件还没有送上链路。", dest)
             return nil
         }
@@ -353,9 +357,7 @@ final class Station: ObservableObject {
             feedback.notice = StationL10n.text("当前传送通道仅支持可打印的 ASCII 文件名，且不能含双引号或反斜线。")
             return nil
         }
-        let endpoint = mcp.endpoint
-        let token = mcp.token
-        let id = transfers.enqueue(name: name, file: url, total: Int64(size), endpoint: endpoint, token: token)
+        let id = transfers.enqueue(name: name, file: url, total: Int64(size), owner: owner, purpose: purpose)
         feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", dest)
         return id
     }
@@ -466,7 +468,10 @@ final class Station: ObservableObject {
     }
 
     private func wire() {
-        operations.onRotated = { [weak self] in self?.objectWillChange.send() }
+        operations.onRotated = { [weak self] in
+            self?.objectWillChange.send()
+            self?.transfers.noteOwnerChanged()
+        }
         camera.allowed = { [weak self] in
             guard let self else { return false }
             return self.link.serial != nil && !self.isPhonePaused

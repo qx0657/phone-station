@@ -1088,7 +1088,7 @@ struct PhoneBrowser: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.message = StationL10n.text("发送到手机 Download/手机工位")
-        if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url) } }
+        if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url, purpose: .place) } }
     }
 
     private func download(_ entries: [PhoneEntry], openAfter: Bool = false) {

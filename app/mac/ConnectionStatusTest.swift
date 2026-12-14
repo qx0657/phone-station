@@ -241,7 +241,170 @@ struct ConnectionStatusTest {
         await findPhoneTest()
         await remoteControlsTest()
         sidebarContentSelectionTest()
+        await transferOwnershipTest()
         print("ConnectionStatusTest ok")
+    }
+
+    @MainActor
+    static func transferOwnershipTest() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("transfer-owner-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeFile(_ name: String) -> URL {
+            let url = root.appendingPathComponent(name)
+            try! Data("payload".utf8).write(to: url)
+            return url
+        }
+        let ownerA = OperationOwner(deviceID: "phone-a", generation: UUID())
+        let ownerB = OperationOwner(deviceID: "phone-b", generation: UUID())
+
+        final class Log {
+            var requests: [(host: String, token: String, name: String)] = []
+            var cancels = 0
+            var next = 1
+            var begins = 0
+            var ends = 0
+        }
+
+        func queue(current: OperationOwner, scope: Bool = true) -> (TransferQueue, Log) {
+            let log = Log()
+            let queue = TransferQueue()
+            var owner = current
+            queue.routeFor = { candidate in
+                guard candidate == owner else { return nil }
+                return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+            }
+            queue.beginScope = { _ in
+                log.begins += 1
+                return scope
+            }
+            queue.endScope = { _ in log.ends += 1 }
+            queue.uploader = { request, _ in
+                log.requests.append((request.url?.host ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "",
+                                     request.value(forHTTPHeaderField: "Phone-Station-Name") ?? ""))
+                log.next += 1
+                return log.next
+            }
+            queue.cancelUpload = { _ in log.cancels += 1 }
+            return (queue, log)
+        }
+
+        // The caller can record the transfer ID before the upload is scheduled.
+        let (early, earlyLog) = queue(current: ownerA)
+        let earlyFile = makeFile("early.txt")
+        let earlyID = early.enqueue(name: "early.txt", file: earlyFile, total: 7, owner: ownerA, purpose: .place, destination: "/storage/emulated/0/Download/手机工位/early.txt")
+        precondition(earlyLog.requests.isEmpty && early.items.first?.state == .queued, "id is registered before scheduling")
+        var placed: [TransferQueue.Item] = []
+        early.onFinished = { placed.append($0) }
+        await early.flush()
+        precondition(earlyLog.requests.count == 1 && earlyLog.requests[0].host == "phone-a.example")
+        precondition(earlyLog.requests[0].token == "Bearer tok-phone-a" && earlyLog.requests[0].name == "early.txt")
+        let earlyTask = early.items.first?.taskID
+        early.receive(task: earlyTask ?? -1, status: 204, error: nil)
+        precondition(placed.count == 1 && placed[0].state == .done && placed[0].id == earlyID)
+        precondition(placed[0].destination == "/storage/emulated/0/Download/手机工位/early.txt")
+        precondition(earlyLog.begins == 1 && earlyLog.ends == 1, "a held scope is released once")
+        early.receive(task: earlyTask ?? -1, status: 204, error: nil)
+        precondition(placed.count == 1 && earlyLog.ends == 1, "a late success does not finish twice")
+
+        // Two phones interleaved: the other phone's file is not sent to the current endpoint.
+        let (mixed, mixedLog) = queue(current: ownerA)
+        var mixedCurrent = ownerA
+        mixed.routeFor = { candidate in
+            guard candidate == mixedCurrent else { return nil }
+            return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+        }
+        var mixedFinished: [TransferQueue.Item] = []
+        mixed.onFinished = { mixedFinished.append($0) }
+        let firstA = mixed.enqueue(name: "a.txt", file: makeFile("a.txt"), total: 7, owner: ownerA, purpose: .place)
+        let firstB = mixed.enqueue(name: "b.txt", file: makeFile("b.txt"), total: 7, owner: ownerB, purpose: .place)
+        await mixed.flush()
+        precondition(mixedLog.requests.count == 1 && mixedLog.requests[0].host == "phone-a.example" && mixedLog.requests[0].name == "a.txt")
+        precondition(mixed.items.first { $0.id == firstB }?.state == .queued)
+        precondition(!mixedLog.requests.contains { $0.host == "phone-b.example" }, "wrong device receives nothing")
+        let staleTask = mixed.items.first { $0.id == firstA }?.taskID ?? -1
+        mixedCurrent = ownerB
+        mixed.noteOwnerChanged()
+        precondition(mixed.items.first { $0.id == firstA }?.state == .failed)
+        precondition(mixed.items.first { $0.id == firstB }?.state == .sending)
+        precondition(mixedLog.requests.count == 2 && mixedLog.requests[1].host == "phone-b.example" && mixedLog.requests[1].name == "b.txt")
+        mixed.receive(task: staleTask, status: 204, error: nil)
+        precondition(mixed.items.first { $0.id == firstA }?.state == .failed, "an old callback cannot complete after the switch")
+        precondition(mixedFinished.contains { $0.id == firstA && $0.state == .failed })
+        precondition(mixedLog.requests.filter { $0.host == "phone-a.example" }.count == 1, "the old phone is not used again")
+
+        // A failed name does not block the next file, and a refused name makes no request.
+        let (serial, serialLog) = queue(current: ownerA)
+        var serialFinished: [TransferQueue.Item] = []
+        serial.onFinished = { serialFinished.append($0) }
+        _ = serial.enqueue(name: "a\"b.txt", file: makeFile("quote.txt"), total: 7, owner: ownerA, purpose: .place)
+        _ = serial.enqueue(name: "next.txt", file: makeFile("next.txt"), total: 7, owner: ownerA, purpose: .place)
+        await serial.flush()
+        precondition(serialLog.requests.count == 1 && serialLog.requests[0].name == "next.txt")
+        precondition(serialFinished.contains { $0.name == "a\"b.txt" && $0.state == .failed })
+        precondition(serial.items.first { $0.name == "next.txt" }?.state == .sending)
+
+        // Cancel, then a late callback, releases the scope once and does not place the file.
+        let (cancelled, cancelLog) = queue(current: ownerA)
+        var cancelFinished: [TransferQueue.Item] = []
+        cancelled.onFinished = { cancelFinished.append($0) }
+        let cancelID = cancelled.enqueue(name: "cancel.txt", file: makeFile("cancel.txt"), total: 7, owner: ownerA, purpose: .place)
+        await cancelled.flush()
+        let cancelTask = cancelled.items.first { $0.id == cancelID }?.taskID ?? -1
+        cancelled.cancel(cancelID)
+        precondition(cancelFinished.count == 1 && cancelFinished[0].state == .cancelled)
+        precondition(cancelLog.begins == 1 && cancelLog.ends == 1 && cancelLog.cancels == 1)
+        cancelled.receive(task: cancelTask, status: 204, error: nil)
+        precondition(cancelFinished.count == 1 && cancelLog.ends == 1 && cancelled.items[0].state == .cancelled)
+
+        // Retry keeps the same target, uses a new attempt, and ignores the old task.
+        let (again, againLog) = queue(current: ownerA)
+        var againCurrent = ownerA
+        again.routeFor = { candidate in
+            guard candidate == againCurrent else { return nil }
+            return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+        }
+        var againFinished: [TransferQueue.Item] = []
+        again.onFinished = { againFinished.append($0) }
+        let retryID = again.enqueue(name: "retry.txt", file: makeFile("retry.txt"), total: 7, owner: ownerA, purpose: .place, destination: "/storage/emulated/0/Download/手机工位/retry.txt")
+        _ = again.enqueue(name: "after.txt", file: makeFile("after.txt"), total: 7, owner: ownerA, purpose: .place)
+        await again.flush()
+        let oldAttempt = again.items[0].attemptID
+        let oldTask = again.items[0].taskID ?? -1
+        let oldOwner = again.items[0].key.owner
+        again.receive(task: oldTask, status: 500, error: nil)
+        precondition(again.items[0].state == .failed && again.items[1].state == .sending, "the next file continues after a failure")
+        again.receive(task: again.items[1].taskID ?? -1, status: 500, error: nil)
+        again.retry(retryID)
+        await again.flush()
+        precondition(again.items[0].attemptID != oldAttempt)
+        precondition(again.items[0].key.owner == oldOwner && again.items[0].destination == "/storage/emulated/0/Download/手机工位/retry.txt")
+        precondition(againLog.requests.filter { $0.name == "retry.txt" }.count == 2)
+        precondition(againLog.requests.allSatisfy { $0.host == "phone-a.example" })
+        again.receive(task: oldTask, status: 204, error: nil)
+        precondition(again.items[0].state == .sending, "the previous attempt cannot complete the retry")
+        let newTask = again.items[0].taskID ?? -1
+        again.receive(task: newTask, status: 500, error: nil)
+        precondition(again.items[0].state == .failed && againLog.begins == againLog.ends)
+        precondition(againFinished.allSatisfy { $0.state == .failed })
+        let requestsBeforeRetarget = againLog.requests.count
+        let attemptBeforeRetarget = again.items[0].attemptID
+        againCurrent = ownerB
+        again.retry(retryID)
+        await again.flush()
+        precondition(againLog.requests.count == requestsBeforeRetarget, "retry does not send the file to the new phone")
+        precondition(again.items[0].key.owner == oldOwner && again.items[0].attemptID == attemptBeforeRetarget)
+
+        // A scope that was not granted is not released.
+        let (ungranted, ungrantedLog) = queue(current: ownerA, scope: false)
+        var ungrantedFinished: [TransferQueue.Item] = []
+        ungranted.onFinished = { ungrantedFinished.append($0) }
+        _ = ungranted.enqueue(name: "plain.txt", file: makeFile("plain.txt"), total: 7, owner: ownerA, purpose: .place)
+        await ungranted.flush()
+        let plainTask = ungranted.items[0].taskID ?? -1
+        ungranted.receive(task: plainTask, status: 204, error: nil)
+        precondition(ungrantedFinished.count == 1 && ungrantedFinished[0].state == .done)
+        precondition(ungrantedLog.begins == 1 && ungrantedLog.ends == 0)
     }
 
     static func lanCopyTest() {

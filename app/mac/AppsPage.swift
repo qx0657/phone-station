@@ -868,7 +868,7 @@ struct AppsPage: View {
     private func acceptAPK(_ url: URL) {
         guard url.pathExtension.lowercased() == "apk", route == station.workstationReadRoute else { return }
         installFailed = false
-        station.pendingAPK = station.acceptDroppedFile(url)
+        station.pendingAPK = station.acceptDroppedFile(url, purpose: .install)
         station.pendingAPKRoute = route
     }
 
@@ -906,7 +906,7 @@ struct AppsPage: View {
             return StationL10n.format("传送失败（HTTP {0}）", String(code))
         }
         if item.detail.isEmpty { return StationL10n.text("传送失败") }
-        return item.detail
+        return StationL10n.text(item.detail)
     }
 }
 

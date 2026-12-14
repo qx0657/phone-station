@@ -1064,6 +1064,8 @@
   "正在传送": "Sending",
   "已送到手机": "Sent to the phone",
   "没送上": "Not sent",
+  "传送目标已经变化，没有发送。": "The transfer target changed, so nothing was sent.",
+  "这个文件名不能经分享头传送": "This file name cannot be sent through the share header.",
   "已取消": "Cancelled",
   "检测到多台设备": "Multiple devices detected",
   "请只保留一台在线设备；多余的无线连接可以在连接页断开。": "Keep only one device online. Disconnect extra wireless connections on the Connection page.",
