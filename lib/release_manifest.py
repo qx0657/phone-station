@@ -53,27 +53,83 @@ def source_versions():
     return {"android": android, "mac": mac["CFBundleShortVersionString"] + " (" + mac["CFBundleVersion"] + ")", "relay": "6"}
 
 
+def describe_architecture(artifact):
+    target = artifact
+    if artifact.is_dir():
+        target = artifact / "Contents/MacOS/PhoneStation"
+        if not target.is_file():
+            raise ValueError("Mac bundle is missing its main program")
+    described = subprocess.check_output(["file", "-b", str(target)], text=True).strip()
+    if not described:
+        raise ValueError("读不到架构")
+    return described
+
+
+def receipt_for(component, artifact):
+    fresh = artifact_receipt(artifact)
+    if component == "mac" and fresh["kind"] != "bundle-tree":
+        raise ValueError("Mac releases require the complete .app directory")
+    if component != "mac" and fresh["kind"] != "file":
+        raise ValueError("Android and relay releases require a regular file")
+    return {
+        "schemaVersion": 1,
+        "component": component,
+        "sourceVersions": source_versions(),
+        "architecture": describe_architecture(artifact),
+        "deployed": False,
+        **fresh,
+    }
+
+
+def verify_receipt(receipt, artifact):
+    if not isinstance(receipt, dict) or receipt.get("schemaVersion") != 1:
+        raise ValueError("清单版本不对")
+    if receipt.get("component") not in {"relay", "android", "mac"}:
+        raise ValueError("清单组件不对")
+    if receipt.get("sourceVersions") != source_versions():
+        raise ValueError("版本不一致")
+    if receipt.get("architecture") != describe_architecture(artifact):
+        raise ValueError("架构不一致")
+    if receipt.get("deployed") is not False:
+        raise ValueError("这份清单不能标记成已发布")
+    fresh = artifact_receipt(artifact)
+    if fresh["sha256"] != receipt.get("sha256") or fresh["kind"] != receipt.get("kind"):
+        raise ValueError("摘要不一致")
+    if receipt.get("component") == "mac" and fresh["kind"] != "bundle-tree":
+        raise ValueError("Mac 发布要完整的 .app 目录")
+    if receipt.get("component") != "mac" and fresh["kind"] != "file":
+        raise ValueError("Android 和中继发布要普通文件")
+    return fresh
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("component", choices=["relay", "android", "mac"])
-    parser.add_argument("artifact", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("--verify", nargs=2, metavar=("RECEIPT", "ARTIFACT"), help="核对清单里的版本、架构和摘要；不一致就失败")
+    parser.add_argument("component", nargs="?", choices=["relay", "android", "mac"])
+    parser.add_argument("artifact", nargs="?", type=Path)
+    parser.add_argument("output", nargs="?", type=Path)
     args = parser.parse_args()
+    if args.verify:
+        try:
+            receipt = json.loads(Path(args.verify[0]).read_text())
+            verify_receipt(receipt, Path(args.verify[1]))
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            parser.error(str(error))
+        return
+    if not args.component or args.artifact is None or args.output is None:
+        parser.error("需要 component、artifact 和 output，或 --verify")
     try:
-        receipt = artifact_receipt(args.artifact)
-    except ValueError as error:
+        receipt = receipt_for(args.component, args.artifact)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))
-    if args.component == "mac" and receipt["kind"] != "bundle-tree":
-        parser.error("Mac releases require the complete .app directory")
-    if args.component != "mac" and receipt["kind"] != "file":
-        parser.error("Android and relay releases require a regular file")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip())
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps({"schemaVersion": 1, "component": args.component,
-        "sourceCommit": commit, "dirtyWorkingTree": dirty, "sourceVersions": source_versions(),
+    args.output.write_text(json.dumps({
         **receipt,
-        "deployed": False}, ensure_ascii=False, indent=2) + "\n")
+        "sourceCommit": commit,
+        "dirtyWorkingTree": dirty,
+    }, ensure_ascii=False, indent=2) + "\n")
 
 
 if __name__ == "__main__":

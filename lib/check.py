@@ -79,6 +79,102 @@ MAC_TESTS = {
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.
 QUIET_MAC_TESTS = {"MicrophoneSession", "PhoneVolume", "FolderOpen"}
+ANDROID_TEST_EXCEPTIONS = (
+    {
+        "file": "MicrophoneAgentCoreTest.java",
+        "reason": "麦克风代理测试在 lib/android/microphone，由独立 javac 编译，不进入平台 APK，也不在 lib/android/test。",
+    },
+)
+
+
+def _test_slug(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def mac_test_inventory(tests=None, quiet=None):
+    """Files and dependencies for the independent Swift tests. Does not compile."""
+    chosen = MAC_TESTS if tests is None else tests
+    quiet_names = QUIET_MAC_TESTS if quiet is None else quiet
+    mac = ROOT / "app/mac"
+    rows = []
+    for name, deps in chosen.items():
+        files = [item + ".swift" for item in dict.fromkeys(["StationLocalization", *deps, name + "Test"])]
+        if tests is None:
+            missing = [item for item in files if not (mac / item).is_file()]
+            if missing:
+                raise ValueError("缺少 Swift 测试依赖：" + " ".join(missing))
+        rows.append({
+            "name": name,
+            "slug": _test_slug(name),
+            "test": name + "Test.swift",
+            "files": files,
+            "quiet": name in quiet_names,
+        })
+    return rows
+
+
+def format_mac_inventory(rows=None):
+    lines = []
+    for row in mac_test_inventory() if rows is None else rows:
+        kind = "quiet" if row["quiet"] else "run"
+        lines.append(row["slug"] + "\t" + kind + "\t" + " ".join(row["files"]))
+    return "\n".join(lines) + "\n"
+
+
+def require_mac_inventory(rows, present):
+    listed = {row["test"] for row in rows} | {"ConnectionStatusTest.swift"}
+    actual = set(present)
+    if listed != actual:
+        raise ValueError("Swift 测试清单未同步：" + " ".join(sorted(listed ^ actual)))
+
+
+def android_test_inventory(root=None):
+    root = ROOT if root is None else Path(root)
+    text = (root / "lib/android/build.sh").read_text()
+    compiled = re.findall(r'"\$here/test/([A-Za-z0-9]+)\.java"', text)
+    ran = re.findall(r"dev\.phonestation\.([A-Za-z0-9]+Test)\b", text)
+    discovered = sorted(path.stem for path in (root / "lib/android/test").glob("*Test.java"))
+    apk_sources = sorted(
+        path.relative_to(root / "lib/android/src").as_posix()
+        for path in (root / "lib/android/src").rglob("*.java")
+    )
+    return {
+        "discovered": discovered,
+        "compiled": compiled,
+        "ran": ran,
+        "apkSources": apk_sources,
+        "exceptions": [dict(item) for item in ANDROID_TEST_EXCEPTIONS],
+    }
+
+
+def require_android_sets(discovered, compiled, ran, apk_sources, exceptions, microphone_present):
+    problems = []
+    if list(discovered) != sorted(compiled) or len(compiled) != len(set(compiled)):
+        problems.append("编译名单和发现的测试不一致")
+    if list(discovered) != sorted(ran) or len(ran) != len(set(ran)):
+        problems.append("运行名单和发现的测试不一致")
+    leaked = [name for name in apk_sources if name.endswith("Test.java")]
+    if leaked:
+        problems.append("平台 APK 源码含测试：" + " ".join(leaked))
+    if not microphone_present:
+        problems.append("缺少麦克风代理测试")
+    if any(item.endswith("MicrophoneAgentCoreTest.java") for item in apk_sources):
+        problems.append("麦克风代理测试进入了平台源码")
+    if not exceptions or any(not item.get("reason") for item in exceptions):
+        problems.append("例外没有原因")
+    if problems:
+        raise ValueError("；".join(problems))
+
+
+def require_android_inventory(root=None):
+    root = ROOT if root is None else Path(root)
+    found = android_test_inventory(root)
+    require_android_sets(
+        found["discovered"], found["compiled"], found["ran"], found["apkSources"],
+        found["exceptions"],
+        (root / "lib/android/microphone/MicrophoneAgentCoreTest.java").is_file(),
+    )
+    return found
 
 
 class CheckFailure(RuntimeError):
@@ -376,7 +472,13 @@ def main():
     parser.add_argument("--scope", action="append", help="仅运行指定分层（可逗号分隔或重复）：docs,go,python,java,mac")
     parser.add_argument("--changed", action="store_true", help="按当前 git 工作区改动自动选择受影响的分层（提交前与 CI 仍以全量为准）")
     parser.add_argument("-j", "--jobs", type=int, default=0, help="并发任务数（默认按 CPU 核数自动选择）")
+    parser.add_argument("--inventory", action="store_true", help="只打印独立 Swift 测试的文件和依赖，不编译")
     args = parser.parse_args()
+    if args.inventory:
+        if args.core or args.scope or args.changed:
+            parser.error("--inventory 只输出文件和依赖")
+        sys.stdout.write(format_mac_inventory())
+        return
     if args.jobs < 0:
         parser.error("--jobs 必须为正整数")
     try:
@@ -455,10 +557,10 @@ def main():
         expected_mac_tests = set()
         mac_sources = []
         if "mac" in scope_set:
-            expected_mac_tests = {name + "Test.swift" for name in MAC_TESTS} | {"ConnectionStatusTest.swift"}
+            inventory_rows = mac_test_inventory()
             actual_mac_tests = {file.name for file in mac.glob("*Test.swift")}
-            if expected_mac_tests != actual_mac_tests:
-                raise ValueError(f"Swift 测试清单未同步：{sorted(expected_mac_tests ^ actual_mac_tests)}")
+            require_mac_inventory(inventory_rows, actual_mac_tests)
+            expected_mac_tests = {row["test"] for row in inventory_rows} | {"ConnectionStatusTest.swift"}
             mac_sources = sorted(
                 file for file in mac.glob("*.swift")
                 if not file.name.endswith("Test.swift") and file.name != "MakeIcon.swift"

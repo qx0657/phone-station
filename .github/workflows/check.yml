@@ -66,6 +66,15 @@ jobs:
         with:
           go-version-file: server/relay/go.mod
           cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Inventory negative, rollback fixture, and v6 restart
+        run: |
+          python3 lib/test_build_inventory.py
+          python3 lib/test_release_manifest.py
+          go -C server/relay test -race -count=1 -timeout 180s -run 'TestRelay6ProcessRestart|TestServeLoopbackOnlyInTest' ./cmd/phone-relay/
+          go -C server/relay test -race -count=1 -timeout 120s -run 'TestRelay6RestartKeepsEnrollment' ./internal/v6/
       - run: go -C lib/link test -race ./...
       - run: go -C server/relay test -race ./...
       - run: go -C lib/android/terminal test -race ./...

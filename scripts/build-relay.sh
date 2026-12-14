@@ -26,5 +26,6 @@ cp -f "$ROOT/docs/licenses/coder-websocket.txt" "$out/LICENSE-coder-websocket.tx
 CGO_ENABLED=0 GOOS=$target_os GOARCH=$target_arch go -C "$ROOT/server/relay" build -trimpath -o "$out/.phone-relay-$$" ./cmd/phone-relay
 mv "$out/.phone-relay-$$" "$out/phone-relay"
 python3 "$ROOT/lib/release_manifest.py" relay "$out/phone-relay" "$out/manifest.json"
+python3 "$ROOT/lib/release_manifest.py" --verify "$out/manifest.json" "$out/phone-relay"
 print -r -- "$out/phone-relay"
 print -r -- "$out/manifest.json"

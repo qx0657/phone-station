@@ -52,6 +52,18 @@ class CheckScopeTest(unittest.TestCase):
             paths = check.git_changed_paths()
         self.assertEqual(paths, ["docs/validation.md", "app/mac/New.swift", "app/mac/Old.swift", "lib/测试.py"])
 
+    def test_mac_inventory_is_stable_and_keeps_the_full_source_test_separate(self):
+        first = check.mac_test_inventory()
+        second = check.mac_test_inventory()
+        self.assertEqual(first, second)
+        names = [row["test"] for row in first]
+        self.assertEqual(names, [name + "Test.swift" for name in check.MAC_TESTS])
+        self.assertNotIn("ConnectionStatusTest.swift", names)
+        present = set(names) | {"ConnectionStatusTest.swift"}
+        check.require_mac_inventory(first, present)
+        with self.assertRaises(ValueError):
+            check.require_mac_inventory(first[:-1], present)
+
 
 if __name__ == "__main__":
     unittest.main()
