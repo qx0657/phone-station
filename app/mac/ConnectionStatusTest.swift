@@ -24,6 +24,7 @@ private final class ProbeSequence: @unchecked Sendable {
 struct ConnectionStatusTest {
     @MainActor
     static func main() async {
+        legacyGalleryFreeze()
         workstationPresentationTest()
         operationBindingTest()
         activityReceiptsTest()
@@ -1198,6 +1199,114 @@ struct ConnectionStatusTest {
         return ToolbarMarks(titles: ordered.map(\.title), text: text,
                             sendWidth: ordered.first?.width ?? 0, sendEnabled: ordered.first?.enabled ?? true,
                             debug: notes.joined(separator: " | "))
+    }
+
+    /// G01. Old JSON is not V2. The 73-versus-36 function is the isolated host algorithm.
+    /// PhotoLibrary.finishRead is private, so the second-group error is checked through ClipboardRPC
+    /// and the already decoded first page is left in place. That is not a live window run.
+    private static func legacyGalleryFreeze() {
+        let summary = #"{"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#
+        let page = #"{"album":"DCIM/Camera","items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"},{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"DCIM/Camera","duration":7500}],"count":2,"offset":0,"hasMore":false,"truncated":false}"#
+        let sampleSummary = #"{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}]}"#
+        let samplePage = #"{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","start":0,"count":2,"hasMore":true,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"dir/DCIM/Camera","duration":7500}],"nextCursor":"0123456789abcdef0123456789abcdef.1.1"}"#
+        let v1Page = #"{"album":"DCIM/Camera","offset":1,"count":2,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"}]}"#
+        precondition(Data(summary.utf8).count == 183 && Data(page.utf8).count == 382, "old payload bytes")
+        let summaryObject = try! JSONSerialization.jsonObject(with: Data(summary.utf8)) as! [String: Any]
+        let pageObject = try! JSONSerialization.jsonObject(with: Data(page.utf8)) as! [String: Any]
+        precondition(!legacyGalleryV2(summaryObject) && !legacyGalleryV2(pageObject) && !legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(v1Page.utf8)) as! [String: Any]), "old payloads are not v2")
+        precondition(legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(sampleSummary.utf8)) as! [String: Any]), "sample summary is v2")
+        precondition(legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(samplePage.utf8)) as! [String: Any]), "sample page is v2")
+        precondition(summaryObject["galleryVersion"] == nil && summaryObject["snapshot"] == nil, "old summary has no new fields")
+        precondition(pageObject["galleryVersion"] == nil && pageObject["snapshot"] == nil && pageObject["nextCursor"] == nil && pageObject["start"] == nil, "old page has no new fields")
+        let albums = summaryObject["albums"] as! [[String: Any]]
+        precondition(albums.map { $0["id"] as! String } == ["all", "DCIM/Camera"], "album order")
+        precondition((albums[0]["count"] as! NSNumber).intValue == 2 && albums[0]["bytes"] is NSNumber && albums[0]["name"] is String, "album types")
+        precondition((summaryObject["truncated"] as! NSNumber).boolValue == false, "truncated type")
+        let refs = legacyAlbums(summaryObject)!
+        let plans = PhotoGroups.plan(refs)
+        precondition(plans.count == 1 && plans[0].id == "camera" && plans[0].title == "相机" && plans[0].count == 2, "old camera group \(plans)")
+        let rows = pageObject["items"] as! [[String: Any]]
+        let tiles = rows.compactMap { PhotoTile($0) }
+        precondition(tiles.map(\.name) == ["a.jpg", "b.mp4"], "old path order \(tiles.map(\.name))")
+        precondition(tiles[0].kind == "photo" && tiles[1].kind == "video" && tiles[1].duration == 7500 && tiles[0].bytes == 1048, "old item fields")
+        precondition((pageObject["offset"] as! NSNumber).intValue == 0 && (pageObject["hasMore"] as! NSNumber).boolValue == false, "old page position")
+        let envelope = #"{"content":[{"type":"text","text":"{\"error\":\"没有这个文件\"}"}],"isError":true}"#
+        let plain = #"{"content":[{"type":"text","text":"没有这个方法"}],"isError":true}"#
+        precondition(Data(envelope.utf8).count == 88 && Data(plain.utf8).count == 72, "error envelope bytes")
+        let structured = ClipboardRPC.failure(fromToolText: #"{"error":"没有这个文件"}"#)
+        precondition(structured.message == "没有这个文件" && structured.fromTool && structured.layer == .tool, "structured error")
+        let plainFailure = ClipboardRPC.failure(fromToolText: "没有这个方法")
+        precondition(plainFailure.message == "没有这个方法" && plainFailure.code == nil, "plain error stays text")
+        precondition(legacyAlbums(["error": "系统图库暂时读不出来。"]) == nil, "no source does not invent an empty library")
+        precondition(legacyAlbums([:]) == nil, "missing albums is not an empty library")
+
+        let kept = legacyTakeThenFilter(excludedAt: 36)
+        precondition(kept.numbers == [Int]((39...74).reversed()) && !kept.hasMore, "old algorithm keeps the first 36 \(kept.numbers)")
+        let filtered = legacyFilterThenTake(start: 0, limit: 73)
+        precondition(filtered.count == 73 && filtered[0] == 74 && filtered[35] == 39 && filtered[36] == 37 && filtered[72] == 1, "73 valid rows")
+        precondition(legacyFilterThenTake(start: 0, limit: 36).count == 36 && legacyHasMore(start: 0, limit: 36), "filtered first page continues")
+        precondition(legacyFilterThenTake(start: 36, limit: 36) == [Int]((2...37).reversed()) && legacyHasMore(start: 36, limit: 36), "filtered second page")
+        precondition(legacyFilterThenTake(start: 72, limit: 36) == [1] && !legacyHasMore(start: 72, limit: 36), "filtered last page")
+        let movedFirst = legacyTakeThenFilter(excludedAt: 0)
+        let movedLast = legacyTakeThenFilter(excludedAt: 73)
+        precondition(movedFirst.numbers.count == 36 && !movedFirst.hasMore, "invalid first row stops the old window")
+        precondition(movedLast.numbers.first == 74 && movedLast.hasMore, "invalid last row leaves a full probe")
+
+        let first = tiles
+        let second = ClipboardRPC.failure(fromToolText: #"{"error":"系统图库暂时读不出来。"}"#)
+        precondition(first.count == 2 && second.message.contains("系统图库"), "second group failure leaves the first page")
+        let renewed = pageObject
+        precondition(renewed["snapshot"] == nil && (renewed["offset"] as! NSNumber).intValue == 0, "old renewal repeats offset and has no snapshot")
+        print("Legacy gallery freeze ok")
+    }
+
+    private static func legacyGalleryV2(_ payload: [String: Any]) -> Bool {
+        guard let version = payload["galleryVersion"] as? NSNumber, version.intValue == 2, !CFNumberIsFloatType(version),
+              let snapshot = payload["snapshot"] as? String else { return false }
+        return snapshot.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil
+    }
+
+    private static func legacyAlbums(_ page: [String: Any]) -> [PhotoAlbumRef]? {
+        guard let raw = page["albums"] as? [[String: Any]] else { return nil }
+        return raw.compactMap { row in
+            guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+            return PhotoAlbumRef(id: id, name: name, count: (row["count"] as? NSNumber)?.intValue ?? 0)
+        }
+    }
+
+    private static func legacyFilterThenTake(start: Int, limit: Int) -> [Int] {
+        let valid = Array((1...74).reversed().filter { $0 != 38 })
+        guard start < valid.count else { return [] }
+        return Array(valid[start..<min(valid.count, start + limit)])
+    }
+
+    private static func legacyHasMore(start: Int, limit: Int) -> Bool {
+        start + legacyFilterThenTake(start: start, limit: limit).count < 73
+    }
+
+    private static func legacyTakeThenFilter(excludedAt: Int) -> (numbers: [Int], hasMore: Bool) {
+        let valid = legacyFilterThenTake(start: 0, limit: 73)
+        var raw: [Int?] = []
+        var cursor = 0
+        for index in 0...valid.count {
+            if index == excludedAt {
+                raw.append(nil)
+            } else {
+                raw.append(valid[cursor])
+                cursor += 1
+            }
+        }
+        var page: [Int] = []
+        var hasMore = false
+        for number in raw.prefix(37) {
+            guard let number else { continue }
+            if page.count == 36 {
+                hasMore = true
+                break
+            }
+            page.append(number)
+        }
+        return (page, hasMore)
     }
 
     @MainActor

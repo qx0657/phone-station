@@ -352,6 +352,215 @@ func TestScopedLinkToolsListFilters(t *testing.T) {
 	}
 }
 
+func TestLegacyGalleryFreeze(t *testing.T) {
+	var listed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			InputSchema struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                  `json:"required"`
+			} `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if json.Unmarshal(catalogTools(), &listed) != nil {
+		t.Fatal("catalog")
+	}
+	var albums, items *struct {
+		Properties map[string]json.RawMessage
+		Required   []string
+	}
+	for i := range listed.Tools {
+		tool := &listed.Tools[i]
+		switch tool.Name {
+		case "media_albums":
+			albums = &struct {
+				Properties map[string]json.RawMessage
+				Required   []string
+			}{tool.InputSchema.Properties, tool.InputSchema.Required}
+		case "media_items":
+			items = &struct {
+				Properties map[string]json.RawMessage
+				Required   []string
+			}{tool.InputSchema.Properties, tool.InputSchema.Required}
+		}
+	}
+	if albums == nil || items == nil {
+		t.Fatal("missing media tools")
+	}
+	if len(albums.Required) != 0 || len(albums.Properties) != 1 || albums.Properties["fresh"] == nil || albums.Properties["galleryVersion"] != nil || albums.Properties["snapshot"] != nil {
+		t.Fatal("albums schema", albums.Properties)
+	}
+	for _, key := range []string{"album", "fresh", "offset", "limit", "includeAlbums"} {
+		if items.Properties[key] == nil {
+			t.Fatal("items missing", key)
+		}
+	}
+	if len(items.Required) != 0 || len(items.Properties) != 5 || items.Properties["galleryVersion"] != nil || items.Properties["snapshot"] != nil || items.Properties["cursor"] != nil {
+		t.Fatal("items schema", items.Properties)
+	}
+
+	const summary = `{"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}`
+	const page = `{"album":"DCIM/Camera","items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"},{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"DCIM/Camera","duration":7500}],"count":2,"offset":0,"hasMore":false,"truncated":false}`
+	if len([]byte(summary)) != 183 || len([]byte(page)) != 382 {
+		t.Fatal(len([]byte(summary)), len([]byte(page)))
+	}
+	if legacyGalleryV2(summary) || legacyGalleryV2(page) {
+		t.Fatal("old payload judged v2")
+	}
+	const sampleSummary = `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}]}`
+	if !legacyGalleryV2(sampleSummary) {
+		t.Fatal("sample summary")
+	}
+	plain := `{"content":[{"type":"text","text":"没有这个方法"}],"isError":true}`
+	structured := `{"content":[{"type":"text","text":"{\"error\":\"没有这个文件\"}"}],"isError":true}`
+	if len([]byte(plain)) != 72 || len([]byte(structured)) != 88 {
+		t.Fatal("envelope bytes", len([]byte(plain)), len([]byte(structured)))
+	}
+
+	kept, more := legacyTakeThenFilter(36)
+	if len(kept) != 36 || more || kept[0] != 74 || kept[35] != 39 {
+		t.Fatal("old window", kept, more)
+	}
+	filtered := legacyFilterThenTake(0, 73)
+	if len(filtered) != 73 || filtered[0] != 74 || filtered[35] != 39 || filtered[36] != 37 || filtered[72] != 1 {
+		t.Fatal("filtered", filtered)
+	}
+	first, second, last := legacyFilterThenTake(0, 36), legacyFilterThenTake(36, 36), legacyFilterThenTake(72, 36)
+	if len(first) != 36 || !legacyHasMore(0, 36) || len(second) != 36 || second[0] != 37 || !legacyHasMore(36, 36) || len(last) != 1 || last[0] != 1 || legacyHasMore(72, 36) {
+		t.Fatal("pages", first, second, last)
+	}
+	movedFirst, firstMore := legacyTakeThenFilter(0)
+	movedLast, lastMore := legacyTakeThenFilter(73)
+	if len(movedFirst) != 36 || firstMore || len(movedLast) != 36 || !lastMore || movedLast[0] != 74 {
+		t.Fatal("moved", movedFirst, firstMore, movedLast, lastMore)
+	}
+
+	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
+	g.linkLocal = true
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "failed", []byte(`{"error":"系统图库暂时读不出来。"}`), nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	missing := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	missingBody := missing.Body.String()
+	if missing.Code != http.StatusOK || !strings.Contains(missingBody, "系统图库暂时读不出来") || strings.Contains(missingBody, `"albums"`) {
+		t.Fatal(missing.Code, missingBody)
+	}
+
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "complete", []byte(summary), nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	found := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	foundBody := found.Body.Bytes()
+	if found.Code != http.StatusOK || !bytes.Contains(foundBody, []byte(summary)) || bytes.Contains(foundBody, []byte("galleryVersion")) {
+		t.Fatal(found.Code, found.Body.String())
+	}
+	want := []byte(`{"jsonrpc":"2.0","id":"g01","result":` + summary + `}`)
+	if !bytes.Equal(foundBody, want) {
+		t.Fatal(len(foundBody), found.Body.String())
+	}
+
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "complete", nil, nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	empty := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	emptyBody := empty.Body.String()
+	if empty.Code != http.StatusOK || !strings.Contains(emptyBody, "badReply") || strings.Contains(emptyBody, `"albums"`) {
+		t.Fatal(empty.Code, emptyBody)
+	}
+}
+
+func legacyGalleryV2(payload string) bool {
+	var fields map[string]any
+	if json.Unmarshal([]byte(payload), &fields) != nil {
+		return false
+	}
+	version, ok := fields["galleryVersion"].(float64)
+	snapshot, _ := fields["snapshot"].(string)
+	if !ok || version != 2 || len(snapshot) != 32 {
+		return false
+	}
+	for _, r := range snapshot {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyFilterThenTake(start, limit int) []int {
+	valid := make([]int, 0, 73)
+	for number := 74; number >= 1; number-- {
+		if number != 38 {
+			valid = append(valid, number)
+		}
+	}
+	if start > len(valid) {
+		return nil
+	}
+	end := start + limit
+	if end > len(valid) {
+		end = len(valid)
+	}
+	return valid[start:end]
+}
+
+func legacyHasMore(start, limit int) bool {
+	return start+len(legacyFilterThenTake(start, limit)) < 73
+}
+
+func legacyTakeThenFilter(excludedAt int) ([]int, bool) {
+	valid := legacyFilterThenTake(0, 73)
+	raw := make([]*int, 0, len(valid)+1)
+	cursor := 0
+	for index := 0; index < len(valid)+1; index++ {
+		if index == excludedAt {
+			raw = append(raw, nil)
+			continue
+		}
+		number := valid[cursor]
+		cursor++
+		raw = append(raw, &number)
+	}
+	page := []int{}
+	hasMore := false
+	ask := len(raw)
+	if ask > 37 {
+		ask = 37
+	}
+	for index := 0; index < ask; index++ {
+		if raw[index] == nil {
+			continue
+		}
+		if len(page) == 36 {
+			hasMore = true
+			break
+		}
+		page = append(page, *raw[index])
+	}
+	return page, hasMore
+}
+
 func toolPayload(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var reply struct {

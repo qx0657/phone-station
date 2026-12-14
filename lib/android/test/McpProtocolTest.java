@@ -74,11 +74,92 @@ final class McpProtocolTest {
         expect(java.util.Arrays.equals(albums, OperationEnvelope.admit("media.albums", albums)));
         expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", new byte[0]), java.nio.charset.StandardCharsets.UTF_8)));
         expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)), java.nio.charset.StandardCharsets.UTF_8)));
+        legacyGalleryFreeze(files, listResult);
         Files.delete(home);
         System.out.println("McpProtocolTest ok");
+    }
+
+    /** G01. Old catalog fields and the real tool envelope. No-source must not become an empty album list. */
+    private static void legacyGalleryFreeze(FileOps files, Json listResult) {
+        Json albumsTool = null;
+        Json itemsTool = null;
+        for (Json tool : listResult.get("tools").array()) {
+            if ("media_albums".equals(tool.get("name").string())) { albumsTool = tool; }
+            if ("media_items".equals(tool.get("name").string())) { itemsTool = tool; }
+        }
+        expect(albumsTool != null && itemsTool != null, "old media tools");
+        Json albumProps = albumsTool.get("inputSchema").get("properties");
+        expect(albumProps.keys().size() == 1 && albumProps.get("fresh") != null, "albums fields");
+        expect(albumsTool.get("inputSchema").get("required") == null, "albums has no new required field");
+        expect(albumProps.get("galleryVersion") == null && albumProps.get("snapshot") == null, "albums schema is not v2");
+        Json itemProps = itemsTool.get("inputSchema").get("properties");
+        expect(itemProps.keys().size() == 5 && itemProps.get("album") != null && itemProps.get("fresh") != null
+                && itemProps.get("offset") != null && itemProps.get("limit") != null && itemProps.get("includeAlbums") != null, "items fields");
+        expect(itemsTool.get("inputSchema").get("required") == null, "items has no new required field");
+        expect(itemProps.get("galleryVersion") == null && itemProps.get("snapshot") == null && itemProps.get("cursor") == null, "items schema is not v2");
+
+        String summary = "{\"albums\":[{\"id\":\"all\",\"name\":\"全部\",\"count\":2,\"bytes\":3096},{\"id\":\"DCIM/Camera\",\"name\":\"相机\",\"count\":2,\"bytes\":3096,\"path\":\"/storage/emulated/0/DCIM/Camera\"}],\"truncated\":false}";
+        Json envelope = McpProtocol.toolOk(Json.parse(summary));
+        expect(envelope.emit().getBytes(java.nio.charset.StandardCharsets.UTF_8).length == 254, "summary envelope bytes");
+        expect(envelope.get("content").array().get(0).get("type").string().equals("text"), "envelope text type");
+        Json structured = McpProtocol.toolError("没有这个文件");
+        expect(structured.emit().getBytes(java.nio.charset.StandardCharsets.UTF_8).length == 88, "structured error bytes");
+        expect(structured.get("isError").boolValue(), "structured error flag");
+
+        MediaLibrary.Library previous = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        long previousClock = MediaLibrary.clockMillis;
+        try {
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.clockMillis = 1_700_000_000_000L;
+            MediaLibrary.directoryWalk = false;
+            MediaLibrary.library = null;
+            String missing = reply(files, "{\"jsonrpc\":\"2.0\",\"id\":\"g01\",\"method\":\"tools/call\",\"params\":{\"name\":\"media_albums\",\"arguments\":{}}}").body;
+            expect(missing.contains("系统图库暂时读不出来") && !missing.contains("\"albums\""), "no source does not invent an empty library");
+            expect(missing.contains("\"isError\":true"), "no source is an error envelope");
+
+            int[] itemOffset = {-1};
+            int[] itemLimit = {-1};
+            boolean[] included = {true};
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(java.nio.file.Path ignored) {
+                    return Json.parse(summary);
+                }
+                @Override public Json items(java.nio.file.Path ignored, String album, int offset, int limit) {
+                    itemOffset[0] = offset;
+                    itemLimit[0] = limit;
+                    included[0] = false;
+                    return Json.parse("{\"album\":\"all\",\"items\":[],\"count\":0,\"offset\":" + offset + ",\"hasMore\":false,\"truncated\":false}");
+                }
+            };
+            MediaLibrary.dropSnapshot();
+            String listed = reply(files, "{\"jsonrpc\":\"2.0\",\"id\":\"g01\",\"method\":\"tools/call\",\"params\":{\"name\":\"media_albums\",\"arguments\":{}}}").body;
+            Json listedResult = Json.parse(listed).get("result");
+            expect(listedResult.get("isError") == null, "old summary succeeds");
+            String text = listedResult.get("content").array().get(0).get("text").string();
+            Json parsed = Json.parse(text);
+            expect(text.equals(summary), "old summary text");
+            expect(parsed.get("galleryVersion") == null && parsed.get("snapshot") == null, "rpc summary is not v2");
+            expect(parsed.get("albums").array().get(0).get("id").string().equals("all"), "album order");
+            expect(parsed.get("albums").array().get(0).get("count").isInteger(), "count type");
+            expect(parsed.get("truncated").boolValue() == false, "truncated type");
+            expect(listedResult.emit().getBytes(java.nio.charset.StandardCharsets.UTF_8).length == 254, "rpc envelope bytes");
+
+            String paged = reply(files, "{\"jsonrpc\":\"2.0\",\"id\":\"g01\",\"method\":\"tools/call\",\"params\":{\"name\":\"media_items\",\"arguments\":{}}}").body;
+            expect(itemOffset[0] == 0 && itemLimit[0] == MediaLibrary.MAX_ITEMS, "default page arguments");
+            Json page = Json.parse(Json.parse(paged).get("result").get("content").array().get(0).get("text").string());
+            expect(page.get("albums") == null && page.get("galleryVersion") == null, "default page omits albums and version");
+            expect(!included[0], "default includeAlbums is false");
+        } finally {
+            MediaLibrary.library = previous;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.clockMillis = previousClock;
+            MediaLibrary.dropSnapshot();
+        }
     }
     private static McpProtocol.Reply reply(FileOps files, String body) {
         return McpProtocol.handle(body, "Bearer token", "token", files, null, "test");
     }
     private static void expect(boolean value) { if (!value) { throw new AssertionError(); } }
+    private static void expect(boolean value, String message) { if (!value) { throw new AssertionError(message); } }
 }
