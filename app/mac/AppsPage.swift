@@ -82,9 +82,12 @@ struct AppsPage: View {
         enum Kind { case freeze, stop, clear, uninstall, uninstallUpdates }
         let id = UUID()
         let app: PhoneApp
+        let targets: [PhoneApp]
         let title: String
         let impact: String
         let kind: Kind
+
+        var names: String { targets.map(\.label).joined(separator: "、") }
     }
 
     init(station: Station) {
@@ -206,7 +209,7 @@ struct AppsPage: View {
         .alert(StationL10n.text(command?.title ?? "确定"), isPresented: Binding(get: { command != nil }, set: { if !$0 { command = nil } }), presenting: command) { value in
             Button(StationL10n.text("取消"), role: .cancel) {}
             Button(StationL10n.text("继续"), role: value.kind == .freeze ? nil : .destructive) { execute(value) }
-        } message: { Text($0.app.label + "\n" + StationL10n.text($0.impact)) }
+        } message: { Text($0.names + "\n" + StationL10n.text($0.impact)) }
     }
 
     private func appToolbar(count: Int) -> some View {
@@ -612,13 +615,28 @@ struct AppsPage: View {
             title = "清除数据？"
             impact = "此应用的数据会被清掉，不能恢复。"
         case .uninstall:
-            title = "卸载应用？"
-            impact = shellReady ? "手机将直接卸载此应用及其数据。" : "下一步在手机的系统弹窗中确认卸载。"
+            let targets = uninstallTargets(current)
+            guard !targets.isEmpty else {
+                notice = current.guardReason.isEmpty ? StationL10n.text("没有可以卸载的应用") : current.guardReason
+                return
+            }
+            title = targets.count > 1 ? "卸载这些应用？" : "卸载应用？"
+            impact = AppUninstall.confirmImpact(direct: shellReady, count: targets.count)
+            command = AppCommand(app: targets[0], targets: targets, title: title, impact: impact, kind: kind)
+            return
         case .uninstallUpdates:
             title = "卸载更新？"
             impact = "只卸掉系统应用的更新，保留系统版本。"
         }
-        command = AppCommand(app: current, title: title, impact: impact, kind: kind)
+        command = AppCommand(app: current, targets: [current], title: title, impact: impact, kind: kind)
+    }
+
+    private func uninstallTargets(_ app: PhoneApp) -> [PhoneApp] {
+        let ids = selected.contains(app.id) ? selected : [app.id]
+        let ordered = visible.filter { ids.contains($0.id) && !$0.system && $0.guardReason.isEmpty }
+        if !ordered.isEmpty { return ordered.map { fresh($0) } }
+        let current = fresh(app)
+        return current.system || !current.guardReason.isEmpty ? [] : [current]
     }
 
     private func open(_ app: PhoneApp) {
@@ -648,7 +666,8 @@ struct AppsPage: View {
     }
 
     private func execute(_ value: AppCommand) {
-        perform(value.app.id) {
+        let packages = value.kind == .uninstall ? value.targets.map(\.id) : [value.app.id]
+        perform(packages) {
             switch value.kind {
             case .freeze:
                 guard shellReady else { notice = shellReason; return }
@@ -669,15 +688,26 @@ struct AppsPage: View {
                     "package": value.app.id, "mode": "enhanced", "confirm": true
                 ])
                 notice = StationL10n.text(result["impact"] as? String ?? "已清除数据。")
-            case .uninstall, .uninstallUpdates:
+            case .uninstall:
                 let enhanced = shellReady
-                var args: [String: Any] = ["package": value.app.id, "mode": enhanced ? "enhanced" : "standard", "confirm": true]
-                if value.kind == .uninstallUpdates { args["updates"] = true }
-                let result = try await station.libraryCall(route, "apps_uninstall", args)
-                if enhanced && value.kind == .uninstall {
-                    catalog.edit("list", owner: route.cacheKey) { rows in rows.removeAll { $0.id == value.app.id } }
-                    persistList()
+                let outcomes = try await AppUninstall.run(value.targets.map(\.id)) { id in
+                    let result = try await station.libraryCall(route, "apps_uninstall", [
+                        "package": id, "mode": enhanced ? "enhanced" : "standard", "confirm": true
+                    ])
+                    let removed = (result["removed"] as? Bool) ?? (result["silent"] as? Bool == true)
+                    if removed {
+                        catalog.edit("list", owner: route.cacheKey) { rows in rows.removeAll { $0.id == id } }
+                        persistList()
+                    }
+                    let impact = result["impact"] as? String ?? (removed ? "已卸载。" : "没有卸掉。")
+                    return AppUninstall.Reply(removed: removed, impact: impact)
                 }
+                notice = StationL10n.text(AppUninstall.notice(outcomes))
+            case .uninstallUpdates:
+                let enhanced = shellReady
+                let result = try await station.libraryCall(route, "apps_uninstall", [
+                    "package": value.app.id, "mode": enhanced ? "enhanced" : "standard", "confirm": true, "updates": true
+                ])
                 notice = StationL10n.text(result["impact"] as? String ?? (enhanced ? "已提交。" : "已打开系统确认，还没有卸载。"))
             }
             loadApps(force: true)
@@ -747,10 +777,18 @@ struct AppsPage: View {
     }
 
     private func perform(_ package: String?, _ work: @escaping @MainActor () async throws -> Void) {
-        if let package, !working.insert(package).inserted { return }
+        perform(package.map { [$0] } ?? [], work)
+    }
+
+    private func perform(_ packages: [String], _ work: @escaping @MainActor () async throws -> Void) {
+        let claimed = packages.filter { working.insert($0).inserted }
+        if claimed.count != packages.count {
+            for id in claimed { working.remove(id) }
+            return
+        }
         notice = ""
         Task {
-            defer { if let package { working.remove(package) } }
+            defer { for id in packages { working.remove(id) } }
             do { try await work() }
             catch { if !(error is CancellationError) { notice = StationL10n.text(error.localizedDescription) } }
         }

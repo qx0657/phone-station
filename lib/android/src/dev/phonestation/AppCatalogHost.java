@@ -73,8 +73,8 @@ final class AppCatalogHost {
                 context.startActivity(intent);
             }
 
-            @Override public void uninstall(String packageName) {
-                check(ShizukuShell.execute(context, new ShellRequest("pm uninstall --user 0 " + packageName, 20_000, 8192)));
+            @Override public Json uninstall(String packageName) {
+                return ShizukuShell.uninstall(context, packageName);
             }
 
             @Override public void uninstallUpdates(String packageName) {
