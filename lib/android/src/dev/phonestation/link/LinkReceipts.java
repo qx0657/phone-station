@@ -811,27 +811,13 @@ public final class LinkReceipts implements AutoCloseable {
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file) || Files.size(file) > BODY_LIMIT * 2L + 1024) {
             throw new IOException("receipt");
         }
-        String[] parts = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).split("\t", -1);
-        if ((parts.length != 10 && parts.length != 11) || !"v1".equals(parts[0])) {
+        ReceiptReader.Fields fields = ReceiptReader.parse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        if (fields == null) {
             throw new IOException("receipt");
         }
-        final long elapsed;
-        final long finished;
-        final byte[] body;
-        try {
-            elapsed = Long.parseLong(parts[8]);
-            if (parts.length == 11) {
-                finished = Long.parseLong(parts[9]);
-                body = "-".equals(parts[10]) ? null : Base64.getDecoder().decode(parts[10]);
-            } else {
-                finished = elapsed;
-                body = "-".equals(parts[9]) ? null : Base64.getDecoder().decode(parts[9]);
-            }
-        } catch (IllegalArgumentException error) {
-            throw new IOException("receipt");
-        }
-        Record stored = new Record(parts[1], parts[2], parts[3], parts[4], parts[5], "1".equals(parts[6]), parts[7], elapsed, body);
-        stored.finished = finished;
+        byte[] body = fields.body;
+        Record stored = new Record(fields.macId, fields.op, fields.method, fields.digest, fields.state, fields.applied, fields.boot, fields.elapsed, body);
+        stored.finished = fields.finished;
         stored.finishedSet = terminal(stored.state);
         stored.resultKept = body != null;
         if (body != null) {

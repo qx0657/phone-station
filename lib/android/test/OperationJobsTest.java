@@ -48,6 +48,7 @@ final class OperationJobsTest {
         expect(!Files.readString(root.resolve(id + ".json")).contains("command"));
         restored.close();
         closePreservesExpiredReceipt();
+        detailDoesNotExecute();
         System.out.println("OperationJobsTest ok");
     }
     private static void closePreservesExpiredReceipt() throws Exception {
@@ -75,6 +76,32 @@ final class OperationJobsTest {
                 expect(restored.status(running).get("state").string().equals("result_unknown"));
             } finally { restored.close(); }
         } finally { release.countDown(); jobs.close(); }
+    }
+    private static void detailDoesNotExecute() throws Exception {
+        Path root = Files.createTempDirectory("operation-jobs-detail");
+        try {
+            String mac = "ab".repeat(16);
+            String op = "cd".repeat(16);
+            Files.writeString(root.resolve(mac + "." + op + ".rec"),
+                    String.join("\t", "v1", mac, op, "shell", "ab", "complete", "1", "boot", "1", "2", "-"));
+            AtomicInteger runs = new AtomicInteger();
+            ActivityPages pages = new ActivityPages(root, null, null, runs::incrementAndGet);
+            ActivityProjection.Page page = pages.detail(op);
+            expect(runs.get() == 0 && page.rows().size() == 1
+                    && page.rows().get(0).outcome() == ActivityProjection.Outcome.COMPLETE);
+            expect(pages.detail("00112233445566778899aabbccddeeff").rows().isEmpty());
+            expect(runs.get() == 0);
+        } finally {
+            try (var walk = Files.walk(root)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (Exception error) {
+                        throw new RuntimeException(error);
+                    }
+                });
+            }
+        }
     }
     private static void expect(boolean value) { if (!value) { throw new AssertionError(); } }
 }

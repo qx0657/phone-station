@@ -66,6 +66,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/HelperPins.java" \
   "$here/src/dev/phonestation/FilePolicy.java" \
   "$here/src/dev/phonestation/Json.java" \
+  "$here/src/dev/phonestation/ActivityProjection.java" \
   "$here/src/dev/phonestation/OperationEnvelope.java" \
   "$here/src/dev/phonestation/GalleryContract.java" \
   "$here/src/dev/phonestation/GalleryIndex.java" \
@@ -87,6 +88,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/link/LinkEngine.java" \
   "$here/src/dev/phonestation/link/LinkMux.java" \
   "$here/src/dev/phonestation/link/LinkReceipts.java" \
+  "$here/src/dev/phonestation/link/ReceiptReader.java" \
   "$here/src/dev/phonestation/link/LinkEvents.java" \
   "$here/src/dev/phonestation/link/LinkRoute.java" \
   "$here/src/dev/phonestation/link/LocalWire.java" \
@@ -206,6 +208,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/AppUninstallSessionTest.java" \
   "$here/test/UninstallConfirmTest.java" \
   "$here/test/ActivityLogTest.java" \
+  "$here/test/ReceiptReaderTest.java" \
   "$here/test/CameraCatalogTest.java" \
   "$here/test/StayAwakeTest.java" \
   "$here/test/ScreenCaptureTest.java" \
@@ -281,6 +284,7 @@ java -cp "$work/policy" dev.phonestation.AppUninstallScriptTest
 java -cp "$work/policy" dev.phonestation.AppUninstallSessionTest
 java -cp "$work/policy" dev.phonestation.UninstallConfirmTest
 java -cp "$work/policy" dev.phonestation.ActivityLogTest
+java -cp "$work/policy" dev.phonestation.ReceiptReaderTest
 java -cp "$work/policy" dev.phonestation.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.StayAwakeTest
 java -cp "$work/policy" dev.phonestation.ScreenCaptureTest

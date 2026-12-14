@@ -30,6 +30,7 @@ struct ConnectionStatusTest {
         workstationPresentationTest()
         operationBindingTest()
         activityReceiptsTest()
+        activityProjectionTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
         phoneStorageToolbarTest()
@@ -489,6 +490,24 @@ struct ConnectionStatusTest {
         precondition(rows.map(\.id) == ["open", "file", "edit", "clipboard", "future"])
         precondition(rows[1].sourceKind == "ai" && rows[1].source == "Codex")
         precondition(rows[2].result == "failed" && rows[4].result == "unknown")
+    }
+
+    static func activityProjectionTest() {
+        let items: [[String: Any]] = [
+            ["id": "b", "action": "file.list", "result": "complete", "time": 5],
+            ["id": "a", "action": "file.move", "result": "complete", "time": 5],
+            ["id": "preview", "action": "storage.batch", "result": "preview", "time": 9],
+            ["id": "status", "action": "storage.batch", "result": "status", "time": 8],
+            ["id": "clean", "action": "storage.batch", "result": "partial", "time": 7],
+            ["id": "pull", "action": "file.pull", "result": "complete", "time": 6]
+        ]
+        let shown = ActivityRow.present(items)
+        precondition(shown.map(\.id) == ["clean", "pull", "a", "b"], "time descending, then id, without preview noise")
+        precondition(shown.first { $0.id == "pull" }?.actionTitle == "传输", "a finished transfer stays a transfer")
+        precondition(shown.first { $0.id == "clean" }?.actionTitle == "清理缓存")
+        precondition(shown.first { $0.id == "clean" }?.resultText == StationL10n.text("部分完成"))
+        precondition(ActivityRow.present(items, id: "missing").isEmpty, "a missing id does not select the first row")
+        precondition(ActivityRow.present(items, id: "a").map(\.id) == ["a"])
     }
 
     /// Sidebar selection changes the content, and a second Escape stays on its root.

@@ -38,7 +38,16 @@ final class ActivityLogTest {
             expect(listed.get("count").longValue() == 2, "two rows");
             expect(!listed.get("truncated").boolValue(), "newer background records do not use up the display limit");
             expect(clip.equals(listed.get("items").array().get(0).get("id").string()), "newest operation first");
-            String text = listed.emit();
+            Path broken = root.resolve(mac + ".ffffffffffffffffffffffffffffffff.rec");
+            byte[] photoBytes = Files.readAllBytes(photoFile);
+            FileTime photoTime = Files.getLastModifiedTime(photoFile);
+            Files.writeString(broken, "broken");
+            Json still = ActivityLog.list(root);
+            expect(still.get("count").longValue() == 2, "bad line is not a row");
+            expect(still.get("damaged").longValue() == 1, "bad line counted separately");
+            expect(java.util.Arrays.equals(photoBytes, Files.readAllBytes(photoFile)), "old bytes stay");
+            expect(photoTime.equals(Files.getLastModifiedTime(photoFile)), "old mtime stays");
+            String text = still.emit();
             expect(text.contains("客厅的 Mac"), "mac name");
             expect(text.contains("media.delete"), "action");
             expect(text.contains("正文不入库"), "clipboard redacted");

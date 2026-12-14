@@ -1,6 +1,7 @@
 package dev.phonestation;
 
 import dev.phonestation.link.LinkReceipts;
+import dev.phonestation.link.ReceiptReader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,6 +49,7 @@ final class LinkReceiptTest {
             finishedAge(root.resolve("finished-age"));
             corruptReceipt(root.resolve("corrupt"));
             replacedEpoch(root.resolve("bad-epoch"));
+            readerKeepsBodyOffThePage();
         } finally {
             delete(root);
         }
@@ -739,6 +741,38 @@ final class LinkReceiptTest {
             }
         }
         return found;
+    }
+
+    private static void readerKeepsBodyOffThePage() throws Exception {
+        String mac = id(180);
+        String op = id(181);
+        String line = String.join("\t", "v1", mac, op, "file.read", "ab", "complete", "1", "boot", "1", "2", "c2VjcmV0");
+        ReceiptReader.Fields fields = ReceiptReader.parse(line);
+        if (fields == null || !fields.bodyStored || !"file.read".equals(fields.method) || fields.columns != 11) {
+            throw new AssertionError("metadata");
+        }
+        Path dir = Files.createTempDirectory("receipt-reader-link");
+        try {
+            Path file = dir.resolve(mac + "." + op + ".rec");
+            Files.writeString(file, line);
+            var stamp = Files.getLastModifiedTime(file);
+            byte[] bytes = Files.readAllBytes(file);
+            ActivityProjection.Page page = new ActivityPages(dir, null, null, () -> {
+                throw new AssertionError("executed");
+            }).detail(op);
+            if (page.rows().size() != 1 || page.rows().get(0).outcome() != ActivityProjection.Outcome.UNKNOWN
+                    || !"传输".equals(page.rows().get(0).action())) {
+                throw new AssertionError("transfer outcome");
+            }
+            if (page.rows().get(0).toString().contains("c2VjcmV0") || page.rows().get(0).toString().contains("secret")) {
+                throw new AssertionError("body");
+            }
+            if (!java.util.Arrays.equals(bytes, Files.readAllBytes(file)) || !stamp.equals(Files.getLastModifiedTime(file))) {
+                throw new AssertionError("mutated");
+            }
+        } finally {
+            delete(dir);
+        }
     }
 
     private static String id(int value) {
