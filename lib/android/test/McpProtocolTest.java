@@ -61,6 +61,19 @@ final class McpProtocolTest {
         expect(FeaturePolicy.known("station_event_wait"));
         expect(!FeaturePolicy.known("station_missing"));
         expect(reply(files, "[" + (ping + ",").repeat(64) + ping + "]").body.contains("-32600"));
+        byte[] pingBody = LinkTools.exec("meta.ping", new byte[0], files, null, "test");
+        expect("{}".equals(new String(pingBody, java.nio.charset.StandardCharsets.UTF_8)));
+        String plain = new String(LinkTools.exec("no.such", new byte[0], files, null, "test"), java.nio.charset.StandardCharsets.UTF_8);
+        expect(plain.contains("没有这个方法") && !plain.contains("badReply"));
+        Json structured = McpProtocol.toolError("没有这个文件");
+        expect(structured.get("isError").boolValue());
+        expect(structured.get("content").array().get(0).get("text").string().contains("\"error\":\"没有这个文件\""));
+        byte[] emptyInstall = OperationEnvelope.admit("install.run", new byte[0]);
+        expect(new String(emptyInstall, java.nio.charset.StandardCharsets.UTF_8).contains("badReply"));
+        byte[] albums = "{\"albums\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        expect(java.util.Arrays.equals(albums, OperationEnvelope.admit("media.albums", albums)));
+        expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", new byte[0]), java.nio.charset.StandardCharsets.UTF_8)));
+        expect("{}".equals(new String(OperationEnvelope.admit("meta.ping", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)), java.nio.charset.StandardCharsets.UTF_8)));
         Files.delete(home);
         System.out.println("McpProtocolTest ok");
     }

@@ -801,9 +801,16 @@ func newLinkOp() string {
 }
 
 func rpcResult(id, result json.RawMessage) []byte {
-	if len(result) == 0 || !json.Valid(result) {
+	if len(bytes.TrimSpace(result)) == 0 || !json.Valid(result) {
 		result = []byte("{}")
 	}
+	return rpcResultRaw(id, result)
+}
+
+// rpcResultRaw does not turn an empty or malformed body into {}. Callers that
+// already ran admitToolResult use this so a badReply envelope stays intact and
+// a legal meta.ping object is not rewritten.
+func rpcResultRaw(id, result json.RawMessage) []byte {
 	encoded, err := json.Marshal(struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`

@@ -69,6 +69,8 @@ final class Json {
     boolean isObject() { return kind == Kind.OBJ; }
     boolean isArray() { return kind == Kind.ARR; }
     boolean isString() { return kind == Kind.STR; }
+    boolean isBoolean() { return kind == Kind.BOOL; }
+    boolean isNumber() { return kind == Kind.NUM; }
     boolean isInteger() { return kind == Kind.NUM && ((String) value).matches("-?(0|[1-9][0-9]*)"); }
 
     boolean isNull() {

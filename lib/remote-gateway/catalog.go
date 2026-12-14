@@ -539,10 +539,7 @@ func rawCall(ctx context.Context, op, method string, params []byte, call func(co
 	if state != "complete" {
 		return nil, rpcErrorBody(nil, -32001, callFailureMessage(state, result)), httpOK
 	}
-	if len(result) == 0 || !json.Valid(result) {
-		result = []byte("{}")
-	}
-	return result, nil, httpOK
+	return admitToolResult(method, result), nil, httpOK
 }
 
 // callFailureMessage is the sentence a page can show. A bare protocol word such as
@@ -627,7 +624,7 @@ func completeCall(ctx context.Context, id json.RawMessage, op, method string, pa
 		patched := rewriteErrorID(fail, id)
 		return patched, status
 	}
-	return rpcResult(id, result), httpOK
+	return rpcResultRaw(id, result), httpOK
 }
 
 func attachStructured(envelope []byte) []byte {

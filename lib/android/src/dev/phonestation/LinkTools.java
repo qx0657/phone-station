@@ -54,7 +54,7 @@ final class LinkTools {
             if (tool == null) {
                 return failed("没有这个方法");
             }
-            return McpProtocol.invokeLink(tool, params, files, host);
+            return OperationEnvelope.admit(method, McpProtocol.invokeLink(tool, params, files, host));
         } catch (Exception error) {
             return failed(new String(CallFailure.body(error), StandardCharsets.UTF_8));
         }

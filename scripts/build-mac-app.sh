@@ -186,18 +186,18 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/camera-session-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/UsageCounters.swift" \
   "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/CameraSession.swift" "$ROOT/app/mac/CameraSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-sync-policy-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSyncPolicyTest.swift"
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSyncPolicyTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
   "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-transport-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
   "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardTransportTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/device-health-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/DeviceHealthSession.swift" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/DeviceHealthSession.swift" \
   "$ROOT/app/mac/DeviceHealthSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/notification-session-test" \
-  -framework UserNotifications "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
+  -framework UserNotifications "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
   "$ROOT/app/mac/NotificationProtocol.swift" "$ROOT/app/mac/NotificationDelivery.swift" \
   "$ROOT/app/mac/NotificationSession.swift" "$ROOT/app/mac/NotificationBanner.swift" "$ROOT/app/mac/NotificationSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/notification-banner-test" \
@@ -208,14 +208,17 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/install-task-test" \
 spawn_job run_swift_test "$ROOT/build/.phone-station/command-session-test" \
   -framework CoreServices \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationState.swift" "$ROOT/app/mac/StationRunner.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/AdbCommandLine.swift" \
+  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/AdbCommandLine.swift" \
   "$ROOT/app/mac/TerminalLaunch.swift" "$ROOT/app/mac/CommandSession.swift" "$ROOT/app/mac/CommandSessionTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/ai-provider-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
   "$ROOT/app/mac/AIProvider.swift" "$ROOT/app/mac/AppClassification.swift" "$ROOT/app/mac/AISuggestions.swift" \
   "$ROOT/app/mac/AppGroups.swift" "$ROOT/app/mac/AIProviderTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/localization-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationLocalizationTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/operation-envelope-test" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
+  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/OperationEnvelopeTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/operation-contract-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
   "$ROOT/app/mac/OperationLedger.swift" "$ROOT/app/mac/PhoneRoster.swift" \
@@ -223,16 +226,16 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/operation-contract-test" \
 spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \
   "$ROOT/app/mac/PairingPrompt.swift" "$ROOT/app/mac/PairingPromptTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/usage-counters-test" \
-  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/UsageCountersTest.swift"
+  "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/UsageCountersTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/microphone-phone-test" \
-  -framework CryptoKit "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
+  -framework CryptoKit "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
   "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/PhoneRoster.swift" \
   "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" "$ROOT/app/mac/MicrophonePhoneTest.swift"
 
 # Compile MicrophoneSessionTest in Wave 1 and run it alongside ConnectionStatusTest on quiet CPU.
 spawn_job "$SWIFTC" -parse-as-library -swift-version 5 "$ROOT/app/mac/StationLocalization.swift" -target "$TARGET" -sdk "$SDK" \
   -framework AppKit -framework CoreAudio -framework CryptoKit \
-  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" \
+  "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" \
   "$ROOT/app/mac/PhoneRoster.swift" "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" \
   "$ROOT/app/mac/MicrophoneAudio.swift" "$ROOT/app/mac/MicrophoneSession.swift" \
   "$ROOT/app/mac/MicrophoneSessionTest.swift" \

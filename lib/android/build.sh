@@ -66,6 +66,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/HelperPins.java" \
   "$here/src/dev/phonestation/FilePolicy.java" \
   "$here/src/dev/phonestation/Json.java" \
+  "$here/src/dev/phonestation/OperationEnvelope.java" \
   "$here/src/dev/phonestation/StationPlaces.java" \
   "$here/src/dev/phonestation/StayAwake.java" \
   "$here/src/dev/phonestation/FileTypes.java" \
@@ -182,6 +183,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/CrossLinkTest.java" \
   "$here/test/LinkEventTest.java" \
   "$here/test/JsonTest.java" \
+  "$here/test/OperationContractTest.java" \
   "$here/test/FilePolicyTest.java" \
   "$here/test/FileOpsTest.java" \
   "$here/test/DirectoryListingTest.java" \
@@ -253,6 +255,7 @@ java -cp "$work/policy" dev.phonestation.DirectAddressTest
 (cd "$repo" && java -cp "$work/policy" dev.phonestation.CrossLinkTest)
 java -cp "$work/policy" dev.phonestation.LinkEventTest
 java -cp "$work/policy" dev.phonestation.JsonTest
+java -cp "$work/policy" dev.phonestation.OperationContractTest
 java -cp "$work/policy" dev.phonestation.FilePolicyTest
 java -cp "$work/policy" dev.phonestation.FileOpsTest
 java -cp "$work/policy" dev.phonestation.DirectoryListingTest
