@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,8 +15,9 @@ import (
 	relay "github.com/qx0657/phone-station/server/relay"
 )
 
-// The same black-box contract runs against the actual source, with real TLS,
-// on-disk state, and a recreated server. It never contacts a phone or public host.
+// The same black-box contract runs against relay.Open, the older on-disk contract,
+// with real TLS and a recreated server. Relay 6 restart lives in
+// server/relay/cmd/phone-relay/restart_test.go. This test never contacts a phone or public host.
 func TestRepositoryRelayContract(t *testing.T) {
 	cfg := relay.Config{DeviceID: "isolated-test", PhoneToken: "phone-test-token-000", DesktopToken: "desktop-test-token-000", StateDir: t.TempDir()}
 	current, err := relay.Open(cfg)
@@ -25,6 +27,9 @@ func TestRepositoryRelayContract(t *testing.T) {
 	var mu sync.RWMutex
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mu.RLock(); defer mu.RUnlock(); current.ServeHTTP(w, r) }))
 	defer server.Close()
+	if !strings.HasPrefix(server.URL, "https://127.0.0.1:") {
+		t.Fatalf("old contract listener %s", server.URL)
+	}
 	defer func() { mu.Lock(); defer mu.Unlock(); _ = current.Close() }()
 	digest := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
 	transport := pinnedTransport(hex.EncodeToString(digest[:]))

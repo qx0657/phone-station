@@ -78,12 +78,15 @@ final class RemoteLinkTest {
                 throw new AssertionError("listen");
             }
             int colon = lines[0].lastIndexOf(':');
+            if (!"127.0.0.1".equals(lines[0].substring(0, colon))) {
+                throw new AssertionError("listen");
+            }
             int port = Integer.parseInt(lines[0].substring(colon + 1));
             byte[] serverPin = unhex(lines[1].trim());
             LinkInvite invite = LinkInvite.parse(waitInvite(dir, process, captured, drain));
             String joinHost = LinkRemote.host(invite.endpoint);
             int joinPort = LinkRemote.port(invite.endpoint);
-            if (joinHost == null || joinPort < 1) {
+            if (!"127.0.0.1".equals(joinHost) || joinPort < 1) {
                 throw new AssertionError("invite");
             }
             RemoteLink.join(joining, joinHost, joinPort, unhex(invite.pin), hexBytes(invite.id, 16), hexBytes(invite.key, 16), "手机");

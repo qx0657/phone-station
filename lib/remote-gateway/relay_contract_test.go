@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -220,6 +221,8 @@ func TestRelayContract(t *testing.T) {
 }
 
 // Fixture only: proves the runner detects a relay that loses receipts on restart.
+// This is the old Open contract on a loopback httptest server. Relay 6 restart
+// stays in server/relay/cmd/phone-relay/restart_test.go.
 func TestRelayContractHarness(t *testing.T) {
 	for _, loseOnRestart := range []bool{false, true} {
 		t.Run(fmt.Sprint("lose-receipts-", loseOnRestart), func(t *testing.T) {
@@ -311,6 +314,9 @@ func TestRelayContractHarness(t *testing.T) {
 				}
 			}))
 			defer server.Close()
+			if !strings.HasPrefix(server.URL, "https://127.0.0.1:") {
+				t.Fatalf("old contract listener %s", server.URL)
+			}
 			digest := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
 			transport := pinnedTransport(hex.EncodeToString(digest[:]))
 			defer transport.CloseIdleConnections()

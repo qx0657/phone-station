@@ -73,7 +73,12 @@ func TestServeLoopbackOnlyInTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer running.close()
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = running.close()
+		}
+	})
 	host, _, err := net.SplitHostPort(running.addr)
 	if err != nil || host != "127.0.0.1" {
 		t.Fatalf("addr %s", running.addr)
@@ -97,6 +102,15 @@ func TestServeLoopbackOnlyInTest(t *testing.T) {
 	if missing.StatusCode != http.StatusNotFound {
 		t.Fatalf("old path %d", missing.StatusCode)
 	}
+	if err := running.close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	rebound, err := net.Listen("tcp", running.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound.Close()
 }
 
 func TestBadProxyDoesNotOpenState(t *testing.T) {
