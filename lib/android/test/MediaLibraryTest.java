@@ -49,6 +49,7 @@ final class MediaLibraryTest {
             Json items = ops.mediaItems("all");
             expect(items.get("count").longValue() == 3, "three items");
             expect(items.get("items").array().get(0).get("name").string().equals("clip.mp4"), "newest first");
+            expect(items.get("items").array().get(0).get("duration") == null, "walk omits duration");
             expect(ops.mediaItems("DCIM/Camera").get("count").longValue() == 2, "camera album");
             Json firstPage = ops.mediaItems("all", 0, 2, true);
             expect(firstPage.get("items").array().size() == 2 && firstPage.get("hasMore").boolValue(), "first page hasMore");
@@ -104,6 +105,10 @@ final class MediaLibraryTest {
             expect(walked == 1, "cold page scans once");
             Json next = ops.mediaItems("all", 1, 1, false);
             expect(MediaLibrary.scans == walked, "later page reuses the snapshot");
+            int warm = MediaLibrary.scans;
+            Json reread = MediaLibrary.albums(home, true);
+            expect(MediaLibrary.scans == warm + 1, "fresh album read scans again");
+            expect(reread.get("albums") != null, "fresh albums");
             expect(next.get("items").array().get(0).get("thumbnail") != null, "later page thumbnail");
 
             Path many = home.resolve("Pictures/Many");
@@ -176,6 +181,43 @@ final class MediaLibraryTest {
                 side.shutdownNow();
                 MediaLibrary.installPageSources(null, null);
                 MediaLibrary.jpegThumbnailer = previousJpeg;
+                MediaLibrary.clockMillis = -1;
+                MediaLibrary.dropSnapshot();
+            }
+            MediaLibrary.Index previousIndex = MediaLibrary.index;
+            AtomicBoolean decodedOriginalPage = new AtomicBoolean(false);
+            try {
+                MediaLibrary.dropSnapshot();
+                MediaLibrary.clockMillis = 30_000;
+                Path video = home.resolve("DCIM/Camera/clip.mp4");
+                Path photo = home.resolve("Pictures/Screenshots/shot.png");
+                MediaLibrary.index = ignored -> {
+                    MediaLibrary.Scan scan = new MediaLibrary.Scan();
+                    scan.items.add(new MediaLibrary.Item(video, "video", 5, 3_000, "DCIM/Camera", 15_500));
+                    scan.items.add(new MediaLibrary.Item(photo, "photo", 4, 1_000, "Pictures/Screenshots", 0));
+                    return scan;
+                };
+                Json indexed = MediaLibrary.items(home, "all", 0, 10, false);
+                Json videoRow = indexed.get("items").array().get(0);
+                Json photoRow = indexed.get("items").array().get(1);
+                expect("clip.mp4".equals(videoRow.get("name").string()) && "video".equals(videoRow.get("kind").string()), "indexed video");
+                expect(videoRow.get("duration").longValue() == 15_500, "video duration");
+                expect("shot.png".equals(photoRow.get("name").string()) && photoRow.get("duration") == null, "photo omits duration");
+                MediaLibrary.installPageSources(path -> null, path -> {
+                    decodedOriginalPage.set(true);
+                    return new byte[] {1};
+                });
+                MediaLibrary.jpegThumbnailer = path -> {
+                    decodedOriginalPage.set(true);
+                    return new byte[] {1};
+                };
+                Json emptyThumb = MediaLibrary.pageThumbnail(photo);
+                expect(!emptyThumb.get("decoded").boolValue() && emptyThumb.get("base64") == null, "missing system thumb stays empty");
+                expect(!decodedOriginalPage.get(), "page thumbnail does not decode the original");
+            } finally {
+                MediaLibrary.index = previousIndex;
+                MediaLibrary.jpegThumbnailer = previousJpeg;
+                MediaLibrary.installPageSources(null, null);
                 MediaLibrary.clockMillis = -1;
                 MediaLibrary.dropSnapshot();
             }

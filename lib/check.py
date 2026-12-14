@@ -54,6 +54,7 @@ MAC_TESTS = {
     "AIProvider": ["ClipboardProtocol", "AIProvider", "AppClassification", "AISuggestions", "AppGroups"],
     "LibraryStore": ["LibraryStore"],
     "PhotoThumbCache": ["PhotoThumbCache"],
+    "PhotoGroups": ["PhotoGroups"],
     "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
     "FolderOpen": ["LibraryStore", "FolderOpen"],

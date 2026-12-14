@@ -24,8 +24,8 @@ final class MediaLibrary {
     static final int MAX_EDGE = 160;
     static final int MAX_ITEMS = 200;
     static final int MAX_VISITS = 20000;
-    /** A repeat page inside this window reuses the previous library snapshot. */
-    static final long SNAPSHOT_MS = 4_000;
+    /** Later pages in one visit reuse the library snapshot. A refresh drops it. */
+    static final long SNAPSHOT_MS = 10 * 60 * 1000L;
     private static final byte[] PNG_MAGIC = new byte[] {(byte) 137, 80, 78, 71, 13, 10, 26, 10};
 
     interface Thumbnailer {
@@ -46,7 +46,7 @@ final class MediaLibrary {
     static volatile Thumbnailer jpegThumbnailer;
     /** Platform thumbnail cache. A non-empty result is the page thumbnail. */
     static volatile ThumbSource systemThumbnails;
-    /** Original-file decoder used only when the system thumbnail is missing. */
+    /** Original-file decoder. The page grid does not call it. */
     static volatile ThumbSource originalDecoder;
     /** Negative uses the wall clock. Tests pin a moment so the snapshot stays fresh. */
     static volatile long clockMillis = -1;
@@ -72,6 +72,11 @@ final class MediaLibrary {
     }
 
     static Json albums(Path home) {
+        return albums(home, false);
+    }
+
+    static Json albums(Path home, boolean fresh) {
+        if (fresh) { dropSnapshot(); }
         return albumResult(home, collect(home));
     }
 
@@ -140,7 +145,7 @@ final class MediaLibrary {
         return result;
     }
 
-    /** System cache first. The original file is decoded only when that cache is empty. */
+    /** System cache only. A missing thumbnail stays empty so the page does not decode the original. */
     static Json pageThumbnail(Path file) {
         ThumbSource system = systemThumbnails;
         if (system != null) {
@@ -150,30 +155,10 @@ final class MediaLibrary {
                     return thumbJson(cached, "system");
                 }
             } catch (IOException ignored) {
-                // Fall through to the original-file decoder.
-            }
-        }
-        if (originalDecoder != null) {
-            try {
-                byte[] decoded = originalDecoder.thumbnail(file);
-                if (decoded != null && decoded.length > 0) { return thumbJson(decoded, "file"); }
-            } catch (IOException ignored) {
                 return Json.obj().put("decoded", false);
             }
         }
-        Thumbnailer jpeg = jpegThumbnailer;
-        if (jpeg == null) {
-            return Json.obj().put("decoded", false);
-        }
-        try {
-            byte[] decoded = jpeg.thumbnail(file);
-            if (decoded == null || decoded.length == 0) {
-                return Json.obj().put("decoded", false);
-            }
-            return thumbJson(decoded, "file");
-        } catch (IOException error) {
-            return Json.obj().put("decoded", false);
-        }
+        return Json.obj().put("decoded", false);
     }
 
     private static Json thumbJson(byte[] bytes, String source) {
@@ -439,18 +424,26 @@ final class MediaLibrary {
         private final long bytes;
         private final long modified;
         private final String album;
+        private final long duration;
 
         Item(Path path, String kind, long bytes, long modified, String album) {
+            this(path, kind, bytes, modified, album, 0);
+        }
+
+        Item(Path path, String kind, long bytes, long modified, String album, long duration) {
             this.path = path;
             this.kind = kind;
             this.bytes = bytes;
             this.modified = modified;
             this.album = album;
+            this.duration = Math.max(0, duration);
         }
 
         private Json json() {
-            return Json.obj().put("path", path.toString()).put("name", path.getFileName().toString())
+            Json row = Json.obj().put("path", path.toString()).put("name", path.getFileName().toString())
                     .put("kind", kind).put("bytes", bytes).put("modified", modified).put("album", album);
+            if (duration > 0) { row.put("duration", duration); }
+            return row;
         }
     }
 

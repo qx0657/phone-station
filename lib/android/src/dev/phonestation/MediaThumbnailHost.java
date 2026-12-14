@@ -24,7 +24,7 @@ final class MediaThumbnailHost {
         MediaLibrary.installPageSources(path -> cachedThumbnail(context, path), path -> thumbnail(path, 384, true));
     }
 
-    /** Platform thumbnail for one gallery row. Null leaves the original file to the page decoder. */
+    /** Platform thumbnail for one gallery row. Null leaves that grid cell empty. */
     private static byte[] cachedThumbnail(Context context, Path file) throws IOException {
         if (context == null || file == null) { return null; }
         Uri collection = MediaStore.Files.getContentUri("external_primary");
@@ -48,7 +48,21 @@ final class MediaThumbnailHost {
     }
 
     private static MediaLibrary.Scan collect(Context context, Path home) {
-        String[] columns = {"_data", "_size", "date_modified"};
+        try {
+            return readIndex(context, home, true);
+        } catch (RuntimeException missingDuration) {
+            try {
+                return readIndex(context, home, false);
+            } catch (RuntimeException unavailable) {
+                return null; // Older providers can still use the shared-storage directory reader.
+            }
+        }
+    }
+
+    private static MediaLibrary.Scan readIndex(Context context, Path home, boolean withDuration) {
+        String[] columns = withDuration
+                ? new String[] {"_data", "_size", "date_modified", MediaStore.MediaColumns.DURATION}
+                : new String[] {"_data", "_size", "date_modified"};
         String where = "media_type IN (?,?) AND is_pending=0";
         try (Cursor rows = context.getContentResolver().query(MediaStore.Files.getContentUri("external_primary"),
                 columns, where, new String[]{"1", "3"}, "date_modified DESC, _id DESC")) {
@@ -61,16 +75,16 @@ final class MediaThumbnailHost {
                 String relative = home.relativize(path).toString();
                 String kind = MediaLibrary.kind(path.getFileName().toString());
                 if (kind == null || MediaLibrary.privateRelative(relative)) { continue; }
-                scan.items.add(new MediaLibrary.Item(path, kind, rows.getLong(1), rows.getLong(2) * 1000L,
-                        home.relativize(path.getParent()).toString()));
+                long duration = 0;
+                if (withDuration && !rows.isNull(3)) { duration = Math.max(0L, rows.getLong(3)); }
+                String album = path.getParent() == null ? "" : home.relativize(path.getParent()).toString();
+                scan.items.add(new MediaLibrary.Item(path, kind, rows.getLong(1), rows.getLong(2) * 1000L, album, duration));
                 if (scan.items.size() == MediaLibrary.MAX_VISITS) {
                     scan.truncated = rows.moveToNext();
                     break;
                 }
             }
             return scan;
-        } catch (RuntimeException unavailable) {
-            return null; // Older providers can still use the shared-storage directory reader.
         }
     }
 

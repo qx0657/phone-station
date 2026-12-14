@@ -105,6 +105,7 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 		{"storage_scan", `{}`, "storage.scan", ""},
 		{"storage_clean", `{"action":"preview","mode":"standard"}`, "storage.clean", `"mode":"standard"`},
 		{"media_albums", `{}`, "media.albums", ""},
+		{"media_albums", `{"fresh":true}`, "media.albums", `"fresh":true`},
 		{"media_items", `{"album":"all"}`, "media.items", `"album":"all"`},
 		{"media_thumbnail", `{"path":"/storage/emulated/0/a.jpg"}`, "media.thumbnail", `"path"`},
 		{"media_delete", `{"path":"/storage/emulated/0/a.jpg"}`, "media.delete", `"path"`},
