@@ -7,6 +7,9 @@
 | 文档 | 对应 | 这篇里有什么 |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | 三端系统与源码 | 组件关系、能力矩阵、身份边界及源码唯一归属 |
+| [phone-system-execution.md](phone-system-execution.md) | 全软件重构执行入口 | 下游 AI 先读「交接入口」，从 Task 01「冻结基线与跨端金样」开始，按任务依赖逐项验收 |
+| [phone-system-audit.md](phone-system-audit.md) | 全软件审计依据 | 架构、实现、交互与发布的审计发现、源码证据和改造优先级 |
+| [phone-gallery-refactor-spec.md](phone-gallery-refactor-spec.md) | 图库重构专项（方案 B） | 重写图库核心，分阶段迁移接口。专项 Task 01–14 对应全软件执行规范中的 G01–G14 |
 | [redesign.md](redesign.md) | 产品与界面重构 | 双向工作台方案：决定与边界、两档模式、局域网直连、Mac 主窗口与菜单栏、Android 三页、新能力设计、收费与开源边界、U0–U7 阶段与验收 |
 | [security.md](security.md) | 远程权限与攻击边界 | 手机端默认拒绝、分项授权、撤销、请求收紧与中继信任范围 |
 | [troubleshooting.md](troubleshooting.md) | 状态与任务恢复 | 认证、通道、Shizuku、结果未知、安装恢复和中继存储的排障入口 |
