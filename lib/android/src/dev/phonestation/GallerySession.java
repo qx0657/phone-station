@@ -379,11 +379,15 @@ final class GallerySession implements GalleryContract.Reader {
         if (versionOne && "./all".equals(requested)) {
             return slotOrEmpty(index, "dir/all");
         }
+        // A V1 name that already starts with dir/ is not a directory segment. Do not strip it and look it up again.
+        if (versionOne && requested.startsWith("dir/")) {
+            throw fault(GalleryContract.Code.INVALID_REQUEST);
+        }
         Integer exact = trySlot(index, requested);
         if (exact != null) {
             return exact;
         }
-        if (!versionOne || requested.startsWith("dir/")) {
+        if (!versionOne) {
             throw fault(GalleryContract.Code.INVALID_REQUEST);
         }
         return slotOrEmpty(index, "dir/" + requested);

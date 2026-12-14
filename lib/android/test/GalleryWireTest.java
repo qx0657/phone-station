@@ -26,6 +26,8 @@ final class GalleryWireTest {
         shrink();
         errors();
         entries();
+        sharedAdapter();
+        sharedTool();
         System.out.println("GalleryWireTest ok");
     }
 
@@ -286,6 +288,264 @@ final class GalleryWireTest {
             MediaLibrary.toolMode = previousMode;
             MediaLibrary.dropSnapshot();
         }
+    }
+
+    /** G13. Shared V1 uses the same generation. The old reader is not asked to invent aliases. */
+    private static void sharedAdapter() {
+        Library library = new Library(sampleRows());
+        Harness harness = new Harness(library, () -> SNAP);
+        GalleryWire wire = harness.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope);
+        Json summary = wire.albums(HOME, Json.obj().put("galleryVersion", 2), harness.budget);
+        int scans = library.scans;
+        Json v2 = wire.items(HOME, Json.obj()
+                .put("galleryVersion", 2)
+                .put("snapshot", SNAP)
+                .put("album", "dir/DCIM/Camera")
+                .put("limit", 36), harness.budget);
+        Json v1 = wire.items(HOME, Json.obj().put("album", "DCIM/Camera").put("offset", 0).put("limit", 36), harness.budget);
+        expect(paths(v2).equals(paths(v1)) && paths(v1).size() == 2, "v1 and v2 pages share the path sequence");
+        expect(library.scans == scans && library.scans == 1, "an ordinary v1 read does not scan again");
+        expect("dir/DCIM/Camera".equals(v2.get("items").array().get(0).get("album").string()), "v2 row keeps the real id");
+        expect("DCIM/Camera".equals(v1.get("items").array().get(0).get("album").string()), "v1 row uses the directory");
+        noVersionKeys(v1, "paired v1 page");
+        expect(summary.get("galleryVersion").longValue() == 2L, "the v2 summary stays versioned");
+
+        Library aliases = new Library(aliasRows());
+        Harness named = new Harness(aliases, () -> SNAP);
+        GalleryWire shared = named.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope);
+        Json listed = shared.albums(HOME, Json.obj().put("galleryVersion", 1), named.budget);
+        expect(ids(listed).equals(List.of("all", "./all", ".", "DCIM/Camera")), "shared v1 summary aliases");
+        expect(albumById(listed, ".").get("path") == null, "the root alias has no path");
+        expect(HOME.resolve("all").toString().equals(albumById(listed, "./all").get("path").string()), "literal all points at its directory");
+        expect(albumById(listed, "DCIM/Camera").get("path").string().equals(HOME.resolve("DCIM/Camera").toString()), "an ordinary directory keeps its path");
+        noVersionKeys(listed, "v1 summary");
+        Json aggregate = shared.items(HOME, Json.obj().put("album", "all").put("limit", 36).put("includeAlbums", true), named.budget);
+        expect(names(aggregate).equals(List.of("x.jpg", "root.jpg", "a.jpg")), "aggregate keeps source order");
+        expect(rowAlbums(aggregate).equals(List.of("./all", ".", "DCIM/Camera")), "row albums convert with the summary");
+        expect(ids(aggregate).equals(ids(listed)), "includeAlbums comes from the same generation");
+        expect(aliases.scans == 1 && named.session.published(), "the first v1 read publishes once");
+        noVersionKeys(aggregate, "includeAlbums page");
+        int held = aliases.scans;
+        Json root = shared.items(HOME, Json.obj().put("album", ".").put("limit", 36), named.budget);
+        Json literal = shared.items(HOME, Json.obj().put("album", "./all").put("limit", 36), named.budget);
+        expect(aliases.scans == held, "alias pages do not reread the library");
+        expect(".".equals(root.get("album").string()) && rowAlbums(root).equals(List.of(".")), "root id round-trips");
+        expect("./all".equals(literal.get("album").string()) && rowAlbums(literal).equals(List.of("./all")), "literal all round-trips");
+        expect(paths(root).equals(List.of(HOME.resolve("root.jpg").toString())), "root path");
+        expect(paths(literal).equals(List.of(HOME.resolve("all/x.jpg").toString())), "literal all path");
+        Json missing = shared.items(HOME, Json.obj().put("album", "No/Such").put("limit", 36), named.budget);
+        expect(missing.get("count").longValue() == 0L && missing.get("offset").longValue() == 0L && missing.get("items").array().isEmpty()
+                && !missing.get("hasMore").boolValue(), "unknown album is an empty page");
+        Json past = shared.items(HOME, Json.obj().put("album", "DCIM/Camera").put("offset", 9).put("limit", 36), named.budget);
+        expect(past.get("offset").longValue() == 9L && past.get("items").array().isEmpty() && !past.get("hasMore").boolValue()
+                && past.get("count").longValue() == 1L, "past the end echoes offset");
+        noVersionKeys(missing, "unknown album");
+        noVersionKeys(past, "past the end");
+        must(GalleryContract.Code.INVALID_REQUEST, () -> shared.items(HOME, Json.obj().put("album", "dir/Camera").put("limit", 1), named.budget));
+        must(GalleryContract.Code.INVALID_REQUEST, () -> shared.items(HOME, Json.obj().put("album", "dir/DCIM/Camera").put("limit", 1), named.budget));
+        expect(aliases.scans == held, "a prefixed v1 name does not scan or strip twice");
+
+        Library ordered = new Library(List.of(
+                row(8L, 5L, 1L, "", "8.jpg", null, 1, "image/jpeg", null),
+                row(7L, 5L, 1L, "all", "7.jpg", null, 1, "image/jpeg", null),
+                row(6L, 5L, 1L, "A/Camera", "6.jpg", null, 1, "image/jpeg", null),
+                row(5L, 5L, 1L, "B/Camera", "5.jpg", null, 1, "image/jpeg", null)));
+        Harness identity = new Harness(ordered, () -> SNAP);
+        GalleryWire f02 = identity.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope);
+        Json f02Summary = f02.albums(HOME, Json.obj().put("galleryVersion", 1), identity.budget);
+        expect(ids(f02Summary).equals(List.of("all", ".", "./all", "A/Camera", "B/Camera")), "f02 v1 ids");
+        Json f02Page = f02.items(HOME, Json.obj().put("album", "all").put("limit", 36), identity.budget);
+        expect(names(f02Page).equals(List.of("8.jpg", "7.jpg", "6.jpg", "5.jpg")), "f02 order");
+        expect(rowAlbums(f02Page).equals(List.of(".", "./all", "A/Camera", "B/Camera")), "f02 row albums");
+        expect(ordered.scans == 1, "f02 stays on one scan");
+        Json v2Summary = f02.albums(HOME, Json.obj().put("galleryVersion", 2), identity.budget);
+        expect(ids(v2Summary).equals(List.of("all", "dir/", "dir/all", "dir/A/Camera", "dir/B/Camera")), "f02 real ids");
+        expect(ordered.scans == 1, "f02 v2 reuses the generation");
+        Library duplicate = new Library(List.of(
+                row(8L, 5L, 1L, "", "8.jpg", null, 1, "image/jpeg", null),
+                row(8L, 4L, 1L, "A/Camera", "again.jpg", null, 1, "image/jpeg", null)));
+        Harness repeated = new Harness(duplicate, () -> SNAP);
+        must(GalleryContract.Code.SOURCE_UNAVAILABLE, () -> repeated.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope)
+                .albums(HOME, Json.obj().put("galleryVersion", 1), repeated.budget));
+        expect(!repeated.session.published(), "a duplicate id is not published");
+        Library reversed = new Library(List.of(
+                row(5L, 1L, 1L, "", "5.jpg", null, 1, "image/jpeg", null),
+                row(6L, 2L, 1L, "", "6.jpg", null, 1, "image/jpeg", null)));
+        Harness backward = new Harness(reversed, () -> SNAP);
+        must(GalleryContract.Code.SOURCE_UNAVAILABLE, () -> backward.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope)
+                .albums(HOME, Json.obj().put("galleryVersion", 2), backward.budget));
+
+        Library wide = new Library(sampleRows());
+        Harness shrunk = new Harness(wide, () -> SNAP);
+        GalleryWire shrinking = shrunk.wire(GalleryContract.Mode.SHARED, payload -> {
+            int count = payload.get("items") == null ? 0 : payload.get("items").array().size();
+            return count >= 2 ? 786_367L : 200L;
+        });
+        Json shortPage = shrinking.items(HOME, Json.obj().put("album", "DCIM/Camera").put("offset", 0).put("limit", 2), shrunk.budget);
+        int kept = shortPage.get("items").array().size();
+        expect(kept == 1 && !shortPage.get("truncated").boolValue(), "a short v1 page keeps the longest prefix");
+        noVersionKeys(shortPage, "short v1 page");
+        Json rest = shrinking.items(HOME, Json.obj().put("album", "DCIM/Camera").put("offset", kept).put("limit", 2), shrunk.budget);
+        expect(rest.get("offset").longValue() == kept && rest.get("items").array().size() == 1, "the caller advances by the received rows");
+        expect(!names(rest).equals(names(shortPage)), "the next offset is the remainder");
+        expect(wide.scans == 1, "shrinking does not reread");
+
+        Library freshRows = new Library(sampleRows());
+        int[] issued = {0};
+        String nextSnap = "fedcba9876543210fedcba9876543210";
+        Harness fresh = new Harness(freshRows, () -> issued[0]++ == 0 ? SNAP : nextSnap);
+        GalleryWire refreshing = fresh.wire(GalleryContract.Mode.SHARED, GalleryWireTest::envelope);
+        refreshing.albums(HOME, Json.obj().put("galleryVersion", 2).put("fresh", true), fresh.budget);
+        refreshing.items(HOME, Json.obj().put("galleryVersion", 2).put("snapshot", SNAP).put("album", "dir/DCIM/Camera").put("limit", 1), fresh.budget);
+        int beforeFresh = freshRows.scans;
+        Json rebuilt = refreshing.items(HOME, Json.obj().put("album", "DCIM/Camera").put("fresh", true).put("limit", 1), fresh.budget);
+        expect(freshRows.scans == beforeFresh + 1 && nextSnap.equals(fresh.session.snapshot()), "v1 fresh publishes a new generation");
+        noVersionKeys(rebuilt, "refreshed v1");
+        int afterFresh = freshRows.scans;
+        must(GalleryContract.Code.SNAPSHOT_EXPIRED, () -> refreshing.items(HOME, Json.obj()
+                .put("galleryVersion", 2).put("snapshot", SNAP).put("album", "dir/DCIM/Camera").put("limit", 1), fresh.budget));
+        expect(freshRows.scans == afterFresh, "the expired v2 page does not scan");
+    }
+
+    /** The tool entry selects the reader. Production defaults stay LEGACY_ONLY and OPT_IN. */
+    private static void sharedTool() {
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
+        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.OPT_IN, "wire default stays opt-in");
+        expect(GalleryWire.PRODUCTION_MODE != GalleryContract.Mode.SHARED, "wire default is not shared");
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
+        MediaLibrary.Library previousLibrary = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        int previousScans = MediaLibrary.scans;
+        int[] oldReads = {0};
+        try {
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(Path home) {
+                    oldReads[0]++;
+                    return Json.obj()
+                            .put("albums", Json.arr().add(Json.obj().put("id", "all").put("name", "全部").put("count", 0).put("bytes", 0)))
+                            .put("truncated", false);
+                }
+
+                @Override public Json items(Path home, String album, int offset, int limit) {
+                    oldReads[0]++;
+                    return Json.obj().put("album", album).put("items", Json.arr()).put("count", 0).put("offset", offset)
+                            .put("hasMore", false).put("truncated", false);
+                }
+            };
+            MediaLibrary.directoryWalk = false;
+            Library blocked = new Library(aliasRows());
+            Harness legacy = new Harness(blocked, () -> SNAP);
+            MediaLibrary.session = legacy.session;
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            must(GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION, () -> MediaLibrary.serve(
+                    "station_media_albums", Json.obj().put("galleryVersion", 2), HOME, GalleryWireTest::envelope));
+            expect(blocked.scans == 0 && oldReads[0] == 0, "legacy v2 does not read");
+            Json oldSummary = MediaLibrary.serve("station_media_albums", Json.obj(), HOME, GalleryWireTest::envelope);
+            expect(oldReads[0] == 1 && blocked.scans == 0, "legacy v1 uses the old reader");
+            expect(oldSummary.get("galleryVersion") == null && !oldSummary.emit().contains("./all"), "legacy v1 has no shared alias");
+
+            Library opted = new Library(aliasRows());
+            Harness opt = new Harness(opted, () -> SNAP);
+            MediaLibrary.session = opt.session;
+            MediaLibrary.toolMode = GalleryContract.Mode.OPT_IN;
+            int seen = oldReads[0];
+            Json optedPage = MediaLibrary.serve("station_media_items",
+                    Json.obj().put("album", "DCIM/Camera").put("limit", 1), HOME, GalleryWireTest::envelope);
+            expect(opted.scans == 0 && oldReads[0] == seen + 1, "opt-in v1 does not scan the new session");
+            expect("DCIM/Camera".equals(optedPage.get("album").string()), "opt-in v1 keeps the old album");
+            Json optedSummary = MediaLibrary.serve("station_media_albums",
+                    Json.obj().put("galleryVersion", 2), HOME, GalleryWireTest::envelope);
+            expect(opted.scans == 1 && optedSummary.get("galleryVersion").longValue() == 2L, "opt-in v2 uses the new session");
+
+            Library sharedRows = new Library(aliasRows());
+            Harness shared = new Harness(sharedRows, () -> SNAP);
+            MediaLibrary.session = shared.session;
+            MediaLibrary.toolMode = GalleryContract.Mode.SHARED;
+            int sharedOld = oldReads[0];
+            Json listed = MediaLibrary.serve("station_media_albums", Json.obj(), HOME, GalleryWireTest::envelope);
+            expect(ids(listed).equals(List.of("all", "./all", ".", "DCIM/Camera")), "shared tool returns v1 aliases");
+            expect(sharedRows.scans == 1 && oldReads[0] == sharedOld, "shared v1 does not call the old reader");
+            Json root = MediaLibrary.serve("station_media_items", Json.obj().put("album", ".").put("limit", 36), HOME, GalleryWireTest::envelope);
+            expect(sharedRows.scans == 1 && ".".equals(root.get("album").string()), "shared v1 page reuses the generation");
+            noVersionKeys(root, "shared tool page");
+            Json versionTwo = MediaLibrary.serve("station_media_albums", Json.obj().put("galleryVersion", 2), HOME, GalleryWireTest::envelope);
+            expect(sharedRows.scans == 1 && versionTwo.get("galleryVersion").longValue() == 2L, "shared v2 reuses the generation");
+
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            int beforeRoll = oldReads[0];
+            Json rolled = MediaLibrary.serve("station_media_albums", Json.obj(), HOME, GalleryWireTest::envelope);
+            expect(oldReads[0] == beforeRoll + 1 && sharedRows.scans == 1, "leaving shared uses the old reader");
+            expect(!rolled.emit().contains("./all"), "the old reader does not synthesize aliases");
+
+            MediaLibrary.session = null;
+            MediaLibrary.toolMode = GalleryContract.Mode.SHARED;
+            int walks = MediaLibrary.scans;
+            int beforeMissing = oldReads[0];
+            must(GalleryContract.Code.SOURCE_UNAVAILABLE, () -> MediaLibrary.serve("station_media_albums", Json.obj(), HOME, GalleryWireTest::envelope));
+            must(GalleryContract.Code.SOURCE_UNAVAILABLE, () -> MediaLibrary.serve(
+                    "station_media_items", Json.obj().put("album", "."), HOME, null));
+            expect(MediaLibrary.scans == walks && oldReads[0] == beforeMissing, "shared without a session does not fall back");
+        } finally {
+            MediaLibrary.session = previousSession;
+            MediaLibrary.toolMode = previousMode;
+            MediaLibrary.library = previousLibrary;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.scans = previousScans;
+            MediaLibrary.dropSnapshot();
+        }
+    }
+
+    private static void noVersionKeys(Json payload, String message) {
+        for (String key : new String[] {"galleryVersion", "snapshot", "nextCursor", "start", "cursor"}) {
+            expect(payload.get(key) == null, message + " " + key);
+        }
+        Json albums = payload.get("albums");
+        if (albums != null) {
+            for (Json album : albums.array()) {
+                expect(album.get("galleryVersion") == null && album.get("snapshot") == null, message + " album");
+            }
+        }
+        Json rows = payload.get("items");
+        if (rows != null) {
+            for (Json item : rows.array()) {
+                expect(item.get("galleryVersion") == null && item.get("id") == null && !item.emit().contains("thumbnail"), message + " item");
+            }
+        }
+    }
+
+    private static Json albumById(Json payload, String id) {
+        for (Json album : payload.get("albums").array()) {
+            if (id.equals(album.get("id").string())) {
+                return album;
+            }
+        }
+        throw new AssertionError(id);
+    }
+
+    private static List<String> paths(Json payload) {
+        List<String> values = new ArrayList<>();
+        for (Json item : payload.get("items").array()) {
+            values.add(item.get("path").string());
+        }
+        return values;
+    }
+
+    private static List<String> names(Json payload) {
+        List<String> values = new ArrayList<>();
+        for (Json item : payload.get("items").array()) {
+            values.add(item.get("name").string());
+        }
+        return values;
+    }
+
+    private static List<String> rowAlbums(Json payload) {
+        List<String> values = new ArrayList<>();
+        for (Json item : payload.get("items").array()) {
+            values.add(item.get("album").string());
+        }
+        return values;
     }
 
     private static void errors() {

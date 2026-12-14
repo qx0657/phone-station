@@ -19,6 +19,7 @@ enum GalleryProtocolTest {
         requests()
         oldSuccess()
         samples()
+        virtualIds()
         summaries()
         pages()
         errors()
@@ -106,6 +107,32 @@ enum GalleryProtocolTest {
         let v1 = try! GalleryProtocol().page(v1Body, request: GalleryPageRequest(album: "DCIM/Camera", position: .offset(1), limit: 36), album: v1Album)
         same(v1.rows, [v1Photo])
         precondition(v1.next == nil && !v1.partial, "v1 sample page")
+    }
+
+    /// Shared V1 aliases stay literal. A shortened page advances by the rows that arrived.
+    static func virtualIds() {
+        let summary = Data(#"{"albums":[{"id":"all","name":"全部","count":2,"bytes":2},{"id":"./all","name":"全部照片","count":1,"bytes":1,"path":"/storage/emulated/0/all"},{"id":".","name":"手机存储","count":1,"bytes":1}],"truncated":false}"#.utf8)
+        for preference in [GalleryPreference.legacy, GalleryPreference.preferV2] {
+            let decoded = try! GalleryProtocol().summary(summary, preference: preference)
+            same(decoded.version, .v1)
+            same(decoded.albums.map(\.id), ["all", "./all", "."])
+            same(decoded.albums[1].path, "/storage/emulated/0/all" as String?)
+            precondition(decoded.albums[2].path == nil, "root alias omits path")
+        }
+        malformed({ _ = try GalleryProtocol().summary(Data(#"{"galleryVersion":1,"albums":[{"id":"all","name":"全部","count":0,"bytes":0}],"truncated":false}"#.utf8), preference: .legacy) }, "v1 summary rejects version")
+        let root = GalleryAlbum(id: ".", name: "手机存储", count: 2, bytes: 2, path: nil)
+        let request = GalleryPageRequest(album: ".", position: .offset(0), limit: 36)
+        let page = Data(#"{"album":".","offset":0,"count":2,"hasMore":true,"truncated":false,"items":[{"path":"/storage/emulated/0/root.jpg","name":"root.jpg","kind":"photo","bytes":1,"modified":1,"album":"."}]}"#.utf8)
+        let decodedPage = try! GalleryProtocol().page(page, request: request, album: root)
+        same(decodedPage.rows.map(\.album), ["."])
+        same(decodedPage.next, .offset(1) as GalleryPosition?)
+        precondition(text(GalleryRequest.items(request), "album") == ".")
+        precondition(!keys(GalleryRequest.items(request)).contains("galleryVersion"), "v1 item request has no version")
+        precondition(text(GalleryRequest.items(GalleryPageRequest(album: "./all", position: .offset(0), limit: 36)), "album") == "./all")
+        malformed({ _ = try GalleryProtocol().page(Data(#"{"album":".","offset":0,"count":1,"hasMore":false,"truncated":false,"galleryVersion":1,"items":[]}"#.utf8), request: request, album: root) }, "v1 page rejects version")
+        malformed({ _ = try GalleryProtocol().page(Data(#"{"album":".","offset":0,"count":1,"hasMore":false,"truncated":false,"snapshot":"0123456789abcdef0123456789abcdef","items":[]}"#.utf8), request: request, album: root) }, "v1 page rejects snapshot")
+        malformed({ _ = try GalleryProtocol().page(Data(#"{"album":".","offset":0,"count":1,"hasMore":false,"truncated":false,"start":0,"items":[]}"#.utf8), request: request, album: root) }, "v1 page rejects start")
+        malformed({ _ = try GalleryProtocol().page(Data(#"{"album":".","offset":0,"count":1,"hasMore":false,"truncated":false,"nextCursor":null,"items":[]}"#.utf8), request: request, album: root) }, "v1 page rejects cursor")
     }
 
     static func summaries() {

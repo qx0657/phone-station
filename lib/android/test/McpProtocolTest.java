@@ -90,6 +90,7 @@ final class McpProtocolTest {
                 && linkInner.get("error").string().contains("版本无效"), "link batch version");
         legacyGalleryFreeze(files, listResult);
         galleryChannels(files);
+        sharedChannels(files);
         byte[] tooLarge = MediaPages.resultTooLarge();
         expect(tooLarge.length < 512 && new String(tooLarge, java.nio.charset.StandardCharsets.UTF_8).contains("RESULT_TOO_LARGE"), "result too large stays small");
         Files.deleteIfExists(home.resolve("g07.txt"));
@@ -277,6 +278,96 @@ final class McpProtocolTest {
             MediaLibrary.clockMillis = previousClock;
             MediaLibrary.dropSnapshot();
         }
+    }
+
+    /** G13. The public tool name follows the same mode switch as the internal reader. */
+    private static void sharedChannels(FileOps files) throws Exception {
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
+        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.OPT_IN, "production wire stays opt-in");
+        MediaLibrary.Library previousLibrary = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
+        int previousScans = MediaLibrary.scans;
+        int[] oldReads = {0};
+        int[] sessionScans = {0};
+        GalleryContract.Raw root = new GalleryContract.Raw(2L, 20L, 2L, null, "", "root.jpg", null, 1, "image/jpeg", null, false, false);
+        GalleryContract.Raw camera = new GalleryContract.Raw(1L, 10L, 1L, null, "DCIM/Camera", "a.jpg", null, 1, "image/jpeg", null, false, false);
+        try {
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.directoryWalk = false;
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(java.nio.file.Path ignored) {
+                    oldReads[0]++;
+                    return Json.parse("{\"albums\":[{\"id\":\"all\",\"name\":\"全部\",\"count\":0,\"bytes\":0}],\"truncated\":false}");
+                }
+
+                @Override public Json items(java.nio.file.Path ignored, String album, int offset, int limit) {
+                    oldReads[0]++;
+                    return Json.parse("{\"album\":\"" + album + "\",\"items\":[],\"count\":0,\"offset\":" + offset + ",\"hasMore\":false,\"truncated\":false}");
+                }
+            };
+            GalleryContract.Source source = new GalleryContract.Source() {
+                @Override public GalleryContract.Scope scope(java.nio.file.Path home) {
+                    return new GalleryContract.Scope(home, "external_primary", "readable");
+                }
+
+                @Override public void scan(GalleryContract.Scope scope, GalleryContract.Budget budget, GalleryContract.Sink sink) {
+                    sessionScans[0]++;
+                    sink.accept(root);
+                    sink.accept(camera);
+                }
+
+                @Override public void read(GalleryContract.Scope scope, java.util.List<Long> ids, GalleryContract.Budget budget, GalleryContract.Sink sink) {
+                    for (Long id : ids) {
+                        if (id == 2L) { sink.accept(root); }
+                        else if (id == 1L) { sink.accept(camera); }
+                    }
+                }
+            };
+            MediaLibrary.session = new GallerySession(source, () -> 0L, () -> "0123456789abcdef0123456789abcdef");
+            MediaLibrary.toolMode = GalleryContract.Mode.SHARED;
+            byte[] listed = McpProtocol.invokeTool("media_albums", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            Json summary = toolPayload(listed);
+            expect(summary.get("galleryVersion") == null && summary.get("albums").array().get(1).get("id").string().equals("."), "shared invoke returns the root alias");
+            expect(sessionScans[0] == 1 && oldReads[0] == 0, "shared invoke does not use the old reader");
+            byte[] pageBytes = McpProtocol.invokeTool("media_items",
+                    "{\"album\":\".\",\"limit\":36}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            Json page = toolPayload(pageBytes);
+            expect(".".equals(page.get("album").string()) && page.get("snapshot") == null && sessionScans[0] == 1, "shared invoke page reuses the generation");
+
+            MediaLibrary.toolMode = GalleryContract.Mode.OPT_IN;
+            byte[] oldPage = McpProtocol.invokeTool("media_items",
+                    "{\"album\":\"DCIM/Camera\",\"limit\":1}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            expect(sessionScans[0] == 1 && oldReads[0] == 1 && "DCIM/Camera".equals(toolPayload(oldPage).get("album").string()), "opt-in invoke keeps v1 on the old reader");
+            byte[] versionTwo = McpProtocol.invokeTool("media_albums",
+                    "{\"galleryVersion\":2}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            expect(toolPayload(versionTwo).get("galleryVersion").longValue() == 2L && sessionScans[0] == 1, "opt-in invoke reuses the published generation");
+
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            byte[] rejected = McpProtocol.invokeTool("media_albums",
+                    "{\"galleryVersion\":2}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            expect("UNSUPPORTED_GALLERY_VERSION".equals(toolPayload(rejected).get("code").string()), "legacy invoke rejects v2");
+            expect(sessionScans[0] == 1 && oldReads[0] == 1, "legacy rejection does not read");
+
+            MediaLibrary.session = null;
+            MediaLibrary.toolMode = GalleryContract.Mode.SHARED;
+            int walks = MediaLibrary.scans;
+            byte[] missing = McpProtocol.invokeTool("media_albums", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8), files, null);
+            expect("SOURCE_UNAVAILABLE".equals(toolPayload(missing).get("code").string()), "shared invoke without a session");
+            expect(MediaLibrary.scans == walks && oldReads[0] == 1, "shared invoke does not fall back");
+        } finally {
+            MediaLibrary.library = previousLibrary;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.session = previousSession;
+            MediaLibrary.toolMode = previousMode;
+            MediaLibrary.scans = previousScans;
+            MediaLibrary.dropSnapshot();
+        }
+    }
+
+    private static Json toolPayload(byte[] body) {
+        return Json.parse(Json.parse(new String(body, java.nio.charset.StandardCharsets.UTF_8)).get("content").array().get(0).get("text").string());
     }
 
     private static void lockProbe(FileOps files) throws Exception {

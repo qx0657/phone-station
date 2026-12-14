@@ -1694,6 +1694,39 @@ struct ConnectionStatusTest {
         precondition(!legacy.hasLaterGroups)
         precondition(!legacyScript.requests.contains { itemAlbum($0) == "DCIM/Camera" })
 
+        func echoVirtual(_ preference: GalleryPreference) async {
+            let script = GalleryScript()
+            let library = model(script, preference: preference)
+            let summary = Data(#"{"albums":[{"id":".","name":"手机存储","count":2,"bytes":2},{"id":"./all","name":"全部照片","count":1,"bytes":1,"path":"/storage/emulated/0/all"}],"truncated":false}"#.utf8)
+            script.replies = [
+                .data(summary),
+                .data(v1Page(".", 0, 2, false, [
+                    item("/storage/emulated/0/root.jpg", ".", 5),
+                    item("/storage/emulated/0/also.jpg", ".", 4),
+                ])),
+                .data(v1Page("./all", 0, 1, false, [item("/storage/emulated/0/all/x.jpg", "./all", 3)])),
+            ]
+            await library.ensure(station: station, route: route)
+            let sent = script.requests.compactMap(itemAlbum)
+            precondition(sent == [".", "./all"], "virtual ids \(preference) \(script.requests.map(GalleryScript.describe))")
+            precondition(!sent.contains("dir/") && !sent.contains("dir/all") && !sent.contains("dir/all"))
+            for request in script.requests {
+                if case .items = request {
+                    precondition(request.arguments["galleryVersion"] == nil, "virtual page sent a version")
+                }
+            }
+            if preference == .legacy {
+                precondition(script.requests.first?.arguments.isEmpty == true, "legacy summary adds fields")
+            } else {
+                precondition(integer(script.requests[0], "galleryVersion") == 2, "preferV2 summary")
+                precondition(script.requests.dropFirst().allSatisfy { $0.arguments["galleryVersion"] == nil }, "a v1 summary stays on v1")
+            }
+            let names = Set(library.items.map(\.name))
+            precondition(names.isSuperset(of: ["root.jpg", "also.jpg", "x.jpg"]), "virtual rows \(names)")
+        }
+        await echoVirtual(.legacy)
+        await echoVirtual(.preferV2)
+
         let catalogURL = URL(fileURLWithPath: "app/i18n/en.json")
         let catalog = try! JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as! [String: String]
         for key in ["重试本页", "重新读取", "查看连接与权限", "没有读取照片和视频的权限。", "图库已变化，请重新读取。", "读取位置无效，请重新读取。", "图库正忙，请稍后再试。", "读取照片和视频没有完成。", "系统图库暂时读不出来。", "读取超时，可以再试。", "读取超时，已保留刚才的照片和视频。"] {

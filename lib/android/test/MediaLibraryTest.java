@@ -367,6 +367,7 @@ final class MediaLibraryTest {
             legacyGalleryFreeze();
             scheduler(home);
             hostPolicy();
+            sharedEntry(home);
             System.out.println("MediaLibraryTest ok");
         } finally {
             MediaLibrary.thumbnailer = previous;
@@ -693,6 +694,105 @@ final class MediaLibraryTest {
             }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /** G13. FileOps reaches the shared reader only while the tool mode says so. */
+    private static void sharedEntry(Path home) {
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
+        MediaLibrary.Library previousLibrary = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        int previousScans = MediaLibrary.scans;
+        int[] oldReads = {0};
+        int[] sessionScans = {0};
+        try {
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.directoryWalk = false;
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(Path ignored) {
+                    oldReads[0]++;
+                    return Json.obj()
+                            .put("albums", Json.arr().add(Json.obj().put("id", "DCIM/Camera").put("name", "相机").put("count", 0).put("bytes", 0)))
+                            .put("truncated", false);
+                }
+
+                @Override public Json items(Path ignored, String album, int offset, int limit) {
+                    oldReads[0]++;
+                    return Json.obj().put("album", album == null ? "all" : album).put("items", Json.arr())
+                            .put("count", 0).put("offset", offset).put("hasMore", false).put("truncated", false);
+                }
+            };
+            GalleryContract.Source source = new GalleryContract.Source() {
+                @Override public GalleryContract.Scope scope(Path root) {
+                    return new GalleryContract.Scope(root, "external_primary", "readable");
+                }
+
+                @Override public void scan(GalleryContract.Scope scope, GalleryContract.Budget budget, GalleryContract.Sink sink) {
+                    sessionScans[0]++;
+                    sink.accept(new GalleryContract.Raw(2L, 20L, 2L, null, "", "root.jpg", null, 1, "image/jpeg", null, false, false));
+                    sink.accept(new GalleryContract.Raw(1L, 10L, 1L, null, "DCIM/Camera", "a.jpg", null, 1, "image/jpeg", null, false, false));
+                }
+
+                @Override public void read(GalleryContract.Scope scope, java.util.List<Long> ids, GalleryContract.Budget budget, GalleryContract.Sink sink) {
+                    for (Long id : ids) {
+                        if (id == 2L) {
+                            sink.accept(new GalleryContract.Raw(2L, 20L, 2L, null, "", "root.jpg", null, 1, "image/jpeg", null, false, false));
+                        } else if (id == 1L) {
+                            sink.accept(new GalleryContract.Raw(1L, 10L, 1L, null, "DCIM/Camera", "a.jpg", null, 1, "image/jpeg", null, false, false));
+                        }
+                    }
+                }
+            };
+            MediaLibrary.session = new GallerySession(source, () -> 0L, () -> "0123456789abcdef0123456789abcdef");
+            FileOps files = new FileOps(home);
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
+            try {
+                files.galleryRead("station_media_albums", Json.obj().put("galleryVersion", 2));
+                throw new AssertionError("legacy accepted v2");
+            } catch (GalleryContract.Fault fault) {
+                expect(fault.code == GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION, "legacy rejects v2");
+            }
+            expect(sessionScans[0] == 0, "legacy v2 does not scan");
+            Json legacy = files.galleryRead("station_media_albums", Json.obj());
+            expect(oldReads[0] == 1 && sessionScans[0] == 0 && !legacy.emit().contains("\".\""), "legacy v1 stays on the old reader");
+
+            MediaLibrary.toolMode = GalleryContract.Mode.OPT_IN;
+            Json opted = files.galleryRead("station_media_items", Json.obj().put("album", "DCIM/Camera").put("limit", 1));
+            expect(sessionScans[0] == 0 && oldReads[0] == 2 && "DCIM/Camera".equals(opted.get("album").string()), "opt-in v1 does not scan");
+            Json optedVersion = files.galleryRead("station_media_albums", Json.obj().put("galleryVersion", 2));
+            expect(sessionScans[0] == 1 && optedVersion.get("galleryVersion").longValue() == 2L, "opt-in v2 scans once");
+
+            MediaLibrary.session = new GallerySession(source, () -> 0L, () -> "0123456789abcdef0123456789abcdef");
+            sessionScans[0] = 0;
+            MediaLibrary.toolMode = GalleryContract.Mode.SHARED;
+            int before = oldReads[0];
+            Json shared = files.galleryRead("station_media_albums", Json.obj());
+            java.util.List<String> ids = new java.util.ArrayList<>();
+            for (Json album : shared.get("albums").array()) { ids.add(album.get("id").string()); }
+            expect(ids.equals(java.util.List.of("all", ".", "DCIM/Camera")), "shared file entry returns aliases");
+            expect(sessionScans[0] == 1 && oldReads[0] == before, "shared v1 does not use the old reader");
+            expect(shared.get("galleryVersion") == null && shared.get("snapshot") == null, "shared v1 summary has no version keys");
+            Json page = files.galleryRead("station_media_items", Json.obj().put("album", ".").put("limit", 36));
+            expect(sessionScans[0] == 1 && ".".equals(page.get("album").string()) && page.get("start") == null, "shared page reuses the generation");
+
+            MediaLibrary.session = null;
+            int walks = MediaLibrary.scans;
+            try {
+                files.galleryRead("station_media_albums", Json.obj());
+                throw new AssertionError("missing shared session returned a page");
+            } catch (GalleryContract.Fault fault) {
+                expect(fault.code == GalleryContract.Code.SOURCE_UNAVAILABLE, "missing shared session");
+            }
+            expect(MediaLibrary.scans == walks && oldReads[0] == before, "a missing shared session does not fall back");
+        } finally {
+            MediaLibrary.session = previousSession;
+            MediaLibrary.toolMode = previousMode;
+            MediaLibrary.library = previousLibrary;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.scans = previousScans;
+            MediaLibrary.dropSnapshot();
         }
     }
 

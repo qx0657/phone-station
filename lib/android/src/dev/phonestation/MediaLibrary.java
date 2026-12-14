@@ -53,7 +53,7 @@ final class MediaLibrary {
     static volatile Library library;
     /** New gallery session. Absent until a host installs one; reads then stay on the old core. */
     static volatile GalleryContract.Reader session;
-    /** Tool entry stays on the old reader until a test injects OPT_IN. Explicit version 2 is refused. */
+    /** Tool entry stays on the old reader. A test may select OPT_IN or SHARED. Version 2 is refused while this stays LEGACY_ONLY. */
     static volatile GalleryContract.Mode toolMode = GalleryContract.Mode.LEGACY_ONLY;
     /** Fixture tests walk directories. The phone turns this off so a missing library cannot scan shared storage. */
     static volatile boolean directoryWalk = true;
@@ -90,7 +90,8 @@ final class MediaLibrary {
 
     /**
      * Both gallery reads. The arguments are checked before any snapshot is dropped.
-     * Version 1 stays on the old reader. Version 2 runs only when a test sets {@link #toolMode}.
+     * Version 1 stays on the old reader unless {@link #toolMode} is SHARED.
+     * SHARED reads both versions from the same session and does not fall back.
      */
     static Json serve(String tool, Json arguments, Path home, ToLongFunction<Json> meter) {
         boolean albums = "station_media_albums".equals(tool);
@@ -98,10 +99,12 @@ final class MediaLibrary {
             throw new GalleryContract.Fault(GalleryContract.Code.INVALID_REQUEST);
         }
         GalleryWire.Checked checked = GalleryWire.inspect(arguments, albums);
-        if (checked.version == GalleryContract.Version.V2) {
-            if (toolMode != GalleryContract.Mode.OPT_IN && toolMode != GalleryContract.Mode.SHARED) {
-                throw new GalleryContract.Fault(GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION);
-            }
+        if (checked.version == GalleryContract.Version.V2
+                && toolMode != GalleryContract.Mode.OPT_IN
+                && toolMode != GalleryContract.Mode.SHARED) {
+            throw new GalleryContract.Fault(GalleryContract.Code.UNSUPPORTED_GALLERY_VERSION);
+        }
+        if (checked.version == GalleryContract.Version.V2 || toolMode == GalleryContract.Mode.SHARED) {
             if (!(session instanceof GallerySession live) || meter == null) {
                 throw new GalleryContract.Fault(GalleryContract.Code.SOURCE_UNAVAILABLE);
             }

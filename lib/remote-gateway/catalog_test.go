@@ -722,6 +722,8 @@ func TestGalleryGatewayForwardsRaw(t *testing.T) {
 		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","limit":1}`, map[string]string{"galleryVersion": "2", "snapshot": `"0123456789abcdef0123456789abcdef"`, "album": `"dir/DCIM/Camera"`, "limit": "1"}, []string{"cursor", "fresh", "offset", "includeAlbums"}},
 		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","cursor":"` + cursor + `","limit":1}`, map[string]string{"cursor": `"` + cursor + `"`, "galleryVersion": "2", "limit": "1"}, []string{"fresh", "offset"}},
 		{"media_items", `{"cursor":null,"limit":9007199254740993}`, map[string]string{"cursor": "null", "limit": "9007199254740993"}, []string{"galleryVersion"}},
+		{"media_items", `{"album":".","offset":0,"limit":36}`, map[string]string{"album": `"."`, "offset": "0", "limit": "36"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_items", `{"album":"./all","offset":9,"limit":1}`, map[string]string{"album": `"./all"`, "offset": "9", "limit": "1"}, []string{"galleryVersion", "snapshot", "cursor"}},
 	}
 	for _, item := range cases {
 		var got []byte
@@ -759,6 +761,14 @@ func TestGalleryGatewayForwardsRaw(t *testing.T) {
 		if item.args == `{}` && !bytes.Contains(body, []byte("全部")) {
 			t.Fatal("chinese name", string(body))
 		}
+	}
+
+	alias := []byte(`{"albums":[{"id":"all","name":"全部","count":2,"bytes":2},{"id":"./all","name":"全部照片","count":1,"bytes":1,"path":"/storage/emulated/0/all"},{"id":".","name":"手机存储","count":1,"bytes":1}],"truncated":false}`)
+	passed, passedCode := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"alias","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", alias, nil
+	})
+	if passedCode != http.StatusOK || !bytes.Contains(passed, []byte(`"./all"`)) || !bytes.Contains(passed, []byte(`"."`)) || bytes.Contains(passed, []byte("dir/")) || bytes.Contains(passed, []byte("galleryVersion")) {
+		t.Fatal(passedCode, string(passed))
 	}
 
 	denied := []byte(`{"content":[{"type":"text","text":"{\"error\":\"当前手机暂不支持这个图库版本。\",\"code\":\"UNSUPPORTED_GALLERY_VERSION\"}"}],"isError":true}`)
