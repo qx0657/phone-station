@@ -36,6 +36,8 @@ final class Station: ObservableObject {
     let health: DeviceHealthSession
     let remoteControls: RemoteControlsSession
     let pairing = WirelessPairingSession()
+    let operations: OperationLedger
+    private var operationFingerprint: String?
     private var workspaceNavigation = StationNavigation(home: .overview)
     private var settingsNavigation = StationNavigation(home: .settingsGeneral)
     private var suppressWorkspaceNavigation = false
@@ -191,9 +193,10 @@ final class Station: ObservableObject {
     private var pageWatch = Set<AnyCancellable>()
     private var lastLinkSerial: String?
 
-    init() {
+    init(operationFolder: URL? = nil) {
         let feedback = StationFeedback()
         self.feedback = feedback
+        operations = OperationLedger(folder: operationFolder ?? OperationLedger.supportFolder())
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
         torch = TorchSession(feedback: feedback)
@@ -443,7 +446,27 @@ final class Station: ObservableObject {
         NSApplication.shared.terminate(nil)
     }
 
+    func requestTargetConfirmation() {
+        showSettings(.connection)
+    }
+
+    func applyOperationSignal(deviceID: String?, connected: Bool, paused: Bool, endpoint: String, channel: String) {
+        let fingerprint = [deviceID ?? "", connected ? "1" : "0", paused ? "1" : "0", endpoint, channel].joined(separator: "\u{1}")
+        if fingerprint == operationFingerprint { return }
+        operationFingerprint = fingerprint
+        let identified = deviceID?.isEmpty == false
+        operations.rotate(to: identified ? deviceID : nil, allowMutations: connected && !paused && identified)
+    }
+
+    private func refreshOperationOwner() {
+        let deviceID = OperationIdentity.deviceID(serial: link.serial, seats: link.phones)
+        let route = workstationReadRoute
+        applyOperationSignal(deviceID: deviceID, connected: route.available && deviceID != nil,
+                             paused: isPhonePaused, endpoint: route.endpoint, channel: route.channel)
+    }
+
     private func wire() {
+        operations.onRotated = { [weak self] in self?.objectWillChange.send() }
         camera.allowed = { [weak self] in
             guard let self else { return false }
             return self.link.serial != nil && !self.isPhonePaused
@@ -552,6 +575,7 @@ final class Station: ObservableObject {
         }
         link.onSerial = { [weak self] serial in
             guard let self else { return }
+            self.refreshOperationOwner()
             let recovered = serial != nil && self.lastLinkSerial == nil
             self.lastLinkSerial = serial
             self.microphone.notePhones(self.link.phones, preferred: PhoneRoster.remembered(defaults: .standard))
@@ -567,6 +591,7 @@ final class Station: ObservableObject {
         remoteControls.onUpdated = { [weak self] in
             guard let self else { return }
             self.link.notePhoneFeatures(self.remoteControls.reading?.features)
+            self.refreshOperationOwner()
             self.publishEventIdentity()
             self.syncLocalMcp()
         }
@@ -577,6 +602,7 @@ final class Station: ObservableObject {
             guard let self else { return }
             let changed = self.link.remoteConnected != connected
             self.link.noteRemoteConnection(connected)
+            self.refreshOperationOwner()
             // RTT/status updates must not start another controls read each time.
             if !self.mcp.requestAvailable || changed {
                 self.remoteControls.refresh()
@@ -601,9 +627,11 @@ final class Station: ObservableObject {
             guard let self else { return }
             let wasPaused = self.link.phonePaused
             self.link.notePhonePaused(paused)
+            self.refreshOperationOwner()
             if wasPaused && !paused { self.microphone.noteLinkRecovered() }
         }
         mcp.onRoute = { [weak self] in
+            self?.refreshOperationOwner()
             self?.localEvents.consider()
         }
         torch.onQuit = {
@@ -612,6 +640,7 @@ final class Station: ObservableObject {
         setup.onFinished = { [weak self] in
             Task { await self?.link.probe(readingControls: true) }
         }
+        refreshOperationOwner()
         refreshMtPhone()
     }
 

@@ -3,15 +3,22 @@ import SwiftUI
 
 extension Station {
     /// Bind both the queued request and its reply to the route the user saw.
-    func libraryCall(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
-                     timeout: TimeInterval = 45) async throws -> [String: Any] {
-        guard route.available, route == workstationReadRoute else { throw CancellationError() }
+    func libraryCallData(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
+                         timeout: TimeInterval = 45) async throws -> Data {
+        let generation = operations.generation
+        guard route.available, route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
         let data = try await ClipboardRPC.call(endpoint: route.endpoint, token: route.token, name: name,
                                                 arguments: arguments, timeout: timeout) { @MainActor in
-            guard route == self.workstationReadRoute else { throw CancellationError() }
+            guard route == self.workstationReadRoute, self.operations.generation == generation else { throw CancellationError() }
         }
         try Task.checkCancellation()
-        guard route == workstationReadRoute else { throw CancellationError() }
+        guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+        return data
+    }
+
+    func libraryCall(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
+                     timeout: TimeInterval = 45) async throws -> [String: Any] {
+        let data = try await libraryCallData(route, name, arguments, timeout: timeout)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ClipboardRPC.Failure(message: "手机返回的数据不完整")
         }

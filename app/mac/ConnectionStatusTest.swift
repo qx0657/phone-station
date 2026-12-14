@@ -25,6 +25,7 @@ struct ConnectionStatusTest {
     @MainActor
     static func main() async {
         workstationPresentationTest()
+        operationBindingTest()
         activityReceiptsTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
@@ -1197,6 +1198,39 @@ struct ConnectionStatusTest {
         return ToolbarMarks(titles: ordered.map(\.title), text: text,
                             sendWidth: ordered.first?.width ?? 0, sendEnabled: ordered.first?.enabled ?? true,
                             debug: notes.joined(separator: " | "))
+    }
+
+    @MainActor
+    private static func operationBindingTest() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("station-operations-\(UUID().uuidString)", isDirectory: true)
+        let station = Station(operationFolder: folder)
+        let initial = station.operations.generation
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        let first = station.operations.currentOwner!
+        precondition(first.deviceID == "phone-a" && first.generation != initial)
+        station.applyOperationSignal(deviceID: "phone-b", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner?.deviceID == "phone-a")
+        precondition(station.operations.currentOwner?.generation != first.generation, "A→B→A invalidates the first generation")
+        let stale = OperationTicket(key: OperationKey(owner: first, taskID: UUID()),
+                                    deadline: ContinuousClock().now.advanced(by: .seconds(30)))
+        var sends = 0
+        if station.operations.authorizeSend(stale) { sends += 1 }
+        precondition(sends == 0, "fake network does not send for the old generation")
+        var updates = 0
+        if station.operations.currentOwner == stale.key.owner { updates += 1 }
+        precondition(updates == 0, "an old callback does not update the current device")
+        let live = station.operations.generation
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.generation != live, "the same address reconnects under a new generation")
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner == nil)
+        precondition(station.operations.confirmMessage == "请先确认目标手机")
+        precondition(station.operations.allowsLocalBrowsing)
+        station.requestTargetConfirmation()
+        precondition(station.settingsOpen && station.settingsPage == .connection, "missing identity opens the confirmation page")
+        try? FileManager.default.removeItem(at: folder)
     }
 
     private static func enclosingButton(_ view: NSView) -> NSButton? {

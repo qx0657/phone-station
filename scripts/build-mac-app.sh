@@ -216,6 +216,10 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/ai-provider-test" \
   "$ROOT/app/mac/AppGroups.swift" "$ROOT/app/mac/AIProviderTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/localization-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationLocalizationTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/operation-contract-test" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
+  "$ROOT/app/mac/OperationLedger.swift" "$ROOT/app/mac/PhoneRoster.swift" \
+  "$ROOT/app/mac/OperationContractTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \
   "$ROOT/app/mac/PairingPrompt.swift" "$ROOT/app/mac/PairingPromptTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/usage-counters-test" \
