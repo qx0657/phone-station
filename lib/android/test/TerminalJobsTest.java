@@ -69,6 +69,8 @@ final class TerminalJobsTest {
         TerminalJobs afterRestart = new TerminalJobs(jobs, (request, start) -> { throw new AssertionError("restarted"); });
         expect(afterRestart.readNow(direct, 0).get("state").string().equals("lost"));
         expect(linked.closeNow(direct).get("state").string().equals("running"));
+        expect(linked.closeNow(direct).get("state").string().equals("lost"));
+        expect(directStarts.get() == 1);
         expect(linked.readNow(direct, 0).get("state").string().equals("lost"));
         testReadback(jobs);
         jobs.close();

@@ -233,6 +233,11 @@ private func expectUntil(timeoutMs: Int = 1500, _ message: String = "", _ condit
         await expectUntil("capture switches to phone B after release") { captures.value.count == 3 && captures.value[2].started }
         captures.value[2].emit(.receiving)
         await expectUntil("phone B receiving") { session.status == .receiving }
+        precondition(captures.value[1].stopped, "phone A capture stays stopped after the switch")
+        captures.value[1].emit(.receiving)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        precondition(session.status == .receiving && captures.value[1].stopped,
+                     "a stopped capture cannot change the new phone")
 
         // 6. Route watch detects loss and noteLinkRecovered accelerates recovery
         reachableFlag.value = false

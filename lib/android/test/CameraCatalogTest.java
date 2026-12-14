@@ -28,6 +28,16 @@ final class CameraCatalogTest {
             expect(!shot.get("saved").boolValue(), "not taken on this computer");
             expect(shot.get("path").string().startsWith("Pictures/手机工位/"), "picture directory");
             expect(!Files.exists(root.resolve("nope.jpg")), "no image invented");
+            Json second = CameraCatalog.snapshot("back", true, "mac", "Mac");
+            expect(!second.get("saved").boolValue(), "camera request is only accepted");
+            expect(!second.get("id").string().equals(shot.get("id").string()), "each acceptance has its own receipt");
+            try (var files = Files.list(root)) {
+                if (files.anyMatch(path -> path.getFileName().toString().endsWith(".jpg"))) {
+                    throw new AssertionError("accepted camera wrote an image");
+                }
+            }
+            expect(Files.isRegularFile(root.resolve(shot.get("id").string() + ".json")), "receipt only");
+            expect(Files.isRegularFile(root.resolve(second.get("id").string() + ".json")), "second receipt only");
             System.out.println("CameraCatalogTest ok");
         } finally {
             CameraCatalog.receiptDir = previous;

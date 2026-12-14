@@ -41,6 +41,14 @@ final class OperationJobsTest {
         for (int i = 0; i < 100 && !jobs.status(id).get("state").string().equals("completed"); i++) { Thread.sleep(5); }
         expect(jobs.status(id).get("result").get("stdout").string().equals("done"));
         jobs.close();
+        try {
+            jobs.start("e".repeat(32), "shell", input, () -> { calls.incrementAndGet(); return Json.obj(); });
+            throw new AssertionError("closed service accepted work");
+        } catch (FileFailure expected) {
+            expect(expected.getMessage().contains("尚未执行"));
+        }
+        expect(calls.get() == 1);
+        jobs.close();
         OperationJobs restored = new OperationJobs(root);
         expect(restored.status(id).get("state").string().equals("completed"));
         expect(restored.status(queuedID).get("state").string().equals("expired"));

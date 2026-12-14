@@ -86,6 +86,15 @@ final class NotificationSyncStateTest {
         state.poll("mac", null, 20_000);
         expect(state.untilOffline(20_000) == 15_000L, "mac stays online for the poll window");
         expect(state.untilOffline(35_000) == -1L, "poll window ends without another contact");
+        String held = state.poll("mac", null, 21_000).get("cursor").string();
+        post(state, "chat", "dup", "once", 21_100);
+        Json repeated = state.poll("mac", held, 21_110);
+        expect(repeated.get("events").array().size() == 1, "cursor delivers the new event");
+        expect(repeated.get("events").array().get(0).get("key").string().equals("dup"), "the cursor names that event");
+        expect(state.poll("mac", held, 21_120).get("events").array().get(0).get("key").string().equals("dup"),
+                "the same cursor still names that event");
+        expect(state.poll("mac", repeated.get("cursor").string(), 21_130).get("events").array().isEmpty(),
+                "the advanced cursor is not delivered again");
         System.out.println("手机通知白名单、权限、去重、断线与队列边界通过");
     }
     private static void post(NotificationSyncState state, String pkg, String key, String body, long now) {

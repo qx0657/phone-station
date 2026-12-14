@@ -34,6 +34,9 @@ final class MicrophoneLeaseTest {
         check("ready".equals(lease.open("ready", id2, 25_000L)), "next lease acquires immediately after release");
         check(lease.clear(), "revoke clears active lease");
         check(!lease.hasActive(), "cleared lease is empty");
+        check("expired".equals(lease.markReady("ready", id2, 26_000L)), "ended lease cannot record");
+        check(!lease.isRecording() && !lease.hasActive(), "ended lease stays idle");
+        check(!lease.clear(), "clearing an empty lease does not release again");
 
         // Summary copy and semantic tones
         check("麦克风正在使用".equals(MicrophoneLease.summary("ready", true, true)), "recording summary");

@@ -2016,6 +2016,12 @@ struct ConnectionStatusTest {
         station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
         station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
         precondition(station.operations.generation != live, "the same address reconnects under a new generation")
+        let resumedOwner = station.operations.currentOwner!
+        let openTicket = OperationTicket(key: OperationKey(owner: resumedOwner, taskID: UUID()),
+                                         deadline: ContinuousClock().now.advanced(by: .seconds(30)))
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: true, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner == nil, "a paused phone accepts no mutation")
+        precondition(!station.operations.authorizeSend(openTicket), "pausing sends the open ticket 0 times")
         station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
         precondition(station.operations.currentOwner == nil)
         precondition(station.operations.confirmMessage == "请先确认目标手机")

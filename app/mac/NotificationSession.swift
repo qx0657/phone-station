@@ -185,7 +185,8 @@ final class NotificationSession: ObservableObject {
                 return
             }
             if iconRoute?.0 != endpoint || iconRoute?.1 != token {
-                icons.removeAll(); iconRoute = (endpoint, token); dismissBanners()
+                // A different route starts from a baseline and does not send the previous cursor.
+                icons.removeAll(); iconRoute = (endpoint, token); dismissBanners(); policy.disconnect()
             }
             let version = generation
             let consume = receiving && permission == .authorized && snapshot?.enabled == true && remoteBlocker == nil

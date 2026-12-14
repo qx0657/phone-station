@@ -73,6 +73,14 @@ enum CameraSessionTest {
             try CameraOBS.prepare(directory: collision, script: script, control: control, status: status)
             fatalError("same-name collection must not be overwritten")
         } catch is CameraFailure {}
+        let session = CameraSession()
+        session.stop()
+        guard case .idle = session.state else { preconditionFailure("stopping an idle camera does not start a capture") }
+        session.noteSerial("other-phone")
+        guard case .idle = session.state else { preconditionFailure("an idle camera ignores a serial change") }
+        precondition(session.notice.isEmpty, "an idle camera does not claim a saved capture")
+        let pictures = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        precondition(!pictures.contains { $0.pathExtension == "jpg" }, "accepting camera setup does not save a photo")
         print("CameraSessionTest ok")
     }
 
