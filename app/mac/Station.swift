@@ -37,6 +37,7 @@ final class Station: ObservableObject {
     let remoteControls: RemoteControlsSession
     let pairing = WirelessPairingSession()
     let operations: OperationLedger
+    let clean: CleanSession
     private var operationFingerprint: String?
     private var workspaceNavigation = StationNavigation(home: .overview)
     private var settingsNavigation = StationNavigation(home: .settingsGeneral)
@@ -196,7 +197,9 @@ final class Station: ObservableObject {
     init(operationFolder: URL? = nil) {
         let feedback = StationFeedback()
         self.feedback = feedback
-        operations = OperationLedger(folder: operationFolder ?? OperationLedger.supportFolder())
+        let ledgerFolder = operationFolder ?? OperationLedger.supportFolder()
+        operations = OperationLedger(folder: ledgerFolder)
+        clean = CleanSession(folder: ledgerFolder.appendingPathComponent("clean", isDirectory: true))
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
         torch = TorchSession(feedback: feedback)
@@ -217,6 +220,29 @@ final class Station: ObservableObject {
         transfers.routeFor = { [weak self] owner in
             guard let self, self.operations.currentOwner == owner else { return nil }
             return TransferRoute(owner: owner, endpoint: self.mcp.endpoint, token: self.mcp.token)
+        }
+        clean.transport = { [weak self] name, arguments in
+            guard let self else { throw CancellationError() }
+            do {
+                return try await self.libraryCallData(self.workstationReadRoute, name, arguments, timeout: 90)
+            } catch let failure as ClipboardRPC.Failure {
+                if failure.code == "unsupported" || failure.rawCode == "unsupported" || failure.rawCode == "unknown_tool" {
+                    throw CleanCallError.unsupported
+                }
+                if failure.code == "denied" || failure.rawCode == "denied" {
+                    throw CleanCallError.denied
+                }
+                throw failure
+            }
+        }
+    }
+
+    func syncCleanAccess() {
+        guard clean.batchEnabled else { return }
+        if let features = phoneFeatures, !features.allows("files.write") {
+            clean.revoke()
+        } else {
+            clean.bind(operations.currentOwner)
         }
     }
 
@@ -257,8 +283,18 @@ final class Station: ObservableObject {
                 observe(files); observe(transfers); observe(phoneVolume)
             case .apps:
                 observe(transfers)
-            case .photos, .cleanup:
+            case .photos:
                 break
+            case .cleanup:
+                if clean.batchEnabled {
+                    observe(clean)
+                    link.objectWillChange.sink { [weak self] _ in
+                        Task { @MainActor in self?.syncCleanAccess() }
+                    }.store(in: &pageWatch)
+                    remoteControls.objectWillChange.sink { [weak self] _ in
+                        Task { @MainActor in self?.syncCleanAccess() }
+                    }.store(in: &pageWatch)
+                }
             case .relay:
                 observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
             case .peripherals:
@@ -471,6 +507,7 @@ final class Station: ObservableObject {
         operations.onRotated = { [weak self] in
             self?.objectWillChange.send()
             self?.transfers.noteOwnerChanged()
+            self?.syncCleanAccess()
         }
         camera.allowed = { [weak self] in
             guard let self else { return false }

@@ -211,6 +211,7 @@ private struct CacheItem: Identifiable {
 
 struct CleanupPage: View {
     @ObservedObject var station: Station
+    @ObservedObject private var clean: CleanSession
     @ObservedObject private var scans: LibraryStore<String, StorageReport>
     private let route: WorkstationReadRoute
     @StationViewState private var notice = ""
@@ -223,6 +224,7 @@ struct CleanupPage: View {
     @StationViewState private var file: StorageReport.Candidate?
     init(station: Station) {
         self.station = station
+        _clean = ObservedObject(wrappedValue: station.clean)
         route = station.workstationReadRoute
         scans = station.library.storage
     }
@@ -277,10 +279,19 @@ struct CleanupPage: View {
         }
         .libraryPageInsets()
         .task { loadScan(force: false) }
+        .onAppear { if clean.batchEnabled { station.syncCleanAccess() } }
         .alert(StationL10n.text("清理所选缓存？"), isPresented: $confirming) {
             Button(StationL10n.text("取消"), role: .cancel) {}
             Button(StationL10n.text("清理缓存"), role: .destructive) { clearCache() }
-        } message: { Text(StationL10n.format("清理 {0} 个应用的缓存后无法恢复。", String(checked.count))) }
+        } message: {
+            if clean.batchEnabled {
+                let bytes = clean.offer?.targets.filter { checked.contains($0.package) }.reduce(Int64(0)) { $0 + $1.estimatedBytes } ?? 0
+                Text(StationL10n.format("清理 {0} 个应用的缓存，估计 {1}，无法恢复。目标：{2}",
+                                         String(checked.count), TransferBytes.text(bytes), checked.sorted().joined(separator: "、")))
+            } else {
+                Text(StationL10n.format("清理 {0} 个应用的缓存后无法恢复。", String(checked.count)))
+            }
+        }
         .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), presenting: file) { item in
             Button(StationL10n.text("取消"), role: .cancel) {}
             Button(StationL10n.text("移入回收站"), role: .destructive) { trash(item) }
@@ -389,10 +400,15 @@ struct CleanupPage: View {
                     Picker(StationL10n.text("缓存范围"), selection: $cacheMode) {
                         Text(StationL10n.text("手机工位")).tag("standard")
                         Text(StationL10n.text("其他应用 · Shizuku")).tag("enhanced")
-                    }.labelsHidden().fixedSize().disabled(busy).onChange(of: cacheMode) { _, _ in cache = nil; checked = []; notice = "" }
+                    }.labelsHidden().fixedSize()
+                        .disabled(busy || (clean.batchEnabled && (clean.actionsHidden || clean.receipt != nil)))
+                        .onChange(of: cacheMode) { _, _ in
+                            cache = nil; checked = []; notice = ""
+                            if clean.batchEnabled { clean.discardUnsentPreview() }
+                        }
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button(StationL10n.text("预览缓存")) { previewCache() }.disabled(busy)
+                    Button(StationL10n.text("预览缓存")) { previewCache() }.disabled(busy || (clean.batchEnabled && clean.actionsHidden))
                 }.padding(.horizontal, 14).padding(.vertical, 11)
                 Divider()
                 if let cache {
@@ -406,10 +422,14 @@ struct CleanupPage: View {
                                 })) {
                                     HStack {
                                         Text(item.id).lineLimit(1).truncationMode(.middle)
+                                        if clean.batchEnabled, let step = clean.receipt?.items.first(where: { $0.package == item.id }) {
+                                            Text(StationL10n.text(cacheStepTitle(step.state))).font(.caption).foregroundStyle(.secondary)
+                                        }
                                         Spacer()
                                         Text(TransferBytes.text(item.bytes)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                                     }
-                                }.disabled(busy).padding(.horizontal, 14).padding(.vertical, 8)
+                                }.disabled(busy || (clean.batchEnabled && (clean.readOnly || clean.actionsHidden || clean.receipt != nil)))
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
                                 if item.id != cache.last?.id { Divider().padding(.leading, 36) }
                             }
                         }
@@ -420,13 +440,36 @@ struct CleanupPage: View {
                                 Spacer()
                                 Button(StationL10n.format("清理所选缓存 · {0}", TransferBytes.text(cache.filter { checked.contains($0.id) }.reduce(0) { $0 + $1.bytes }))) {
                                     confirming = true
-                                }.buttonStyle(.borderedProminent).disabled(busy)
+                                }.buttonStyle(.borderedProminent)
+                                    .disabled(busy || (clean.batchEnabled && (clean.readOnly || clean.actionsHidden)))
                             }.padding(.horizontal, 14).padding(.vertical, 10)
                         }
                     }
                 } else {
                     Text(StationL10n.text("选择范围并点击预览缓存，确认后再清理。"))
                         .font(.callout).foregroundStyle(.secondary).padding(14)
+                }
+                if clean.batchEnabled, clean.receipt != nil || clean.flow == .unknown {
+                    Divider()
+                    HStack {
+                        Text(StationL10n.format("已完成 {0}，未执行 {1}，待核实 {2}",
+                                                String(clean.completedCount), String(clean.notRunCount), String(clean.unverifiedCount)))
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(StationL10n.text("核对")) {
+                            run {
+                                station.syncCleanAccess()
+                                await clean.refreshStatus()
+                                if let receipt = clean.receipt {
+                                    cache = receipt.items.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+                                }
+                            }
+                        }.disabled(busy || clean.actionsHidden || !clean.connected)
+                    }.padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                if clean.batchEnabled, !clean.notice.isEmpty {
+                    Text(StationL10n.text(clean.notice)).font(.callout).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.bottom, 10).textSelection(.enabled)
                 }
             }.librarySurface()
         }
@@ -453,7 +496,28 @@ struct CleanupPage: View {
             catch { if !(error is CancellationError) { notice = StationL10n.text(error.localizedDescription) } }
         }
     }
+    private func cacheStepTitle(_ state: CleanStepPhase) -> String {
+        switch state {
+        case .complete: return "已完成"
+        case .failed, .skipped: return "未执行"
+        case .pending, .running, .unknown: return "待核实"
+        }
+    }
     private func previewCache() {
+        if clean.batchEnabled {
+            run {
+                station.syncCleanAccess()
+                await clean.preview(mode: cacheMode == "enhanced" ? .enhanced : .standard)
+                if let offer = clean.offer, clean.flow == .preview || clean.flow == .confirming {
+                    cache = offer.targets.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+                    checked = []
+                } else if clean.readOnly {
+                    cache = clean.legacyRows.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+                    checked = []
+                }
+            }
+            return
+        }
         cache = nil; checked = []
         run {
             let reply = try await station.libraryCall(route, "storage_clean", ["action": "preview", "mode": cacheMode], timeout: 60)
@@ -467,6 +531,19 @@ struct CleanupPage: View {
     private func clearCache() {
         let packages = Array(checked)
         guard !packages.isEmpty else { return }
+        if clean.batchEnabled {
+            run {
+                station.syncCleanAccess()
+                guard clean.stage(packages) else { return }
+                await clean.confirm()
+                if let receipt = clean.receipt {
+                    cache = receipt.items.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+                }
+                checked = []
+                if clean.flow == .complete { rescan() }
+            }
+            return
+        }
         run {
             defer { cache = nil; checked = [] }
             let result = try await station.libraryCall(route, "storage_clean", ["action": "execute", "mode": cacheMode, "packages": packages, "confirm": true], timeout: 90)

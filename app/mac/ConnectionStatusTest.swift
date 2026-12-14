@@ -243,6 +243,9 @@ struct ConnectionStatusTest {
         sidebarContentSelectionTest()
         await transferOwnershipTest()
         do { try await rpcDeadlineTest() } catch { preconditionFailure("deadline test failed: \(error)") }
+        let cleanFolder = FileManager.default.temporaryDirectory.appendingPathComponent("clean-recovery-\(UUID().uuidString)", isDirectory: true)
+        await CleanRecoveryFixture.run(folder: cleanFolder)
+        try? FileManager.default.removeItem(at: cleanFolder)
         print("ConnectionStatusTest ok")
     }
 

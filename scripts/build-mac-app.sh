@@ -208,6 +208,10 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/install-task-test" \
 spawn_job run_swift_test "$ROOT/build/.phone-station/install-verdict-test" \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
   "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/InstallVerdict.swift" "$ROOT/app/mac/InstallVerdictTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/clean-protocol-test" \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
+  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/CleanProtocol.swift" \
+  "$ROOT/app/mac/CleanSession.swift" "$ROOT/app/mac/CleanProtocolTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/command-session-test" \
   -framework CoreServices \
   "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationState.swift" "$ROOT/app/mac/StationRunner.swift" \
