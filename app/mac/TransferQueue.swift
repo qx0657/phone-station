@@ -47,6 +47,10 @@ final class TransferQueue: ObservableObject {
     @Published private(set) var items: [Item] = []
     /// Called once after an attempt leaves the active slot. A failure does not stop the next item.
     var onFinished: ((Item) -> Void)?
+    /// Called when an attempt actually starts. Install registration happens before this.
+    var onStarted: ((Item) -> Void)?
+    /// Called when a failed attempt is queued again under the same transfer.
+    var onRetry: ((Item) -> Void)?
     /// Current session for this owner. Nil means the item must not be sent anywhere.
     var routeFor: (OperationOwner) -> TransferRoute? = { _ in nil }
     var beginScope: (URL) -> Bool = { $0.startAccessingSecurityScopedResource() }
@@ -86,8 +90,8 @@ final class TransferQueue: ObservableObject {
 
     @discardableResult
     func enqueue(name: String, file: URL, total: Int64, owner: OperationOwner, purpose: TransferPurpose,
-                 displayName: String? = nil, destination: String? = nil) -> UUID {
-        let id = UUID()
+                 displayName: String? = nil, destination: String? = nil, transferID: UUID? = nil) -> UUID {
+        let id = transferID ?? UUID()
         let scoped = beginScope(file)
         items.append(Item(id: id, key: OperationKey(owner: owner, taskID: UUID()), purpose: purpose,
                           attemptID: UUID(), name: name, displayName: displayName ?? name, destination: destination,
@@ -126,6 +130,7 @@ final class TransferQueue: ObservableObject {
         items[index].taskID = nil
         items[index].started = nil
         items[index].detail = ""
+        onRetry?(items[index])
         schedulePump()
     }
 
@@ -208,6 +213,7 @@ final class TransferQueue: ObservableObject {
             items[started].taskID = taskID
             items[started].state = .sending
             items[started].started = Date()
+            onStarted?(items[started])
             active = transferID
             inflight = Inflight(transferID: transferID, taskID: taskID, generation: generation)
         }

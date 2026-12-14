@@ -50,6 +50,7 @@ struct PhoneApp: Identifiable {
 
 struct AppsPage: View {
     @ObservedObject var station: Station
+    @ObservedObject private var installs: InstallCoordinator
     @ObservedObject private var groups: AppGroups
     @ObservedObject private var catalog: LibraryStore<String, [PhoneApp]>
     private let icons: AppImageCache
@@ -72,7 +73,6 @@ struct AppsPage: View {
     @StationViewState private var pinProgress: (done: Int, total: Int)?
     @StationViewState private var shellReady = false
     @StationViewState private var shellReason = "需要已授权的 Shizuku"
-    @StationViewState private var installFailed = false
     @StationViewState private var iconEpoch = 0
 
     private enum GroupDraft: Equatable {
@@ -92,6 +92,7 @@ struct AppsPage: View {
 
     init(station: Station) {
         self.station = station
+        _installs = ObservedObject(wrappedValue: station.installs)
         groups = station.appGroups
         route = station.workstationReadRoute
         catalog = station.library.apps
@@ -119,8 +120,7 @@ struct AppsPage: View {
     private var loading: Bool { route.available && slot.value == nil && slot.failure.isEmpty }
     private var error: String { slot.blockingFailure }
     private var listKey: AppListCacheKey { AppListCacheKey(endpoint: route.cacheKey.endpoint, device: route.cacheKey.device ?? "") }
-    private var pendingItem: TransferQueue.Item? { station.transfers.items.first { $0.id == station.pendingAPK } }
-    private var installing: Bool { station.library.installingAPK != nil && station.library.installingAPK == station.pendingAPK }
+    private var pendingItem: TransferQueue.Item? { station.transfers.items.last { $0.purpose == .install } }
     private var visible: [PhoneApp] {
         apps.filter {
             ($0.system == (scope == "system")) &&
@@ -190,10 +190,6 @@ struct AppsPage: View {
             if !changed.isEmpty { pin(changed) }
         }
         .onChange(of: order) { _, next in station.library.appsOrder = next }
-        .onChange(of: pendingItem?.state) { _, state in
-            guard state == .done, let item = pendingItem, let path = FileShare.phoneDownload(item.name) else { return }
-            install(path)
-        }
         .task {
             loadApps(force: false)
             await refreshShell()
@@ -295,9 +291,37 @@ struct AppsPage: View {
     }
 
     @ViewBuilder private var transferStatus: some View {
-        if let item = pendingItem {
+        if installs.enabled, let job = installs.visible {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(job.displayName).lineLimit(1)
+                    Spacer()
+                    if let item = station.transfers.items.first(where: { $0.id == job.transferID }),
+                       item.state == .queued || item.state == .sending {
+                        let pct = Int((Double(item.sent) / Double(max(item.total, 1))) * 100)
+                        Text(StationL10n.format("正在传送 {0}%", String(min(100, max(0, pct)))))
+                            .foregroundStyle(.secondary).monospacedDigit()
+                        ProgressView(value: Double(item.sent), total: max(1, Double(item.total))).frame(width: 90)
+                    } else if job.phase == .installing {
+                        Text(StationL10n.text("正在安装…")).foregroundStyle(.secondary)
+                    } else if job.phase == .unknown {
+                        Button(StationL10n.text("查看应用列表")) { loadApps(force: true) }
+                    } else if job.phase == .failed || job.phase == .cancelled, let item = station.transfers.items.first(where: { $0.id == job.transferID }), item.state == .failed {
+                        Button(StationL10n.text("重试传送")) { station.transfers.retry(item.id) }
+                    }
+                }
+                if job.delivered {
+                    Text(StationL10n.format("已送到手机：{0}", job.phonePath)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if !job.installNote.isEmpty {
+                    Text(StationL10n.text(job.installNote)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                } else if job.copyWarning {
+                    Text(StationL10n.text("请核对手机上可能留下的副本")).font(.caption).foregroundStyle(.secondary)
+                }
+            }.font(.callout)
+        } else if let item = pendingItem {
             HStack(spacing: 8) {
-                Text(item.name).lineLimit(1)
+                Text(item.displayName).lineLimit(1)
                 Spacer()
                 switch item.state {
                 case .queued, .sending:
@@ -306,13 +330,10 @@ struct AppsPage: View {
                         .foregroundStyle(.secondary).monospacedDigit()
                     ProgressView(value: Double(item.sent), total: max(1, Double(item.total))).frame(width: 90)
                 case .done:
-                    if installing { Text(StationL10n.text("正在安装…")).foregroundStyle(.secondary) }
-                    else if installFailed, let path = FileShare.phoneDownload(item.name) {
-                        Button(StationL10n.text("重试安装")) { install(path) }
-                    }
+                    Text(StationL10n.text("尚未安装")).foregroundStyle(.secondary)
                 case .failed:
                     Text(transferFailure(item)).foregroundStyle(StationPalette.caution).lineLimit(2)
-                    Button(StationL10n.text("重试传送")) { installFailed = false; station.transfers.retry(item.id) }
+                    Button(StationL10n.text("重试传送")) { station.transfers.retry(item.id) }
                 case .cancelled:
                     Text(StationL10n.text("已取消")).foregroundStyle(.secondary)
                 }
@@ -867,38 +888,7 @@ struct AppsPage: View {
 
     private func acceptAPK(_ url: URL) {
         guard url.pathExtension.lowercased() == "apk", route == station.workstationReadRoute else { return }
-        installFailed = false
-        station.pendingAPK = station.acceptDroppedFile(url, purpose: .install)
-        station.pendingAPKRoute = route
-    }
-
-    private func install(_ path: String) {
-        guard station.library.installingAPK == nil, route.available else { return }
-        let token = station.pendingAPK
-        station.library.installingAPK = token
-        installFailed = false
-        notice = StationL10n.text("正在安装…")
-        Task {
-            defer { if station.library.installingAPK == token { station.library.installingAPK = nil } }
-            let verdict: InstallVerdict
-            do {
-                let data = try await station.libraryCallData(route, "app_install", ["path": path], timeout: 90)
-                verdict = InstallVerdict.judge(data)
-            } catch {
-                verdict = InstallVerdict.afterInterrupt()
-            }
-            switch verdict {
-            case .succeeded:
-                notice = StationL10n.text("已安装。")
-                station.pendingAPK = nil
-                loadApps(force: true)
-            case .failed(_, let detail):
-                installFailed = true
-                notice = detail == "安装失败" ? StationL10n.text(detail) : detail
-            case .unverified:
-                notice = StationL10n.text("安装结果待核实。")
-            }
-        }
+        _ = station.enqueueInstall(url)
     }
 
     private func transferFailure(_ item: TransferQueue.Item) -> String {

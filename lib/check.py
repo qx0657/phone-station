@@ -68,6 +68,7 @@ MAC_TESTS = {
     "OperationContract": ["OperationContract", "OperationLedger", "PhoneRoster"],
     "OperationEnvelope": ["OperationContract", "ClipboardProtocol"],
     "CleanProtocol": ["OperationContract", "ClipboardProtocol", "CleanProtocol", "CleanSession"],
+    "InstallCoordinator": ["OperationContract", "ClipboardProtocol", "FileShare", "InstallVerdict", "InstallCoordinator"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.

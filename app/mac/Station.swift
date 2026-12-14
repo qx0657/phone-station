@@ -21,8 +21,7 @@ final class Station: ObservableObject {
     @Published var aiSection: AISection = .model
     let library = LibraryCache()
     var pendingPhotoReview = false
-    @Published var pendingAPK: UUID?
-    var pendingAPKRoute: WorkstationReadRoute?
+    let installs: InstallCoordinator
     let activity = ActivityListModel()
     let commands: CommandSession
     let login: LoginSession
@@ -200,6 +199,7 @@ final class Station: ObservableObject {
         let ledgerFolder = operationFolder ?? OperationLedger.supportFolder()
         operations = OperationLedger(folder: ledgerFolder)
         clean = CleanSession(folder: ledgerFolder.appendingPathComponent("clean", isDirectory: true))
+        installs = InstallCoordinator(folder: ledgerFolder.appendingPathComponent("installs", isDirectory: true))
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
         torch = TorchSession(feedback: feedback)
@@ -216,7 +216,39 @@ final class Station: ObservableObject {
         wire()
         bindPage()
         phoneVolume.attach(self)
-        transfers.onFinished = { [weak self] item in self?.placeUploaded(item) }
+        transfers.onFinished = { [weak self] item in
+            guard let self else { return }
+            if item.purpose == .install {
+                guard self.installs.enabled else { return }
+                let owner = item.key.owner
+                if item.state == .done, let path = FileShare.phoneDownload(item.name) {
+                    self.installs.transferEnded(item.id, owner: owner, result: .success(path))
+                } else {
+                    let fault = OperationFault(layer: .transport, code: .unknown, rawCode: nil, phase: .dispatched,
+                                               message: item.detail.isEmpty ? "传送失败" : item.detail)
+                    self.installs.transferEnded(item.id, owner: owner, result: .failure(fault))
+                }
+                return
+            }
+            self.placeUploaded(item)
+        }
+        transfers.onStarted = { [weak self] item in
+            guard item.purpose == .install else { return }
+            self?.installs.noteUploading(item.id)
+        }
+        transfers.onRetry = { [weak self] item in
+            guard item.purpose == .install else { return }
+            self?.installs.noteRetry(item.id)
+        }
+        installs.installer = { [weak self] request in
+            guard let self, self.operations.currentOwner == request.key.owner else { return .unverified(.targetChanged) }
+            do {
+                let data = try await self.libraryCallData(self.workstationReadRoute, "app_install", ["path": request.phonePath], timeout: 90)
+                return InstallVerdict.judge(data)
+            } catch {
+                return InstallVerdict.afterInterrupt()
+            }
+        }
         transfers.routeFor = { [weak self] owner in
             guard let self, self.operations.currentOwner == owner else { return nil }
             return TransferRoute(owner: owner, endpoint: self.mcp.endpoint, token: self.mcp.token)
@@ -283,6 +315,7 @@ final class Station: ObservableObject {
                 observe(files); observe(transfers); observe(phoneVolume)
             case .apps:
                 observe(transfers)
+                if installs.enabled { observe(installs) }
             case .photos:
                 break
             case .cleanup:
@@ -395,6 +428,42 @@ final class Station: ObservableObject {
         }
         let id = transfers.enqueue(name: name, file: url, total: Int64(size), owner: owner, purpose: purpose)
         feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", dest)
+        return id
+    }
+
+    /// Register the install before the transfer can start. The switch-off path only delivers the file.
+    @discardableResult
+    func enqueueInstall(_ url: URL) -> UUID? {
+        guard url.pathExtension.lowercased() == "apk" else { return nil }
+        guard installs.enabled else {
+            let id = acceptDroppedFile(url, purpose: .install)
+            feedback.notice = StationL10n.text("尚未安装")
+            return id
+        }
+        let display = url.lastPathComponent
+        guard mcp.requestAvailable, let owner = operations.currentOwner else {
+            feedback.notice = StationL10n.text("请先确认目标手机")
+            return nil
+        }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values?.isRegularFile == true, let size = values?.fileSize, Int64(size) <= FileShare.maxShareBytes else {
+            feedback.notice = StationL10n.text("这份文件太大或不是普通文件，还没有送上链路。")
+            return nil
+        }
+        let transferID = UUID()
+        let stored = InstallCoordinator.uploadName(transferID)
+        guard let phonePath = FileShare.phoneDownload(stored) else { return nil }
+        let request = InstallRequest(key: OperationKey(owner: owner, taskID: UUID()), transferID: transferID, phonePath: phonePath)
+        do {
+            try installs.register(request)
+        } catch {
+            feedback.notice = StationL10n.text((error as? OperationFault)?.message ?? "尚未安装")
+            return nil
+        }
+        installs.label(transferID, display)
+        let id = transfers.enqueue(name: stored, file: url, total: Int64(size), owner: owner, purpose: .install,
+                                   displayName: display, transferID: transferID)
+        feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", phonePath)
         return id
     }
 

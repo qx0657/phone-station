@@ -246,6 +246,9 @@ struct ConnectionStatusTest {
         let cleanFolder = FileManager.default.temporaryDirectory.appendingPathComponent("clean-recovery-\(UUID().uuidString)", isDirectory: true)
         await CleanRecoveryFixture.run(folder: cleanFolder)
         try? FileManager.default.removeItem(at: cleanFolder)
+        let installFolder = FileManager.default.temporaryDirectory.appendingPathComponent("install-recovery-\(UUID().uuidString)", isDirectory: true)
+        await InstallRecoveryFixture.run(folder: installFolder)
+        try? FileManager.default.removeItem(at: installFolder)
         print("ConnectionStatusTest ok")
     }
 
