@@ -7,7 +7,7 @@ struct AIAppInfo: Codable, Equatable {
 }
 
 enum AppCategory: String, CaseIterable, Codable {
-    case social = "社交通讯", shopping = "购物", finance = "支付理财", travel = "出行地图"
+    case social = "社交通讯", ai = "人工智能", shopping = "购物", finance = "支付理财", travel = "出行地图"
     case lifestyle = "美食生活", video = "视频", music = "音乐音频", reading = "阅读资讯"
     case tools = "工具", games = "游戏", photography = "摄影图像"
 
@@ -32,6 +32,29 @@ enum AppCategory: String, CaseIterable, Codable {
         (.social, "com.facebook.orca", ["Facebook Messenger"]),
         (.social, "com.whatsapp.w4b", ["WhatsApp Business"]),
         (.social, "com.tencent.tim", ["TIM"]),
+        (.ai, "com.larus.nova", ["豆包"]),
+        (.ai, "com.aliyun.tongyi", ["通义千问"]),
+        (.ai, "com.baidu.newapp", ["文心一言", "文小言"]),
+        (.ai, "com.moonshot.kimichat", ["Kimi"]),
+        (.ai, "com.deepseek.chat", ["DeepSeek"]),
+        (.ai, "com.zhipuai.qingyan", ["智谱清言"]),
+        (.ai, "com.tencent.hunyuan.app.chat", ["腾讯元宝"]),
+        (.ai, "com.iflytek.spark", ["讯飞星火"]),
+        (.ai, "com.singularity.tiangong", ["天工"]),
+        (.ai, "com.xproducer.yingshiai", ["海螺 AI", "海螺AI"]),
+        (.ai, "com.bytedance.dreamina", ["即梦", "即梦AI", "Dreamina"]),
+        (.ai, "com.lemon.dreamina", []),
+        (.ai, "kling.ai.video.chat", ["可灵", "可灵AI"]),
+        (.ai, "com.qihoo.namiso", ["纳米 AI 搜索", "纳米AI搜索"]),
+        (.ai, "com.metaso", ["秘塔 AI 搜索", "秘塔AI搜索"]),
+        (.ai, "com.openai.chatgpt", ["ChatGPT"]),
+        (.ai, "com.anthropic.claude", ["Claude"]),
+        (.ai, "com.google.android.apps.bard", ["Gemini"]),
+        (.ai, "com.microsoft.copilot", ["Microsoft Copilot"]),
+        (.ai, "ai.perplexity.app.android", ["Perplexity"]),
+        (.ai, "com.poe.android", ["Poe"]),
+        (.ai, "ai.x.grok", ["Grok"]),
+        (.ai, "ai.character.app", ["Character.AI", "Character AI"]),
         (.shopping, "com.taobao.taobao", ["淘宝"]),
         (.shopping, "com.tmall.wireless", ["天猫", "手机天猫"]),
         (.shopping, "com.jingdong.app.mall", ["京东"]),

@@ -46,7 +46,7 @@ enum AIProviderTest {
         }
         await fails(containing: "Chat Completions") { try await client("bad-envelope").testConnection() }
 
-        await grouping(client: client("groups"), failing: client("rejected"))
+        try await grouping(client: client("groups"), failing: client("rejected"), naming: client("ai-group"))
         let unknown = AIAppInfo(label: "未知", package: "pkg0", system: false)
         await fails(containing: "JSON") { _ = try await SmartGrouping.classify([unknown], client: client("bad-content")) }
 
@@ -63,7 +63,7 @@ enum AIProviderTest {
         print("AIProviderTest ok")
     }
 
-    @MainActor private static func grouping(client: AIChatClient, failing: AIChatClient) async {
+    @MainActor private static func grouping(client: AIChatClient, failing: AIChatClient, naming: AIChatClient) async throws {
         func app(_ package: String, _ label: String, system: Bool = false) -> AIAppInfo {
             AIAppInfo(label: label, package: package, system: system)
         }
@@ -86,7 +86,44 @@ enum AIProviderTest {
         precondition(AppCategory.local(app("com.ss.android.ugc.aweme.lite", "其他")) == .video)
         precondition(AppCategory.local(app("com.dragon.read", "番茄免费小说")) == .reading)
         precondition(AppCategory.local(app("com.tencent.mm", "微信", system: true)) == nil)
-        precondition(AppCategory.allCases.count == 11)
+        precondition(AppCategory.allCases.map(\.rawValue) == [
+            "社交通讯", "人工智能", "购物", "支付理财", "出行地图", "美食生活", "视频", "音乐音频", "阅读资讯", "工具", "游戏", "摄影图像"
+        ])
+        let stay: [(String, String, AppCategory)] = [
+            ("com.lemon.lv", "剪映", .video),
+            ("com.mt.mtxx.mtxx", "美图秀秀", .photography),
+            ("com.niksoftware.snapseed", "Snapseed", .photography),
+            ("com.adobe.lrmobile", "Lightroom", .photography),
+            ("com.vsco.cam", "VSCO", .photography),
+            ("com.eg.android.AlipayGphone", "支付宝", .finance),
+            ("com.tencent.mm", "微信", .social),
+            ("com.tencent.mobileqq", "QQ", .social),
+            ("cn.wps.moffice_eng", "WPS", .tools),
+        ]
+        for item in stay { precondition(AppCategory.local(app(item.0, item.1)) == item.2, item.1) }
+        let aiPackages = [
+            "com.larus.nova", "com.aliyun.tongyi", "com.baidu.newapp", "com.moonshot.kimichat", "com.deepseek.chat",
+            "com.zhipuai.qingyan", "com.tencent.hunyuan.app.chat", "com.iflytek.spark", "com.singularity.tiangong",
+            "com.xproducer.yingshiai", "com.bytedance.dreamina", "com.lemon.dreamina", "kling.ai.video.chat",
+            "com.qihoo.namiso", "com.metaso", "com.openai.chatgpt", "com.anthropic.claude", "com.google.android.apps.bard",
+            "com.microsoft.copilot", "ai.perplexity.app.android", "com.poe.android", "ai.x.grok", "ai.character.app",
+        ]
+        for package in aiPackages { precondition(AppCategory.local(app(package, "App")) == .ai, package) }
+        let aiLabels = [
+            "豆包", "通义千问", "文心一言", "文小言", "Kimi", "DeepSeek", "智谱清言", "腾讯元宝", "讯飞星火", "天工",
+            "海螺 AI", "海螺AI", "即梦", "即梦AI", "Dreamina", "可灵", "可灵AI", "纳米 AI 搜索", "纳米AI搜索",
+            "秘塔 AI 搜索", "秘塔AI搜索", "ChatGPT", "Claude", "Gemini", "Microsoft Copilot", "Perplexity", "Poe",
+            "Grok", "Character.AI", "Character AI",
+        ]
+        for label in aiLabels { precondition(AppCategory.local(app("vendor.\(label)", " \(label) ")) == .ai, label) }
+        for label in ["AI", "智能", "助手", "GPT", "智能家居", "美图", "ChatGPT Plus", "海螺", "纳米", "Copilot", "元宝", "千问"] {
+            precondition(AppCategory.local(app("vendor.generic.\(label)", label)) == nil, label)
+        }
+        precondition(AppCategory.local(app("com.hihonor.voice", "荣耀语音助手", system: true)) == nil)
+        precondition(AppCategory.local(app("com.hihonor.yoyo", "YOYO", system: true)) == nil)
+        precondition(AppCategory.local(app("vendor.yoyo", "YOYO")) == nil)
+        precondition(AppCategory.local(app("vendor.honor", "荣耀语音助手")) == nil)
+        precondition(AppCategory.local(app("com.larus.nova", "豆包", system: true)) == nil)
         var requests: [[String]] = []
         let run = groups.organize(apps) { batch in
             if !requests.isEmpty {
@@ -155,6 +192,53 @@ enum AIProviderTest {
             return ["pending": .games]
         }?.value
         precondition(restored.members["手动"] == ["pending"] && restored.members["游戏"] == nil && !restored.canUndo)
+
+        let named = try await SmartGrouping.classify([
+            app("pkg.ai", "未知甲"), app("pkg.other", "未知乙")
+        ], client: naming)
+        precondition(named == ["pkg.ai": .ai], "an invented model name does not create a group")
+
+        let quietSuite = "PhoneStation.Grouping.Quiet.\(UUID())"
+        let quietDefaults = UserDefaults(suiteName: quietSuite)!
+        defer { quietDefaults.removePersistentDomain(forName: quietSuite) }
+        let quiet = AppGroups(defaults: quietDefaults)
+        let quietRun = quiet.organize([app("com.tencent.mm", "微信")]) { _ in preconditionFailure("already local") }
+        precondition(quietRun == nil && quiet.members["人工智能"] == nil && quiet.members["社交通讯"] == ["com.tencent.mm"])
+
+        let againSuite = "PhoneStation.Grouping.Again.\(UUID())"
+        let againDefaults = UserDefaults(suiteName: againSuite)!
+        defer { againDefaults.removePersistentDomain(forName: againSuite) }
+        let legacy: [String: [String]] = [
+            "工作": ["com.moonshot.kimichat"],
+            "工具": ["com.larus.nova", "vendor.spark", "old.tool", "cn.wps.moffice_eng"],
+            "视频": ["com.lemon.lv"],
+            "摄影图像": ["com.mt.mtxx.mtxx", "com.niksoftware.snapseed", "com.adobe.lrmobile", "com.vsco.cam"],
+            "支付理财": ["com.eg.android.AlipayGphone"],
+            "社交通讯": ["com.tencent.mm", "com.tencent.mobileqq"],
+        ]
+        againDefaults.set(legacy, forKey: "phoneAppGroups")
+        let again = AppGroups(defaults: againDefaults)
+        again.move(["com.openai.chatgpt"], to: nil)
+        let againApps = [
+            app("com.larus.nova", "豆包"), app("vendor.spark", "讯飞星火"), app("old.tool", "旧工具"),
+            app("cn.wps.moffice_eng", "WPS"), app("com.lemon.lv", "剪映"),
+            app("com.mt.mtxx.mtxx", "美图秀秀"), app("com.niksoftware.snapseed", "Snapseed"),
+            app("com.adobe.lrmobile", "Lightroom"), app("com.vsco.cam", "VSCO"),
+            app("com.eg.android.AlipayGphone", "支付宝"), app("com.tencent.mm", "微信"), app("com.tencent.mobileqq", "QQ"),
+            app("com.moonshot.kimichat", "Kimi"), app("com.deepseek.chat", "DeepSeek"), app("com.openai.chatgpt", "ChatGPT"),
+            app("com.hihonor.yoyo", "YOYO", system: true),
+        ]
+        let againRun = again.organize(againApps) { _ in preconditionFailure("these apps are already decided") }
+        precondition(againRun == nil)
+        precondition(again.members["人工智能"] == ["com.deepseek.chat", "com.larus.nova", "vendor.spark"])
+        precondition(again.members["工具"] == ["old.tool", "cn.wps.moffice_eng"])
+        precondition(again.members["视频"] == ["com.lemon.lv"])
+        precondition(again.members["摄影图像"] == ["com.mt.mtxx.mtxx", "com.niksoftware.snapseed", "com.adobe.lrmobile", "com.vsco.cam"])
+        precondition(again.members["支付理财"] == ["com.eg.android.AlipayGphone"])
+        precondition(again.members["社交通讯"] == ["com.tencent.mm", "com.tencent.mobileqq"])
+        precondition(again.members["工作"] == ["com.moonshot.kimichat"])
+        precondition(!again.members.values.joined().contains("com.openai.chatgpt"))
+        precondition(again.names == ["社交通讯", "人工智能", "支付理财", "视频", "工具", "摄影图像", "工作"])
     }
 
     @MainActor private static func configuration() throws {
