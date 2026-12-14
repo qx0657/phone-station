@@ -107,6 +107,9 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/AppMic.java" \
   "$here/src/dev/phonestation/StorageScan.java" \
   "$here/src/dev/phonestation/StorageClean.java" \
+  "$here/src/dev/phonestation/CleanContract.java" \
+  "$here/src/dev/phonestation/CleanStore.java" \
+  "$here/src/dev/phonestation/CleanBatch.java" \
   "$here/src/dev/phonestation/CallFailure.java" \
   "$here/src/dev/phonestation/MediaCatalog.java" \
   "$here/src/dev/phonestation/MediaLibrary.java" \
@@ -182,6 +185,8 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/FileOpsTest.java" \
   "$here/test/DirectoryListingTest.java" \
   "$here/test/StorageScanTest.java" \
+  "$here/test/CleanBatchTest.java" \
+  "$here/test/CleanStoreTest.java" \
   "$here/test/MediaLibraryTest.java" \
   "$here/test/AppGuardTest.java" \
   "$here/test/AppFolderLayoutTest.java" \
@@ -250,6 +255,8 @@ java -cp "$work/policy" dev.phonestation.FilePolicyTest
 java -cp "$work/policy" dev.phonestation.FileOpsTest
 java -cp "$work/policy" dev.phonestation.DirectoryListingTest
 java -cp "$work/policy" dev.phonestation.StorageScanTest
+java -cp "$work/policy" dev.phonestation.CleanBatchTest
+java -cp "$work/policy" dev.phonestation.CleanStoreTest
 java -cp "$work/policy" dev.phonestation.MediaLibraryTest
 java -cp "$work/policy" dev.phonestation.AppGuardTest
 java -cp "$work/policy" dev.phonestation.AppFolderLayoutTest
