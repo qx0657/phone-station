@@ -226,55 +226,103 @@ struct ClipboardSyncPolicy {
     }
 }
 
-/// One App request at a time; the HTTP timeout starts after leaving this queue.
+/// One App request at a time. The deadline is fixed when the request joins this queue.
 actor StationRPCQueue {
-    private struct Entry {
-        var id: UUID
-        var priority: Int
-        var operation: () async throws -> Data
-        var reply: CheckedContinuation<Data, Error>
+    private final class Slot {
+        let id: UUID
+        let priority: Int
+        let deadline: ContinuousClock.Instant?
+        let operation: () async throws -> Data
+        let reply: CheckedContinuation<Data, Error>
+        var expire: Task<Void, Never>?
+        private var resumed = false
+        init(id: UUID, priority: Int, deadline: ContinuousClock.Instant?, operation: @escaping () async throws -> Data,
+             reply: CheckedContinuation<Data, Error>) {
+            self.id = id
+            self.priority = priority
+            self.deadline = deadline
+            self.operation = operation
+            self.reply = reply
+        }
+        func finish(_ result: Result<Data, Error>) {
+            guard !resumed else { return }
+            resumed = true
+            expire?.cancel()
+            reply.resume(with: result)
+        }
     }
-    private var pending: [Entry] = []
+    private var pending: [Slot] = []
     private var running: (UUID, Task<Void, Never>)?
     private var preferredCount = 0
     private var completed = 0
     private var failures = 0
     private var peakWaiting = 0
     private var reportAt = ProcessInfo.processInfo.systemUptime
+    private let clock = ContinuousClock()
     private let logger = Logger(subsystem: "com.qx0657.phonestation", category: "rpc")
     var waitingCount: Int { pending.count }
 
     func run(priority: Int, operation: @escaping () async throws -> Data) async throws -> Data {
+        try await run(priority: priority, deadline: nil, operation: operation)
+    }
+    func run(priority: Int, deadline: ContinuousClock.Instant?, operation: @escaping () async throws -> Data) async throws -> Data {
         let id = UUID()
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { reply in
-                guard !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+                let slot = Slot(id: id, priority: priority, deadline: deadline, operation: operation, reply: reply)
+                guard !Task.isCancelled else { slot.finish(.failure(CancellationError())); return }
                 guard pending.count < 64 else {
-                    reply.resume(throwing: ClipboardRPC.Failure(message: "请求队列已满，本次尚未执行")); return
+                    slot.finish(.failure(ClipboardRPC.Failure(message: "请求队列已满，本次尚未执行"))); return
                 }
-                pending.append(Entry(id: id, priority: priority, operation: operation, reply: reply))
+                if let deadline, clock.now >= deadline {
+                    slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage))); return
+                }
+                pending.append(slot)
+                arm(slot)
                 peakWaiting = max(peakWaiting, pending.count)
                 startNext()
             }
         }, onCancel: { Task { await self.cancel(id) } })
     }
+    private func arm(_ slot: Slot) {
+        guard let deadline = slot.deadline else { return }
+        let id = slot.id
+        slot.expire = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            self.expire(id)
+        }
+    }
+    private func expire(_ id: UUID) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        let slot = pending.remove(at: index)
+        slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage)))
+        if running == nil { startNext() }
+    }
     private func cancel(_ id: UUID) {
         if let index = pending.firstIndex(where: { $0.id == id }) {
-            pending.remove(at: index).reply.resume(throwing: CancellationError())
+            pending.remove(at: index).finish(.failure(CancellationError()))
         } else if running?.0 == id { running?.1.cancel() }
     }
     private func startNext() {
         guard running == nil, !pending.isEmpty else { return }
         // User actions go first, but a stream of copies cannot starve diagnostics.
         let index = preferredCount >= 3 ? 0 : pending.indices.min { pending[$0].priority < pending[$1].priority }!
+        let slot = pending[index]
+        if let deadline = slot.deadline, clock.now >= deadline {
+            pending.remove(at: index)
+            slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage)))
+            startNext()
+            return
+        }
         preferredCount = index == 0 ? 0 : preferredCount + 1
-        let entry = pending.remove(at: index)
+        pending.remove(at: index)
+        slot.expire?.cancel()
         let task = Task {
             let result: Result<Data, Error>
             do {
                 try Task.checkCancellation()
-                let data = try await entry.operation()
+                let data = try await slot.operation()
                 try Task.checkCancellation()
                 result = .success(data)
             } catch { result = .failure(error); failures += 1 }
@@ -284,11 +332,11 @@ actor StationRPCQueue {
                 logger.notice("MCP scheduler: completed=\(self.completed), failed=\(self.failures), peakWaiting=\(self.peakWaiting)")
                 completed = 0; failures = 0; peakWaiting = 0; reportAt = now
             }
-            entry.reply.resume(with: result)
+            slot.finish(result)
             running = nil
             startNext()
         }
-        running = (entry.id, task)
+        running = (slot.id, task)
     }
 }
 
@@ -322,11 +370,14 @@ enum ClipboardRPC {
         var fromTool = false
         var errorDescription: String? { message }
     }
+    static let notSentMessage = "这次请求还没发出就超时了。"
     static func call(endpoint: String, token: String, name: String, arguments: [String: Any]) async throws -> Data {
         try await call(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: 8)
     }
     static func call(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval,
                      onStart: (() async throws -> Void)? = nil) async throws -> Data {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(timeout))
         let queuedAt = ProcessInfo.processInfo.systemUptime
         let priority: Int
         switch name {
@@ -339,12 +390,16 @@ enum ClipboardRPC {
             priority = 2
         default: priority = 0
         }
-        return try await queue.run(priority: priority) {
+        return try await queue.run(priority: priority, deadline: deadline) {
             try await onStart?()
             try Task.checkCancellation()
+            let remaining = deadline - clock.now
+            guard remaining > .zero else { throw Failure(message: notSentMessage) }
+            let limit = seconds(remaining)
+            guard limit > 0 else { throw Failure(message: notSentMessage) }
             let startedAt = ProcessInfo.processInfo.systemUptime
             do {
-                let data = try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: timeout)
+                let data = try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: limit)
                 let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
                 if elapsed >= 6 {
                     logger.notice("MCP slow reply: tool=\(name, privacy: .public), queueMs=\(Int((startedAt - queuedAt) * 1000)), requestMs=\(Int(elapsed * 1000))")
@@ -356,9 +411,20 @@ enum ClipboardRPC {
             }
         }
     }
-    /// 长等待单独发出，避免挡住剪贴板、通知和控件请求。
+    /// 长等待单独发出，避免挡住剪贴板、通知和控件请求。它仍使用自己的预算，预算用尽则不发送。
     static func callDetached(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval) async throws -> Data {
-        try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: timeout)
+        guard timeout > 0 else { throw Failure(message: notSentMessage) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(timeout))
+        try Task.checkCancellation()
+        let remaining = deadline - clock.now
+        let limit = seconds(remaining)
+        guard limit > 0 else { throw Failure(message: notSentMessage) }
+        return try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: limit)
+    }
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
     }
     private static func send(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval) async throws -> Data {
         guard let url = URL(string: endpoint), url.scheme == "http", url.host == "127.0.0.1", url.path == "/mcp",

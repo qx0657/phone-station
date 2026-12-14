@@ -334,18 +334,33 @@ func TestExpiredQueuedLinkCallDoesNotTouchSession(t *testing.T) {
 		t.Error("expired request reached session")
 		return "", nil, nil
 	}
-	g.linkMu.Lock()
+	lease, ok := g.link.TryAcquire()
+	if !ok {
+		t.Fatal("zero value gate did not grant")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
 		_, _, err := g.callLink(ctx, "0123456789abcdef0123456789abcdef", "device.status", []byte("{}"))
 		finished <- err
 	}()
-	cancel()
-	g.linkMu.Unlock()
-	if err := <-finished; err != context.Canceled || !g.eventsReady {
-		t.Fatal("cancelled queue entry changed session", err)
+	deadline := time.Now().Add(time.Second)
+	for g.link.waiting() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
+	if g.link.waiting() != 1 {
+		t.Fatal("cancelled call was not queued")
+	}
+	cancel()
+	select {
+	case err := <-finished:
+		if err != context.Canceled || !g.eventsReady {
+			t.Fatal("cancelled queue entry changed session", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel waited for the lease")
+	}
+	lease.Release()
 }
 
 func TestStorageBatchLinkOpIgnoresBatchId(t *testing.T) {

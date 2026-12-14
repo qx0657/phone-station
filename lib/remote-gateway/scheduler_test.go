@@ -131,3 +131,21 @@ func TestCLIAndAppShareTheSameRemotePermit(t *testing.T) {
 		t.Fatal("CLI bypassed App scheduler")
 	}
 }
+
+func TestSchedulerDeadlineExpiresWithoutTheLinkPermit(t *testing.T) {
+	var g gateway
+	lease, ok := g.link.TryAcquire()
+	if !ok {
+		t.Fatal("lease")
+	}
+	defer lease.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, err := g.link.Acquire(ctx)
+	if err != context.DeadlineExceeded {
+		t.Fatal(err)
+	}
+	if g.link.waiting() != 0 {
+		t.Fatal("expired waiter stayed queued")
+	}
+}

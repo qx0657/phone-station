@@ -55,3 +55,17 @@ func TestControlPresenceSkipsRepeatedMCPProbesButRechecksNewSessions(t *testing.
 		t.Fatal("offline check queued work")
 	}
 }
+
+func TestHealthBusyLinkProbeDoesNotSend(t *testing.T) {
+	g := &gateway{linkLocal: true}
+	lease, ok := g.link.TryAcquire()
+	if !ok {
+		t.Fatal("lease")
+	}
+	defer lease.Release()
+	before := g.mode()
+	result := g.probeLocal("")
+	if !result.skipped || result.ok || g.mode() != before {
+		t.Fatal(result, g.mode())
+	}
+}

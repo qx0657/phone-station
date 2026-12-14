@@ -242,6 +242,7 @@ struct ConnectionStatusTest {
         await remoteControlsTest()
         sidebarContentSelectionTest()
         await transferOwnershipTest()
+        do { try await rpcDeadlineTest() } catch { preconditionFailure("deadline test failed: \(error)") }
         print("ConnectionStatusTest ok")
     }
 
@@ -1503,6 +1504,84 @@ struct ConnectionStatusTest {
         station.requestTargetConfirmation()
         precondition(station.settingsOpen && station.settingsPage == .connection, "missing identity opens the confirmation page")
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    @MainActor
+    static func rpcDeadlineTest() async throws {
+        let queue = StationRPCQueue()
+        final class Gate: @unchecked Sendable {
+            var release: CheckedContinuation<Data, Error>?
+            var sent = 0
+        }
+        let gate = Gate()
+        let holder = Task {
+            try await queue.run(priority: 0) {
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                    gate.release = cont
+                }
+            }
+        }
+        var spins = 0
+        while gate.release == nil {
+            await Task.yield()
+            spins += 1
+            precondition(spins < 10_000, "holder did not start")
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let expired = Task {
+            try await queue.run(priority: 0, deadline: clock.now.advanced(by: .milliseconds(30))) {
+                gate.sent += 1
+                return Data()
+            }
+        }
+        do {
+            _ = try await expired.value
+            preconditionFailure("deadline returned success")
+        } catch {
+            precondition(error.localizedDescription == ClipboardRPC.notSentMessage, "deadline error lost: \(error.localizedDescription)")
+        }
+        precondition(clock.now - started < .milliseconds(800), "deadline waited for the holder")
+        precondition(gate.sent == 0, "expired request was sent")
+        let cancelled = Task {
+            try await queue.run(priority: 1) {
+                gate.sent += 1
+                return Data()
+            }
+        }
+        spins = 0
+        while await queue.waitingCount != 1 {
+            await Task.yield()
+            spins += 1
+            precondition(spins < 10_000, "cancel target was not queued")
+        }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            preconditionFailure("cancel must throw")
+        } catch is CancellationError {
+        } catch { preconditionFailure("cancel resumed as \(error)") }
+        let waiting = await queue.waitingCount
+        precondition(gate.sent == 0 && waiting == 0, "cancelled request stayed queued or ran")
+        let followed = Task {
+            try await queue.run(priority: 0, deadline: clock.now.advanced(by: .seconds(2))) {
+                gate.sent += 1
+                return Data("ok".utf8)
+            }
+        }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        precondition(gate.sent == 0, "next request started before release")
+        gate.release?.resume(returning: Data())
+        _ = try await holder.value
+        let body = try await followed.value
+        precondition(body == Data("ok".utf8) && gate.sent == 1, "remaining budget did not run after release")
+        do {
+            _ = try await ClipboardRPC.callDetached(endpoint: "http://127.0.0.1/mcp", token: "fixture",
+                                                     name: "station_test_detached", arguments: [:], timeout: 0)
+            preconditionFailure("detached request without budget was sent")
+        } catch {
+            precondition(error.localizedDescription == ClipboardRPC.notSentMessage, "detached budget error lost: \(error.localizedDescription)")
+        }
     }
 
     private static func enclosingButton(_ view: NSView) -> NSButton? {

@@ -229,9 +229,12 @@ func (g *gateway) shareSession() *link.LocalSession {
 	if relay != nil && !relay.Ended() {
 		return relay
 	}
-	g.linkMu.Lock()
+	lease, err := g.link.acquireWait(context.Background())
+	if err != nil {
+		return nil
+	}
 	local := g.linkSession
-	g.linkMu.Unlock()
+	lease.Release()
 	if local != nil && !local.Ended() {
 		return local
 	}
@@ -273,8 +276,14 @@ func (g *gateway) shareUpload(w http.ResponseWriter, r *http.Request, value conf
 }
 
 func (g *gateway) putLinkReader(ctx context.Context, name string, body io.Reader, size int) error {
-	g.linkMu.Lock()
-	defer g.linkMu.Unlock()
+	lease, err := g.link.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	if err := ctx.Err(); err != nil {
+		return outcomeBeforeSend(err).Err
+	}
 	session, err := g.ensureLinkLocked()
 	if err != nil {
 		return err
@@ -295,15 +304,20 @@ func (g *gateway) callLink(ctx context.Context, op, method string, params []byte
 	if method == "event.states" {
 		return g.stateSnapshot()
 	}
-	g.linkMu.Lock()
-	defer g.linkMu.Unlock()
+	lease, err := g.link.Acquire(ctx)
+	if err != nil {
+		return "", nil, outcomeBeforeSend(err).Err
+	}
+	defer lease.Release()
 	return g.callLinkLocked(ctx, op, method, params)
 }
 
-// The caller owns linkMu, including session error cleanup.
+// The caller owns the link lease, including session error cleanup.
+// A cancelled context returns before any session call.
 func (g *gateway) callLinkLocked(ctx context.Context, op, method string, params []byte) (string, []byte, error) {
 	if err := ctx.Err(); err != nil {
-		return "", nil, err
+		refused := outcomeBeforeSend(err)
+		return refused.State, refused.Body, refused.Err
 	}
 	if g.linkCall != nil {
 		return g.linkCall(ctx, op, method, params)
@@ -536,8 +550,11 @@ func (g *gateway) keepShareSession() {
 }
 
 func (g *gateway) armLocalShare() {
-	g.linkMu.Lock()
-	defer g.linkMu.Unlock()
+	lease, err := g.link.acquireWait(context.Background())
+	if err != nil {
+		return
+	}
+	defer lease.Release()
 	_, _ = g.ensureLinkLocked()
 }
 
@@ -573,11 +590,13 @@ func (g *gateway) readLinkEvents(session *link.LocalSession) {
 	for {
 		ev, err := session.NextEvent(context.Background())
 		if err != nil {
-			g.linkMu.Lock()
-			if g.linkSession == session {
-				g.eventsReady = false
+			lease, acquireErr := g.link.acquireWait(context.Background())
+			if acquireErr == nil {
+				if g.linkSession == session {
+					g.eventsReady = false
+				}
+				lease.Release()
 			}
-			g.linkMu.Unlock()
 			return
 		}
 		g.acceptLinkEvent(ev)
@@ -633,9 +652,14 @@ func (g *gateway) waitLinkEvent(ctx context.Context, params []byte) (string, []b
 		if g.linkCall != nil {
 			return "", nil, errors.New("events")
 		}
-		g.linkMu.Lock()
-		_, err := g.ensureLinkLocked()
-		g.linkMu.Unlock()
+		lease, err := g.link.Acquire(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		if err = ctx.Err(); err == nil {
+			_, err = g.ensureLinkLocked()
+		}
+		lease.Release()
 		if err != nil {
 			return "", nil, err
 		}

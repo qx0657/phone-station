@@ -885,6 +885,7 @@
   "手机已锁定，解锁后继续": "Phone locked. Unlock to continue",
   "剪贴板为空": "Clipboard is empty",
   "请求队列已满，本次尚未执行": "Request queue is full. This operation has not run",
+  "这次请求还没发出就超时了。": "This request timed out before it was sent.",
   "请先连接 MCP 服务": "Connect MCP Service first",
   "手机暂时未连接，请检查 MCP 服务和手机版本": "Phone is temporarily disconnected. Check MCP Service and the phone app version",
   "请更新手机工位后重试": "Update Phone Station and try again",

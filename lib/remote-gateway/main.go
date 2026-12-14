@@ -103,7 +103,7 @@ type gateway struct {
 	peerDial                   func(context.Context, string) ([]byte, error)
 	peerDialer                 func(context.Context, string) (net.Conn, error)
 	relayShare                 func(context.Context, string) ([]byte, error)
-	linkMu                     sync.Mutex
+	link                       linkGate
 	linkSession                *link.LocalSession
 	eventsReady                bool
 	live                       *liveEvents
@@ -1268,10 +1268,11 @@ func (g *gateway) probeLocal(token string) probeResult {
 	if g.linkLocal {
 		// Calls and file transfers own this session until their reply arrives.
 		// Waiting for them is not evidence that the route has failed.
-		if !g.linkMu.TryLock() {
+		lease, ok := g.link.TryAcquire()
+		if !ok {
 			return probeResult{skipped: true}
 		}
-		defer g.linkMu.Unlock()
+		defer lease.Release()
 		// Handshake and initial subscriptions have their own time budgets.
 		// Start the ping deadline only once that session is ready.
 		if g.linkCall == nil {
