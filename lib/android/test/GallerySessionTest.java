@@ -19,6 +19,7 @@ final class GallerySessionTest {
         f05();
         edges();
         samples();
+        dropSnapshotClearsSession();
         System.out.println("GallerySessionTest ok");
     }
 
@@ -371,6 +372,22 @@ final class GallerySessionTest {
             throw new AssertionError(error);
         }
         throw new AssertionError("expected " + code);
+    }
+
+    private static void dropSnapshotClearsSession() {
+        Library library = new Library(List.of(photo(1, 5, "DCIM", "a.jpg")));
+        Harness harness = new Harness(library);
+        harness.open(false);
+        expect(harness.budget.claims == 1, "publish claims success once");
+        expect(harness.session.published(), "session is published");
+        GalleryContract.Reader previous = MediaLibrary.session;
+        try {
+            MediaLibrary.session = harness.session;
+            MediaLibrary.dropSnapshot();
+            expect(!harness.session.published(), "dropSnapshot clears the new session");
+        } finally {
+            MediaLibrary.session = previous;
+        }
     }
 
     private static void expect(boolean condition, String message) {

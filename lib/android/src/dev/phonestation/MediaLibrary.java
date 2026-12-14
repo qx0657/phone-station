@@ -15,9 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -52,6 +49,8 @@ final class MediaLibrary {
 
     static volatile Index index;
     static volatile Library library;
+    /** New gallery session. Absent until a host installs one; reads then stay on the old core. */
+    static volatile GalleryContract.Reader session;
     /** Fixture tests walk directories. The phone turns this off so a missing library cannot scan shared storage. */
     static volatile boolean directoryWalk = true;
     static volatile Thumbnailer thumbnailer;
@@ -67,18 +66,11 @@ final class MediaLibrary {
     private static String snapshotHome = "";
     private static long snapshotAt = Long.MIN_VALUE;
     private static final Object libraryLock = new Object();
+    private static long libraryEpoch;
     private static Json libraryAlbumsJson;
     private static String libraryHome = "";
     private static long libraryAt = Long.MIN_VALUE;
     private static final Map<String, Json> libraryPages = new LinkedHashMap<>();
-
-    /** Album pages run here, not on the link read loop and not under the file lock. */
-    static final ExecutorService pageExecutor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "media-page");
-        thread.setDaemon(true);
-        return thread;
-    });
-
 
     private MediaLibrary() {}
 
@@ -89,6 +81,14 @@ final class MediaLibrary {
     }
 
     static Json albums(Path home) {
+        return albums(home, false);
+    }
+
+    /** Production entry before the link is switched. A missing session is not an empty library. */
+    static Json productionAlbums(Path home) {
+        if (session == null) {
+            throw new GalleryContract.Fault(GalleryContract.Code.SOURCE_UNAVAILABLE);
+        }
         return albums(home, false);
     }
 
@@ -120,18 +120,12 @@ final class MediaLibrary {
     }
 
     static Json items(Path home, String album, int offset, int limit, boolean includeAlbums) {
-        if ("media-page".equals(Thread.currentThread().getName())) {
+        if (MediaPages.onWorker()) {
             return itemsBody(home, album, offset, limit, includeAlbums);
         }
         try {
-            return pageExecutor.submit(() -> itemsBody(home, album, offset, limit, includeAlbums)).get();
-        } catch (ExecutionException error) {
-            Throwable cause = error.getCause();
-            if (cause instanceof FileFailure failure) { throw failure; }
-            if (cause instanceof RuntimeException runtime) { throw runtime; }
-            throw new FileFailure("照片页没有完成");
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
+            return MediaPages.call(MediaPages.legacyBudget(), () -> itemsBody(home, album, offset, limit, includeAlbums));
+        } catch (GalleryContract.Fault fault) {
             throw new FileFailure("照片页没有完成");
         }
     }
@@ -191,42 +185,85 @@ final class MediaLibrary {
     }
 
     static void dropSnapshot() {
-        snapshot = null;
-        snapshotHome = "";
-        snapshotAt = Long.MIN_VALUE;
+        GalleryContract.Reader reader;
         synchronized (libraryLock) {
+            libraryEpoch++;
+            snapshot = null;
+            snapshotHome = "";
+            snapshotAt = Long.MIN_VALUE;
             libraryAlbumsJson = null;
             libraryHome = "";
             libraryAt = Long.MIN_VALUE;
             libraryPages.clear();
+            reader = session;
+        }
+        if (reader != null) {
+            reader.invalidate(GalleryContract.Reason.FILE_CHANGE);
         }
     }
 
     private static Json libraryAlbums(Path home) {
+        long seen;
+        boolean walk;
+        Library source;
         synchronized (libraryLock) {
+            seen = libraryEpoch;
+            walk = directoryWalk;
+            source = library;
             long at = now();
-            if (libraryAlbumsJson != null && libraryFresh(home, at)) {
+            if (libraryAlbumsJson != null && viewMatches(home, at, walk, source)) {
                 return libraryAlbumsJson;
             }
-            Json result = askLibrary(home, null, 0, 0, true);
-            rememberLibrary(home, at);
+        }
+        Json result = askLibrary(home, null, 0, 0, true);
+        synchronized (libraryLock) {
+            if (!cacheable(seen, home, walk, source)) {
+                MediaPages.abandon();
+                return result;
+            }
+            rememberLibrary(home, now());
             libraryAlbumsJson = result;
             return result;
         }
     }
 
     private static Json libraryItems(Path home, String album, int offset, int limit, boolean includeAlbums) {
+        long seen;
+        boolean walk;
+        Library source;
+        String key = home + "\0" + album + "\0" + offset + "\0" + limit;
+        Json cached;
         synchronized (libraryLock) {
+            seen = libraryEpoch;
+            walk = directoryWalk;
+            source = library;
             long at = now();
-            String key = home + "\0" + album + "\0" + offset + "\0" + limit;
-            Json page = libraryFresh(home, at) ? libraryPages.get(key) : null;
-            if (page == null) {
-                page = bound(withoutThumbnails(askLibrary(home, album, offset, limit, false)));
-                rememberLibrary(home, at);
-                libraryPages.put(key, page);
-            }
-            return bound(present(page, home, includeAlbums));
+            cached = viewMatches(home, at, walk, source) ? libraryPages.get(key) : null;
         }
+        if (cached != null) {
+            return bound(present(cached, home, includeAlbums));
+        }
+        Json page = bound(withoutThumbnails(askLibrary(home, album, offset, limit, false)));
+        synchronized (libraryLock) {
+            if (cacheable(seen, home, walk, source)) {
+                rememberLibrary(home, now());
+                libraryPages.put(key, page);
+            } else {
+                MediaPages.abandon();
+            }
+        }
+        return bound(present(page, home, includeAlbums));
+    }
+
+    private static boolean viewMatches(Path home, long at, boolean walk, Library source) {
+        return walk == directoryWalk && source == library && libraryFresh(home, at);
+    }
+
+    private static boolean cacheable(long seen, Path home, boolean walk, Library source) {
+        if (seen != libraryEpoch || walk != directoryWalk || source != library || !MediaPages.accepting()) {
+            return false;
+        }
+        return libraryHome.isEmpty() || libraryHome.equals(home.toString());
     }
 
     private static Json askLibrary(Path home, String album, int offset, int limit, boolean albums) {
@@ -390,9 +427,15 @@ final class MediaLibrary {
 
     private static Scan collect(Path home) {
         long at = now();
-        Scan cached = snapshot;
-        if (cached != null && home.toString().equals(snapshotHome) && at >= snapshotAt && at - snapshotAt < SNAPSHOT_MS) {
-            return cached;
+        long seen;
+        boolean walk;
+        synchronized (libraryLock) {
+            seen = libraryEpoch;
+            walk = directoryWalk;
+            Scan cached = snapshot;
+            if (cached != null && home.toString().equals(snapshotHome) && at >= snapshotAt && at - snapshotAt < SNAPSHOT_MS && walk == directoryWalk) {
+                return cached;
+            }
         }
         scans++;
         Index current = index;
@@ -405,9 +448,15 @@ final class MediaLibrary {
             int[] visits = new int[1];
             walk(home, home, scan, visits);
         }
-        snapshot = scan;
-        snapshotHome = home.toString();
-        snapshotAt = at;
+        synchronized (libraryLock) {
+            if (seen != libraryEpoch || walk != directoryWalk || !MediaPages.accepting()) {
+                MediaPages.abandon();
+                return scan;
+            }
+            snapshot = scan;
+            snapshotHome = home.toString();
+            snapshotAt = at;
+        }
         return scan;
     }
 

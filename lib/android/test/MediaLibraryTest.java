@@ -6,7 +6,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Base64;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class MediaLibraryTest {
@@ -361,11 +365,254 @@ final class MediaLibraryTest {
                 MediaLibrary.dropSnapshot();
             }
             legacyGalleryFreeze();
+            scheduler(home);
             System.out.println("MediaLibraryTest ok");
         } finally {
             MediaLibrary.thumbnailer = previous;
             MediaLibrary.jpegThumbnailer = previousJpeg;
             delete(root);
+        }
+    }
+
+    /** One running read, eight queued, and an immediate rejection for the tenth. */
+    private static void scheduler(Path home) throws Exception {
+        MediaLibrary.Library previousLibrary = MediaLibrary.library;
+        boolean previousWalk = MediaLibrary.directoryWalk;
+        MediaLibrary.Index previousIndex = MediaLibrary.index;
+        long previousClock = MediaLibrary.clockMillis;
+        GalleryContract.Reader previousSession = MediaLibrary.session;
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            try {
+                MediaPages.execute(() -> {
+                    started.countDown();
+                    await(release);
+                });
+                expect(started.await(5, TimeUnit.SECONDS), "the page thread starts");
+                for (int i = 0; i < 8; i++) {
+                    MediaPages.execute(() -> await(release));
+                }
+                boolean rejected = false;
+                try {
+                    MediaPages.execute(() -> { });
+                } catch (RejectedExecutionException error) {
+                    rejected = true;
+                }
+                expect(rejected, "the tenth page is rejected");
+            } finally {
+                release.countDown();
+            }
+
+            MediaLibrary.library = null;
+            MediaLibrary.directoryWalk = true;
+            MediaLibrary.clockMillis = -1;
+            MediaLibrary.dropSnapshot();
+            AtomicReference<Thread> ran = new AtomicReference<>();
+            MediaLibrary.index = ignored -> {
+                ran.set(Thread.currentThread());
+                return new MediaLibrary.Scan();
+            };
+            Thread outsider = new Thread(() -> MediaLibrary.items(home, "all", 0, 1, false), "media-page");
+            outsider.start();
+            outsider.join(5_000);
+            expect(!outsider.isAlive(), "a same-named thread waits for the page thread");
+            expect(ran.get() != null && ran.get() != outsider && ran.get() == MediaPages.worker(), "the name does not bypass the queue");
+
+            AtomicInteger runs = new AtomicInteger();
+            MediaLibrary.dropSnapshot();
+            MediaLibrary.index = ignored -> {
+                if (runs.incrementAndGet() == 1) {
+                    MediaLibrary.items(home, "all", 0, 1, false);
+                }
+                return new MediaLibrary.Scan();
+            };
+            Thread nested = new Thread(() -> MediaLibrary.items(home, "all", 0, 1, false));
+            nested.start();
+            nested.join(5_000);
+            expect(!nested.isAlive() && runs.get() == 2, "a nested page runs once on the worker");
+
+            MediaPages.PageBudget shared = MediaPages.budget(System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
+            AtomicInteger bodies = new AtomicInteger();
+            MediaPages.call(shared, () -> {
+                int deadlines = MediaPages.scheduledDeadlines();
+                bodies.incrementAndGet();
+                MediaPages.call(shared, () -> {
+                    bodies.incrementAndGet();
+                    shared.claimSuccess();
+                    expect(MediaPages.scheduledDeadlines() == deadlines, "a nested call adds no deadline");
+                    return null;
+                });
+                boolean second = false;
+                try {
+                    shared.claimSuccess();
+                } catch (GalleryContract.Fault fault) {
+                    second = fault.code == GalleryContract.Code.BUSY;
+                }
+                expect(second, "a second claim is refused");
+                return null;
+            });
+            expect(bodies.get() == 2 && shared.claims == 1, "one accepted call claims once");
+            AtomicInteger sent = new AtomicInteger();
+            expect(shared.deliver(() -> sent.incrementAndGet()) && !shared.deliver(() -> sent.incrementAndGet()), "success is delivered once");
+            expect(sent.get() == 1, "one packet leaves");
+
+            MediaPages.PageBudget raced = MediaPages.budget(System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
+            AtomicInteger racedSent = new AtomicInteger();
+            Thread claimer = new Thread(() -> {
+                try {
+                    raced.claimSuccess();
+                } catch (GalleryContract.Fault ignored) {
+                    // The timeout won the terminal state.
+                }
+                raced.deliver(() -> racedSent.incrementAndGet());
+            });
+            Thread expirer = new Thread(() -> {
+                raced.expire(null);
+                raced.deliver(() -> racedSent.incrementAndGet());
+            });
+            claimer.start();
+            expirer.start();
+            claimer.join(5_000);
+            expirer.join(5_000);
+            expect(!claimer.isAlive() && !expirer.isAlive(), "the terminal race finishes");
+            expect(racedSent.get() == (raced.succeeded() ? 1 : 0), "only the successful terminal state delivers");
+
+            CountDownLatch held = new CountDownLatch(1);
+            CountDownLatch hold = new CountDownLatch(1);
+            AtomicInteger late = new AtomicInteger();
+            try {
+                MediaPages.execute(() -> {
+                    held.countDown();
+                    await(hold);
+                });
+                expect(held.await(5, TimeUnit.SECONDS), "the queue timeout holds the worker");
+                MediaPages.PageBudget queued = MediaPages.budget(System.nanoTime() + 40_000_000L);
+                boolean timedOut = false;
+                try {
+                    MediaPages.call(queued, () -> {
+                        late.incrementAndGet();
+                        return null;
+                    });
+                } catch (GalleryContract.Fault fault) {
+                    timedOut = fault.code == GalleryContract.Code.TIMEOUT;
+                }
+                expect(timedOut && !queued.deliver(() -> { }), "a queued read times out without delivery");
+            } finally {
+                hold.countDown();
+            }
+            Thread.sleep(100);
+            expect(late.get() == 0, "a queue timeout removes the read");
+
+            AtomicReference<String> hookThread = new AtomicReference<>();
+            MediaPages.PageBudget running = MediaPages.budget(System.nanoTime() + 40_000_000L);
+            running.onCancel(() -> hookThread.set(Thread.currentThread().getName()));
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch leave = new CountDownLatch(1);
+            try {
+                boolean runTimeout = false;
+                try {
+                    MediaPages.call(running, () -> {
+                        entered.countDown();
+                        await(leave);
+                        return null;
+                    });
+                } catch (GalleryContract.Fault fault) {
+                    runTimeout = fault.code == GalleryContract.Code.TIMEOUT;
+                }
+                expect(entered.await(5, TimeUnit.SECONDS), "the running read entered");
+                long waitHook = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                while (hookThread.get() == null && System.nanoTime() < waitHook) {
+                    Thread.sleep(10);
+                }
+                expect(runTimeout && "media-page-clock".equals(hookThread.get()), "the clock only signals cancel");
+                expect(!running.deliver(() -> { }), "a timed-out run does not deliver");
+            } finally {
+                leave.countDown();
+            }
+
+            CountDownLatch blocking = new CountDownLatch(1);
+            CountDownLatch blocked = new CountDownLatch(1);
+            AtomicReference<GalleryContract.Code> cancelled = new AtomicReference<>();
+            AtomicBoolean interrupted = new AtomicBoolean();
+            try {
+                MediaPages.execute(() -> {
+                    blocking.countDown();
+                    await(blocked);
+                });
+                expect(blocking.await(5, TimeUnit.SECONDS), "interrupt waits behind the worker");
+                Thread waiter = new Thread(() -> {
+                    try {
+                        MediaPages.call(MediaPages.budget(System.nanoTime() + TimeUnit.MINUTES.toNanos(1)), () -> null);
+                    } catch (GalleryContract.Fault fault) {
+                        cancelled.set(fault.code);
+                        interrupted.set(Thread.currentThread().isInterrupted());
+                    }
+                });
+                waiter.start();
+                Thread.sleep(100);
+                waiter.interrupt();
+                waiter.join(5_000);
+                expect(!waiter.isAlive(), "the interrupted wait returns");
+                expect(cancelled.get() == GalleryContract.Code.CANCELLED && interrupted.get(), "interrupt restores the flag and cancels");
+            } finally {
+                blocked.countDown();
+            }
+
+            CountDownLatch inside = new CountDownLatch(1);
+            CountDownLatch leaveQuery = new CountDownLatch(1);
+            AtomicInteger queries = new AtomicInteger();
+            MediaLibrary.library = new MediaLibrary.Library() {
+                @Override public Json albums(Path ignored) {
+                    queries.incrementAndGet();
+                    inside.countDown();
+                    await(leaveQuery);
+                    return Json.obj().put("albums", Json.arr()).put("truncated", false);
+                }
+                @Override public Json items(Path ignored, String album, int offset, int limit) {
+                    return Json.obj().put("items", Json.arr()).put("count", 0).put("offset", offset).put("hasMore", false);
+                }
+            };
+            MediaLibrary.directoryWalk = false;
+            MediaLibrary.dropSnapshot();
+            Thread reader = new Thread(() -> MediaLibrary.albums(home, false));
+            reader.start();
+            expect(inside.await(5, TimeUnit.SECONDS), "the old query is blocked");
+            long began = System.nanoTime();
+            MediaLibrary.dropSnapshot();
+            expect(System.nanoTime() - began < 1_000_000_000L, "dropSnapshot returns while the query is blocked");
+            leaveQuery.countDown();
+            reader.join(5_000);
+            expect(!reader.isAlive(), "the blocked query finishes");
+            int afterDrop = queries.get();
+            MediaLibrary.albums(home, false);
+            expect(queries.get() == afterDrop + 1, "the stale query is not cached");
+
+            MediaLibrary.session = null;
+            boolean missing = false;
+            try {
+                MediaLibrary.productionAlbums(home);
+            } catch (GalleryContract.Fault fault) {
+                missing = fault.code == GalleryContract.Code.SOURCE_UNAVAILABLE;
+            }
+            expect(missing, "a missing production source is unavailable");
+        } finally {
+            MediaLibrary.library = previousLibrary;
+            MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.index = previousIndex;
+            MediaLibrary.clockMillis = previousClock;
+            MediaLibrary.session = previousSession;
+            MediaLibrary.dropSnapshot();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("the page latch expired");
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
         }
     }
 
