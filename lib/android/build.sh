@@ -131,6 +131,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/AppUninstallSession.java" \
   "$here/src/dev/phonestation/UninstallConfirm.java" \
   "$here/src/dev/phonestation/ActivityLog.java" \
+  "$here/src/dev/phonestation/ActivitySelection.java" \
   "$here/src/dev/phonestation/CameraCatalog.java" \
   "$here/src/dev/phonestation/DirectoryListing.java" \
   "$here/src/dev/phonestation/DirectorySpeed.java" \
@@ -208,6 +209,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/AppUninstallSessionTest.java" \
   "$here/test/UninstallConfirmTest.java" \
   "$here/test/ActivityLogTest.java" \
+  "$here/test/ActivitySelectionTest.java" \
   "$here/test/ReceiptReaderTest.java" \
   "$here/test/CameraCatalogTest.java" \
   "$here/test/StayAwakeTest.java" \
@@ -284,6 +286,7 @@ java -cp "$work/policy" dev.phonestation.AppUninstallScriptTest
 java -cp "$work/policy" dev.phonestation.AppUninstallSessionTest
 java -cp "$work/policy" dev.phonestation.UninstallConfirmTest
 java -cp "$work/policy" dev.phonestation.ActivityLogTest
+java -cp "$work/policy" dev.phonestation.ActivitySelectionTest
 java -cp "$work/policy" dev.phonestation.ReceiptReaderTest
 java -cp "$work/policy" dev.phonestation.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.StayAwakeTest

@@ -49,6 +49,7 @@ final class StationChrome {
     final ScrollView scroll;
     private final LinearLayout tabs;
     private Button[] tabButtons = new Button[0];
+    private String[] tabLabels = new String[0];
     private android.os.Bundle displayState;
     private final java.util.List<Disclosure> disclosures = new java.util.ArrayList<>();
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -887,6 +888,7 @@ final class StationChrome {
 
     void enableTabs(String[] labels, java.util.function.IntConsumer select) {
         tabs.removeAllViews();
+        tabLabels = labels.clone();
         tabButtons = new Button[labels.length];
         for (int index = 0; index < labels.length; index++) {
             Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
@@ -906,7 +908,16 @@ final class StationChrome {
 
     void selectTab(int index) {
         for (int i = 0; i < tabButtons.length; i++) {
-            tabButtons[i].setTextColor(i == index ? held() : muted());
+            boolean chosen = i == index;
+            Button button = tabButtons[i];
+            button.setTextColor(chosen ? held() : muted());
+            button.setSelected(chosen);
+            button.setTypeface(chosen ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            String name = i < tabLabels.length ? tabLabels[i] : "";
+            button.setContentDescription(StationText.translate(chosen ? name + "，已选中" : name));
+            if (chosen) {
+                button.requestFocus();
+            }
         }
     }
 

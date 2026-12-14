@@ -1656,6 +1656,8 @@
   "清理缓存": "Clear caches",
   "部分完成": "Partly complete",
   "传输": "Transfer",
+  "没有这张回执": "That receipt is not there.",
+  "已选中": "Selected",
   "清理 {0} 个应用的缓存，估计 {1}，无法恢复。目标：{2}": "Clear cache for {0} apps, about {1}, and it cannot be undone. Targets: {2}",
   "已完成 {0}，未执行 {1}，待核实 {2}": "{0} finished, {1} not run, {2} unverified",
   "未执行": "Not run",

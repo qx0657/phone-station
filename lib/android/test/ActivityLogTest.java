@@ -53,6 +53,7 @@ final class ActivityLogTest {
             expect(text.contains("正文不入库"), "clipboard redacted");
             expect(!text.contains("c2VjcmV0"), "clipboard body omitted");
             expect(!text.contains("secret"), "decoded secret omitted");
+            long filesBefore = fileCount(root);
             Json one = ActivityLog.list(root, photo);
             expect(one.get("items").array().size() == 1, "lookup");
             expect("mac".equals(one.get("items").array().get(0).get("sourceKind").string()), "kind");
@@ -60,6 +61,7 @@ final class ActivityLogTest {
             expect("event.states".equals(old.get("items").array().get(0).get("action").string()), "original receipt remains queryable");
             mustThrow(() -> ActivityLog.remember(root, mac, photo, "other", "x"), "来源只能是");
             mustThrow(() -> ActivityLog.list(root, "00112233445566778899aabbccddeeff"), "没有这张回执");
+            expect(fileCount(root) == filesBefore, "lookup does not write a receipt");
             System.out.println("ActivityLogTest ok");
         } finally {
             delete(root);
@@ -78,6 +80,12 @@ final class ActivityLogTest {
             throw new AssertionError(error);
         }
         throw new AssertionError("expected " + part);
+    }
+
+    private static long fileCount(Path root) throws Exception {
+        try (var files = Files.list(root)) {
+            return files.count();
+        }
     }
 
     private static void expect(boolean condition, String message) {
