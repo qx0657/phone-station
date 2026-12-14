@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import dev.phonestation.SharePaths;
@@ -42,6 +44,21 @@ public final class LocalLink {
     public static final String PATH = "/v2/link";
     public static final String ADDRESS = "ws://127.0.0.1:8765/v2/link";
     static final int FRAME_LIMIT = LinkFrame.HEADER + LinkFrame.MAIN_PAYLOAD;
+    /** The next gallery frame ends that connection instead of being written. */
+    public static volatile boolean failNextGalleryWrite;
+    /** While set, a gallery writer leaves frames queued so a test can fill the two slots. */
+    public static volatile boolean pauseGalleryWrite;
+    public static final Object galleryPause = new Object();
+    /** Sum of bytes by which a dropped gallery frame exceeded the link limit. */
+    public static final AtomicInteger galleryOverflow = new AtomicInteger();
+
+    /** Lets paused gallery writers continue. */
+    public static void resumeGalleryWrites() {
+        pauseGalleryWrite = false;
+        synchronized (galleryPause) {
+            galleryPause.notifyAll();
+        }
+    }
 
     private LocalLink() {}
 
@@ -121,17 +138,29 @@ public final class LocalLink {
         private final List<Device> allow;
         private final LinkReceipts receipts;
         private final Callable<byte[]> work;
+        private final Call call;
 
-        private Phone(ServerSocket server, Device self, List<Device> allow, LinkReceipts receipts, Callable<byte[]> work) {
+        private Phone(ServerSocket server, Device self, List<Device> allow, LinkReceipts receipts, Callable<byte[]> work, Call call) {
             this.server = server;
             this.self = self;
             this.allow = allow;
             this.receipts = receipts;
             this.work = work;
+            this.call = call;
         }
 
         public static Phone listen(Device self, List<Device> allow, LinkReceipts receipts, Callable<byte[]> work) throws IOException {
-            if (self == null || self.signer == null || (receipts == null) != (work == null)) {
+            return listen(self, allow, receipts, work, null);
+        }
+
+        /** Same listener, but the handler sees the method. Gallery reads use this. */
+        public static Phone listen(Device self, List<Device> allow, LinkReceipts receipts, Call call) throws IOException {
+            return listen(self, allow, receipts, null, call);
+        }
+
+        private static Phone listen(Device self, List<Device> allow, LinkReceipts receipts, Callable<byte[]> work, Call call) throws IOException {
+            if (self == null || self.signer == null
+                    || (receipts == null ? work != null || call != null : (work == null) == (call == null))) {
                 throw new IllegalArgumentException("phone");
             }
             if (receipts != null) {
@@ -140,7 +169,7 @@ public final class LocalLink {
             ServerSocket socket = new ServerSocket();
             socket.setReuseAddress(true);
             socket.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8);
-            return new Phone(socket, self, List.copyOf(allow), receipts, work);
+            return new Phone(socket, self, List.copyOf(allow), receipts, work, call);
         }
 
         public int port() {
@@ -157,7 +186,7 @@ public final class LocalLink {
                 throw error;
             }
             try {
-                Session session = handshake(wire, self, allow, receipts, work);
+                Session session = handshake(wire, self, allow, receipts, work, call);
                 wire.relax();
                 session.start();
                 return session;
@@ -326,6 +355,12 @@ public final class LocalLink {
         private int shareChannel;
         private ByteArrayOutputStream shareBuffer;
         private final ArrayBlockingQueue<byte[]> offerReply = new ArrayBlockingQueue<>(1);
+        private final Object galleryLock = new Object();
+        private final LinkedHashMap<String, Runnable> galleryCancel = new LinkedHashMap<>();
+        private final ArrayBlockingQueue<byte[]> galleryOut = new ArrayBlockingQueue<>(2);
+        private final AtomicInteger galleryWriteCount = new AtomicInteger();
+        private volatile boolean galleryStopped;
+        private volatile Thread galleryWriter;
         private volatile boolean ready;
         private volatile boolean ended;
 
@@ -397,6 +432,23 @@ public final class LocalLink {
             }
             byte[] body = msg.result == null ? null : Base64.getDecoder().decode(msg.result);
             return new Result(msg.state, body);
+        }
+
+        /** Writes one call and returns before the result. A gallery fixture uses it to fill one connection. */
+        public void writeCall(String op, String method, byte[] params) throws Exception {
+            if (!fromMac) {
+                throw new IllegalStateException("mac");
+            }
+            if (ended) {
+                throw new IllegalStateException("ended");
+            }
+            ensureSeal();
+            writeMessage(Msg.call(op, method, params));
+        }
+
+        /** Gallery frames this connection has written. A disconnect does not add to the count. */
+        public int galleryWrites() {
+            return galleryWriteCount.get();
         }
 
         /** 按原编号读回执，不提交，也不执行。 */
@@ -593,6 +645,7 @@ public final class LocalLink {
 
         private void finish() {
             ended = true;
+            stopGallery();
             if (events != null) {
                 events.unbind(sessionKey);
             }
@@ -744,21 +797,11 @@ public final class LocalLink {
                 return;
             }
             if ("media.items".equals(method) || "media.albums".equals(method)) {
-                // Return to the read loop. The page thread reads MediaStore and does not hold the file lock.
+                // Return to the read loop. The page thread reads the gallery and writes on its own queue.
                 byte[] args = params;
                 String op = msg.op;
-                dev.phonestation.MediaPages.execute(() -> {
-                    try {
-                        byte[] body = job.run(method, args);
-                        writeMessage(Msg.result(op, "complete", body));
-                    } catch (Exception error) {
-                        try {
-                            writeMessage(Msg.result(op, "failed", dev.phonestation.CallFailure.body(error)));
-                        } catch (Exception ignored) {
-                            ended = true;
-                        }
-                    }
-                });
+                String chosen = method;
+                submitGallery(op, () -> job.run(chosen, args));
                 return;
             }
             LinkReceipts.Receipt receipt = receipts.submit(mac, msg.op, method, params, () -> job.run(method, params));
@@ -916,6 +959,136 @@ public final class LocalLink {
         private void writeMessage(byte[] payload) throws IOException {
             synchronized (ioLock) {
                 writeLocked(payload);
+            }
+        }
+
+        private void submitGallery(String op, Callable<byte[]> work) {
+            ensureGalleryWriter();
+            AtomicBoolean delivered = new AtomicBoolean();
+            Runnable cancel = dev.phonestation.MediaPages.submit(
+                    work,
+                    body -> deliverGallery(op, "complete", body, delivered),
+                    error -> deliverGallery(op, "failed", dev.phonestation.CallFailure.body(error), delivered));
+            boolean cancelNow;
+            synchronized (galleryLock) {
+                cancelNow = !delivered.get() && (galleryStopped || ended);
+                if (!delivered.get() && !galleryStopped && !ended) {
+                    galleryCancel.put(op, cancel);
+                }
+            }
+            if (cancelNow) {
+                cancel.run();
+            }
+        }
+
+        private void deliverGallery(String op, String state, byte[] body, AtomicBoolean delivered) {
+            synchronized (galleryLock) {
+                if (!delivered.compareAndSet(false, true)) {
+                    return;
+                }
+                galleryCancel.remove(op);
+                if (galleryStopped || ended) {
+                    return;
+                }
+            }
+            if (!offerGallery(galleryFrame(op, state, body))) {
+                failGallery();
+            }
+        }
+
+        private byte[] galleryFrame(String op, String state, byte[] body) {
+            byte[] frame = Msg.result(op, state, body);
+            if (frame.length <= LinkFlow.MAX_MESSAGE) {
+                return frame;
+            }
+            galleryOverflow.addAndGet(frame.length - LinkFlow.MAX_MESSAGE);
+            return Msg.result(op, "complete", dev.phonestation.MediaPages.resultTooLarge());
+        }
+
+        private boolean offerGallery(byte[] frame) {
+            synchronized (galleryLock) {
+                if (galleryStopped || ended) {
+                    return true;
+                }
+                return galleryOut.offer(frame);
+            }
+        }
+
+        private void ensureGalleryWriter() {
+            synchronized (galleryLock) {
+                if (galleryWriter != null || galleryStopped || ended) {
+                    return;
+                }
+                Thread thread = new Thread(this::drainGallery, "local-link-gallery");
+                thread.setDaemon(true);
+                galleryWriter = thread;
+                thread.start();
+            }
+        }
+
+        private void drainGallery() {
+            try {
+                while (!galleryStopped) {
+                    synchronized (galleryPause) {
+                        while (pauseGalleryWrite && !galleryStopped) {
+                            galleryPause.wait(50);
+                        }
+                    }
+                    if (galleryStopped) {
+                        return;
+                    }
+                    byte[] frame = galleryOut.poll(50, TimeUnit.MILLISECONDS);
+                    if (frame == null) {
+                        continue;
+                    }
+                    if (galleryStopped) {
+                        return;
+                    }
+                    if (failNextGalleryWrite) {
+                        failNextGalleryWrite = false;
+                        failGallery();
+                        return;
+                    }
+                    writeMessage(frame);
+                    galleryWriteCount.incrementAndGet();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (Exception error) {
+                failGallery();
+            }
+        }
+
+        private void failGallery() {
+            stopGallery();
+            wire.close();
+        }
+
+        private void stopGallery() {
+            List<Runnable> pending;
+            Thread writer;
+            synchronized (galleryLock) {
+                if (galleryStopped) {
+                    return;
+                }
+                galleryStopped = true;
+                pending = new ArrayList<>(galleryCancel.values());
+                galleryCancel.clear();
+                galleryOut.clear();
+                writer = galleryWriter;
+            }
+            if (writer != null) {
+                writer.interrupt();
+            }
+            synchronized (galleryPause) {
+                galleryPause.notifyAll();
+            }
+            for (Runnable cancel : pending) {
+                try {
+                    cancel.run();
+                } catch (RuntimeException ignored) {
+                    // Cancelling one read must not keep the others.
+                }
             }
         }
 

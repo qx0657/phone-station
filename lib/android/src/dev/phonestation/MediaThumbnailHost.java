@@ -27,11 +27,19 @@ final class MediaThumbnailHost {
     private static final String MEDIA = "media_type IN (?,?)";
     private static final String PENDING = " AND is_pending=0 AND is_trashed=0";
     private static final Object albumsLock = new Object();
+    private static final MediaLibrary.Ports ports = new MediaLibrary.Ports();
     private static Map<String, List<String>> albumBuckets = Map.of();
 
     private MediaThumbnailHost() {}
 
     static void install(Context context) {
+        if (context == null) {
+            return;
+        }
+        Context app = context.getApplicationContext();
+        if (app == null) {
+            app = context;
+        }
         MediaLibrary.index = null;
         MediaLibrary.directoryWalk = false;
         MediaLibrary.library = new MediaLibrary.Library() {
@@ -48,6 +56,9 @@ final class MediaThumbnailHost {
         MediaLibrary.thumbnailer = path -> thumbnail(path, MediaLibrary.MAX_EDGE, false);
         MediaLibrary.jpegThumbnailer = path -> thumbnail(path, 384, true);
         MediaLibrary.installPageSources(path -> cachedThumbnail(context, path), path -> thumbnail(path, 384, true));
+        Context host = app;
+        MediaLibrary.session = ports.bind(host, () -> new GallerySession(
+                new GalleryStoreHost(host), System::nanoTime, GallerySession.secureSnapshots()));
     }
 
     /** Platform thumbnail for one gallery row. Null leaves that grid cell empty. */
@@ -311,18 +322,20 @@ final class MediaThumbnailHost {
         return context.getContentResolver().query(MediaStore.Files.getContentUri("external_primary"), projection, query, null);
     }
 
-    private static boolean canRead(Context context) {
+    static boolean canRead(Context context) {
+        return MediaLibrary.Access.allows(probe(context));
+    }
+
+    static MediaLibrary.Access.Kind probe(Context context) {
         if (context == null) {
-            return false;
+            return MediaLibrary.Access.Kind.DENIED;
         }
-        if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
-            return true;
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            return granted(context, android.Manifest.permission.READ_MEDIA_IMAGES)
-                    && granted(context, android.Manifest.permission.READ_MEDIA_VIDEO);
-        }
-        return granted(context, android.Manifest.permission.READ_EXTERNAL_STORAGE);
+        int sdk = Build.VERSION.SDK_INT;
+        boolean manage = sdk >= 30 && Environment.isExternalStorageManager();
+        boolean images = granted(context, android.Manifest.permission.READ_MEDIA_IMAGES);
+        boolean video = granted(context, android.Manifest.permission.READ_MEDIA_VIDEO);
+        boolean legacy = granted(context, android.Manifest.permission.READ_EXTERNAL_STORAGE);
+        return MediaLibrary.Access.classify(sdk, manage, images, video, legacy);
     }
 
     private static boolean granted(Context context, String permission) {

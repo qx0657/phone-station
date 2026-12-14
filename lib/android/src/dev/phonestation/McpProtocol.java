@@ -116,12 +116,9 @@ final class McpProtocol {
                         .put("cacheScope", "private"));
             }
             if ("tools/call".equals(method)) {
-                // 文件事务跨通道串行；主机状态与后台任务查询不占文件锁。
+                // 文件事务跨通道串行；两个图库读和图库以外的查询不占文件锁。
                 String name = params == null || params.get("name") == null ? "" : params.get("name").string();
-                if (McpCatalog.fileTool(name) && !"station_media_items".equals(name) && !"media_items".equals(name)) {
-                    synchronized (FileOps.TRANSACTIONS) { return rpc(id, call(params, files, host)); }
-                }
-                return rpc(id, call(params, files, host));
+                return rpc(id, runCall(name, params, files, host));
             }
             if ("ping".equals(method)) {
                 return rpc(id, Json.obj());
@@ -178,8 +175,12 @@ final class McpProtocol {
         }
         if (!catalogGate) {
             if (host != null) { host.authorize(tool); }
-            Json result = runDispatch(tool, args, files, host);
-            return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
+            try {
+                Json result = runDispatch(tool, args, files, host);
+                return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
+            } catch (StorageClean.BatchFault error) {
+                return batchError(error).emit().getBytes(StandardCharsets.UTF_8);
+            }
         }
         Json params = Json.obj().put("name", tool).put("arguments", args);
         Json result = runCall(tool, params, files, host);
@@ -258,6 +259,10 @@ final class McpProtocol {
             if ("device_status".equals(requested)) { return toolOk(deviceStatus(args, files, host)); }
             if ("device_list".equals(requested)) { return toolOk(deviceList(args, files, host)); }
             return toolOk(dispatch(name, args, files, host));
+        } catch (GalleryContract.Fault error) {
+            return toolError(error);
+        } catch (StorageClean.BatchFault error) {
+            return batchError(error);
         } catch (FileFailure error) {
             return toolError(error.getMessage());
         } catch (IllegalArgumentException error) {
@@ -428,13 +433,11 @@ final class McpProtocol {
             return files.storageClean(optional(args, "action"), optional(args, "mode"),
                     boolOrFalse(args, "confirm"), stringList(args, "packages"), optional(args, "id"));
         }
-        if ("station_media_albums".equals(name)) {
-            return files.mediaAlbums(boolOrFalse(args, "fresh"));
+        if ("station_storage_batch".equals(name)) {
+            return files.storageBatch(args);
         }
-        if ("station_media_items".equals(name)) {
-            if (boolOrFalse(args, "fresh")) { MediaLibrary.dropSnapshot(); }
-            return files.mediaItems(optional(args, "album"), optionalInt(args, "offset", 0),
-                    optionalInt(args, "limit", MediaLibrary.MAX_ITEMS), boolOrFalse(args, "includeAlbums"));
+        if ("station_media_albums".equals(name) || "station_media_items".equals(name)) {
+            return files.galleryRead(name, args);
         }
         if ("station_media_thumbnail".equals(name)) {
             return "jpeg".equals(optional(args, "format"))
@@ -743,17 +746,37 @@ final class McpProtocol {
                         .put("confirm", bool("execute 时必须为 true。"))
                         .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
                         .put("id", text("status 要查的回执编号。")))));
+        tools.add(tool(
+                "station_storage_batch",
+                "按批次清理缓存。v 必须为 2。preview 只列出目标，execute 必须 confirm 为 true，status 按 batchId 查询。与清理缓存同一能力和确认限制。不能撤销，没有一键全清。",
+                false,
+                true,
+                schema(new String[0], Json.obj()
+                        .put("action", text("preview、execute 或 status。"))
+                        .put("v", integer("必须为 2。", 2, 2))
+                        .put("mode", text("standard 或 enhanced。"))
+                        .put("confirm", bool("execute 时必须为 true。"))
+                        .put("previewId", text("预览编号。"))
+                        .put("batchId", text("批次编号。"))
+                        .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。")))));
         tools.add(tool("station_media_albums",
-                "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
-                true, false, schema(new String[0], Json.obj().put("fresh", bool("为 true 时放弃图库快照再读。")))));
-        tools.add(tool("station_media_items",
-                "只读按时间列出一个相册里的照片和视频，返回路径、名称和时间等元数据，不在列表里嵌缩略图。缩略图用 station_media_thumbnail 一张一张取。album 省略时是全部。offset 和 limit 分页，limit 最大 200。includeAlbums 为 true 时附上相册摘要。fresh 为 true 时先放弃图库快照。不需要 Shizuku，标准模式和增强模式都能用。",
+                "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。galleryVersion 省略或为 1 时沿用现有摘要，默认 fresh 为 false。整数 2 只接受 galleryVersion 和 fresh，要求快照摘要。版本 1 拒绝 snapshot 和 cursor。两个版本不能混用字段。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
                 true, false, schema(new String[0], Json.obj()
-                        .put("album", text("相册 id，all 或相对目录。"))
-                        .put("fresh", bool("为 true 时先放弃图库快照。"))
-                        .put("offset", integer("跳过的条数，默认 0。", 0, Long.MAX_VALUE))
-                        .put("limit", integer("这一页最多多少条，默认并最大 200。", 1, MediaLibrary.MAX_ITEMS))
-                        .put("includeAlbums", bool("为 true 时附上相册摘要。")))));
+                        .put("fresh", bool("为 true 时，在版本和参数都有效之后放弃图库快照再读。默认 false。"))
+                        .put("galleryVersion", Json.obj().put("type", "integer").put("description",
+                                "可选整数。省略或 1 是现有摘要。2 读取带快照的摘要。其他整数不支持。布尔、字符串、小数和指数都拒绝。版本 1 拒绝 snapshot 和 cursor。版本 2 只接受 galleryVersion 和 fresh。")))));
+        tools.add(tool("station_media_items",
+                "只读按时间列出一个相册里的照片和视频，返回路径、名称和时间等元数据，不在列表里嵌缩略图。缩略图用 station_media_thumbnail 一张一张取。版本 1 默认 album 为 all、offset 为 0、limit 为 200、includeAlbums 为 false、fresh 为 false。版本 2 必须带 galleryVersion 和 snapshot，默认 album 为 all、limit 为 36，首页省略 cursor。版本 2 即使 fresh、includeAlbums 为 false 或 offset 为 0 也拒绝。版本 1 拒绝 snapshot 和 cursor。不需要 Shizuku，标准模式和增强模式都能用。",
+                true, false, schema(new String[0], Json.obj()
+                        .put("album", text("相册 id。版本 1 为 all 或相对目录，默认 all。版本 2 为摘要里的 id，默认 all。"))
+                        .put("fresh", bool("仅版本 1。为 true 时，在版本和参数都有效之后放弃图库快照。默认 false。版本 2 拒绝此字段。"))
+                        .put("offset", integer("仅版本 1。跳过的条数，默认 0。版本 2 拒绝此字段。", 0, Long.MAX_VALUE))
+                        .put("limit", integer("这一页最多多少条。版本 1 默认并最大 200。版本 2 默认 36，最大 200。", 1, MediaLibrary.MAX_ITEMS))
+                        .put("includeAlbums", bool("仅版本 1。为 true 时附上相册摘要。默认 false。版本 2 拒绝此字段。"))
+                        .put("galleryVersion", Json.obj().put("type", "integer").put("description",
+                                "可选整数。省略或 1 使用 offset 和 limit。2 必须带 snapshot，并用 cursor 翻页。其他整数不支持。布尔、字符串、小数和指数都拒绝。"))
+                        .put("snapshot", text("版本 2 必填，32 位小写十六进制。版本 1 拒绝此字段。"))
+                        .put("cursor", text("上一页原样返回的 nextCursor。版本 2 首页省略。版本 1 拒绝此字段。")))));
         tools.add(tool("station_media_thumbnail",
                 "由手机生成缩略图。format 为 jpeg 时返回 base64，默认 PNG 返回 png。解不了原图时返回占位，decoded 为 false。不读取 Android/data。不需要 Shizuku。",
                 true, false, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
@@ -985,6 +1008,21 @@ final class McpProtocol {
     static Json toolError(String message) {
         return Json.obj()
                 .put("content", Json.arr().add(textContent(Json.obj().put("error", message).emit())))
+                .put("isError", true);
+    }
+
+    /** Gallery business failure. The text object carries the stable code from the fixed map. */
+    static Json toolError(GalleryContract.Fault error) {
+        return GalleryWire.failure(error == null ? null : error.code);
+    }
+
+    private static Json batchError(StorageClean.BatchFault error) {
+        Json inner = Json.obj().put("error", error.getMessage()).put("code", error.code);
+        if (error.batchId != null) {
+            inner.put("batchId", error.batchId);
+        }
+        return Json.obj()
+                .put("content", Json.arr().add(textContent(inner.emit())))
                 .put("isError", true);
     }
 

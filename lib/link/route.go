@@ -3,6 +3,7 @@ package link
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"time"
 )
@@ -33,7 +34,8 @@ type OriginalPlan struct {
 	Listen func(string) error
 }
 
-// FetchOriginal tries an outbound peer dial, then the existing relay.
+// FetchOriginal is the legacy byte adapter. A body above legacyByteLimit is
+// refused instead of returned. Production downloads use FetchFile.
 // A Listen hook is rejected so this path cannot bind a public address.
 func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, error) {
 	if plan.Listen != nil {
@@ -41,7 +43,7 @@ func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, erro
 	}
 	if plan.Dial != nil {
 		if body, err := plan.Dial(ctx); err == nil {
-			return body, "peer", nil
+			return limitLegacyBody(body, "peer")
 		}
 	}
 	if plan.Relay == nil {
@@ -51,7 +53,14 @@ func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, erro
 	if err != nil {
 		return nil, "relay", err
 	}
-	return body, "relay", nil
+	return limitLegacyBody(body, "relay")
+}
+
+func limitLegacyBody(body []byte, via string) ([]byte, string, error) {
+	if int64(len(body)) > legacyByteLimit {
+		return nil, via, ErrFileLimit
+	}
+	return body, via, nil
 }
 
 // DialPeer opens an outbound connection. It never listens.
@@ -67,6 +76,65 @@ func DialPeer(ctx context.Context, address string, dial func(context.Context, st
 		}
 	}
 	return dial(ctx, address)
+}
+
+// FetchFile walks direct, then peer, then relay. A route advances only when the
+// previous attempt delivered nothing and the error is a recoverable connection
+// failure. Permission, cancellation, a short body, a full disk and a size cap
+// stop the walk. The returned file is the caller's to close.
+func FetchFile(ctx context.Context, phonePath string, plan FilePlan) (OriginalFile, FileRoute, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	steps := []struct {
+		route FileRoute
+		fetch OriginalFetcher
+	}{
+		{FileDirect, plan.Direct},
+		{FilePeer, plan.Peer},
+		{FileRelay, plan.Relay},
+	}
+	var last error
+	for _, step := range steps {
+		if step.fetch == nil {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		file, err := step.fetch(ctx, phonePath)
+		if err != nil {
+			discardOriginal(file)
+			last = err
+			if !recoverableFetch(err) {
+				return nil, step.route, err
+			}
+			continue
+		}
+		if file == nil {
+			last = errors.New("share")
+			continue
+		}
+		return file, step.route, nil
+	}
+	if last == nil {
+		last = errors.New("share")
+	}
+	return nil, "", last
+}
+
+func recoverableFetch(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, ErrFileDenied) || errors.Is(err, ErrFileLimit) || errors.Is(err, ErrFileSpace) || errors.Is(err, ErrFileIncomplete) {
+		return false
+	}
+	if errors.Is(err, errPeer) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
 }
 
 // PhoneListener refuses every bind. The phone does not listen for peers.

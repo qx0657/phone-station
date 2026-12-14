@@ -7,12 +7,16 @@
 | 文档 | 对应 | 这篇里有什么 |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | 三端系统与源码 | 组件关系、能力矩阵、身份边界及源码唯一归属 |
+| [phone-system-execution.md](phone-system-execution.md) | 全软件重构执行入口 | 下游 AI 先读「交接入口」，从 Task 01「冻结基线与跨端金样」开始，按任务依赖逐项验收 |
+| [phone-system-audit.md](phone-system-audit.md) | 全软件审计依据 | 架构、实现、交互与发布的审计发现、源码证据和改造优先级 |
+| [phone-gallery-refactor-spec.md](phone-gallery-refactor-spec.md) | 图库重构专项（方案 B） | 重写图库核心，分阶段迁移接口。专项 Task 01–14 对应全软件执行规范中的 G01–G14 |
 | [redesign.md](redesign.md) | 产品与界面重构 | 双向工作台方案：决定与边界、两档模式、局域网直连、Mac 主窗口与菜单栏、Android 三页、新能力设计、收费与开源边界、U0–U7 阶段与验收 |
 | [security.md](security.md) | 远程权限与攻击边界 | 手机端默认拒绝、分项授权、撤销、请求收紧与中继信任范围 |
 | [troubleshooting.md](troubleshooting.md) | 状态与任务恢复 | 认证、通道、Shizuku、结果未知、安装恢复和中继存储的排障入口 |
 | [releases.md](releases.md) | 三端发布与部署 | 版本、提交、产物摘要、独立完成层次、升级顺序与安全回滚 |
 | [history/](history/README.md) | 历史证据 | 日期与版本限定的测试、界面、安装和部署记录 |
 | [validation.md](validation.md) | `scripts/check.sh`、CI | 统一本机回归、依赖、Android 打包与真机验证的区别，以及三端联合检查与剩余实机边界 |
+| [ui-acceptance.md](ui-acceptance.md) | 逐页界面验收 | 页面订阅清单上的表面、第 5 节场景、自动色对与文案检查，以及窗口、读屏和真机未测项 |
 | [mac-app.md](mac-app.md) | `scripts/build-mac-app.sh` | Mac 应用的构建、脚本打包、主窗口、设置窗口和菜单栏控制中心，以及录屏、跟随声音的结束方式。图标不在菜单栏上时，看 Hidden Bar 记下的位置，以及系统控制中心是否把它算进已禁用的 App |
 | [mcp.md](mcp.md) | `scripts/mcp.sh` | 当前入口：网关 `18765`、本地 `/v2/link`、令牌与 Shizuku 边界。2026-10-18 前的完整服务说明在 [history/mcp-service.md](history/mcp-service.md) |
 | [mcp-clients.md](mcp-clients.md) | `mcp.sh clients` | 独立令牌、文件读写与 shell 权限、撤销和隔离边界 |

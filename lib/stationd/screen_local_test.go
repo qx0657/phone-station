@@ -213,6 +213,23 @@ func TestStartLocalScreenEndToEnd(t *testing.T) {
 	}
 }
 
+func TestHalfControlFrameIsDropped(t *testing.T) {
+	if validLocalControl([]byte{0, 1, 0, 0}) {
+		t.Fatal("half key packet accepted")
+	}
+	var head [4]byte
+	binary.BigEndian.PutUint32(head[:], 14)
+	short := append(head[:], []byte{0, 1, 0, 0}...)
+	var out bytes.Buffer
+	err := pumpControlUplink(bytes.NewReader(short), &out)
+	if err == nil {
+		t.Fatal("truncated control frame accepted")
+	}
+	if out.Len() != 0 {
+		t.Fatal("truncated control frame was forwarded")
+	}
+}
+
 func TestValidLocalControl(t *testing.T) {
 	key := make([]byte, 14)
 	key[0] = 0

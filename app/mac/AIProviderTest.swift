@@ -49,6 +49,21 @@ enum AIProviderTest {
         try await grouping(client: client("groups"), failing: client("rejected"), naming: client("ai-group"))
         let unknown = AIAppInfo(label: "未知", package: "pkg0", system: false)
         await fails(containing: "JSON") { _ = try await SmartGrouping.classify([unknown], client: client("bad-content")) }
+        let bounded = [
+            AIAppInfo(label: "甲", package: "pkg0", system: false),
+            AIAppInfo(label: "乙", package: "pkg1", system: false),
+        ]
+        let labels = try await SmartGrouping.classify(bounded, client: client("groups"))
+        precondition(labels["pkg0"] == .tools && labels["pkg1"] == .tools, "in-batch packages stay")
+        precondition(labels["pkg32"] == nil && labels["not.installed"] == nil && labels.count == 2,
+                     "out-of-range suggestion ids are omitted")
+        let manualSuite = "PhoneStation.Manual.\(UUID())"
+        let manualDefaults = UserDefaults(suiteName: manualSuite)!
+        defer { manualDefaults.removePersistentDomain(forName: manualSuite) }
+        manualDefaults.set(["工具": [String]()], forKey: "phoneAppGroups")
+        let manual = AppGroups(defaults: manualDefaults)
+        manual.move(["pkg0"], to: "工具")
+        precondition(manual.members["工具"] == ["pkg0"], "manual grouping works when the model is not used")
 
         let photos = (1...4).map { AIThumbnail(id: "p\($0)", data: Data("fixture pixels".utf8), mime: "image/jpeg") }
         let suggestions = try await VisualReview.suggest(photos, client: client("photos"))

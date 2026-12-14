@@ -226,55 +226,103 @@ struct ClipboardSyncPolicy {
     }
 }
 
-/// One App request at a time; the HTTP timeout starts after leaving this queue.
+/// One App request at a time. The deadline is fixed when the request joins this queue.
 actor StationRPCQueue {
-    private struct Entry {
-        var id: UUID
-        var priority: Int
-        var operation: () async throws -> Data
-        var reply: CheckedContinuation<Data, Error>
+    private final class Slot {
+        let id: UUID
+        let priority: Int
+        let deadline: ContinuousClock.Instant?
+        let operation: () async throws -> Data
+        let reply: CheckedContinuation<Data, Error>
+        var expire: Task<Void, Never>?
+        private var resumed = false
+        init(id: UUID, priority: Int, deadline: ContinuousClock.Instant?, operation: @escaping () async throws -> Data,
+             reply: CheckedContinuation<Data, Error>) {
+            self.id = id
+            self.priority = priority
+            self.deadline = deadline
+            self.operation = operation
+            self.reply = reply
+        }
+        func finish(_ result: Result<Data, Error>) {
+            guard !resumed else { return }
+            resumed = true
+            expire?.cancel()
+            reply.resume(with: result)
+        }
     }
-    private var pending: [Entry] = []
+    private var pending: [Slot] = []
     private var running: (UUID, Task<Void, Never>)?
     private var preferredCount = 0
     private var completed = 0
     private var failures = 0
     private var peakWaiting = 0
     private var reportAt = ProcessInfo.processInfo.systemUptime
+    private let clock = ContinuousClock()
     private let logger = Logger(subsystem: "com.qx0657.phonestation", category: "rpc")
     var waitingCount: Int { pending.count }
 
     func run(priority: Int, operation: @escaping () async throws -> Data) async throws -> Data {
+        try await run(priority: priority, deadline: nil, operation: operation)
+    }
+    func run(priority: Int, deadline: ContinuousClock.Instant?, operation: @escaping () async throws -> Data) async throws -> Data {
         let id = UUID()
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { reply in
-                guard !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+                let slot = Slot(id: id, priority: priority, deadline: deadline, operation: operation, reply: reply)
+                guard !Task.isCancelled else { slot.finish(.failure(CancellationError())); return }
                 guard pending.count < 64 else {
-                    reply.resume(throwing: ClipboardRPC.Failure(message: "请求队列已满，本次尚未执行")); return
+                    slot.finish(.failure(ClipboardRPC.Failure(message: "请求队列已满，本次尚未执行"))); return
                 }
-                pending.append(Entry(id: id, priority: priority, operation: operation, reply: reply))
+                if let deadline, clock.now >= deadline {
+                    slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage))); return
+                }
+                pending.append(slot)
+                arm(slot)
                 peakWaiting = max(peakWaiting, pending.count)
                 startNext()
             }
         }, onCancel: { Task { await self.cancel(id) } })
     }
+    private func arm(_ slot: Slot) {
+        guard let deadline = slot.deadline else { return }
+        let id = slot.id
+        slot.expire = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            self.expire(id)
+        }
+    }
+    private func expire(_ id: UUID) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        let slot = pending.remove(at: index)
+        slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage)))
+        if running == nil { startNext() }
+    }
     private func cancel(_ id: UUID) {
         if let index = pending.firstIndex(where: { $0.id == id }) {
-            pending.remove(at: index).reply.resume(throwing: CancellationError())
+            pending.remove(at: index).finish(.failure(CancellationError()))
         } else if running?.0 == id { running?.1.cancel() }
     }
     private func startNext() {
         guard running == nil, !pending.isEmpty else { return }
         // User actions go first, but a stream of copies cannot starve diagnostics.
         let index = preferredCount >= 3 ? 0 : pending.indices.min { pending[$0].priority < pending[$1].priority }!
+        let slot = pending[index]
+        if let deadline = slot.deadline, clock.now >= deadline {
+            pending.remove(at: index)
+            slot.finish(.failure(ClipboardRPC.Failure(message: ClipboardRPC.notSentMessage)))
+            startNext()
+            return
+        }
         preferredCount = index == 0 ? 0 : preferredCount + 1
-        let entry = pending.remove(at: index)
+        pending.remove(at: index)
+        slot.expire?.cancel()
         let task = Task {
             let result: Result<Data, Error>
             do {
                 try Task.checkCancellation()
-                let data = try await entry.operation()
+                let data = try await slot.operation()
                 try Task.checkCancellation()
                 result = .success(data)
             } catch { result = .failure(error); failures += 1 }
@@ -284,11 +332,11 @@ actor StationRPCQueue {
                 logger.notice("MCP scheduler: completed=\(self.completed), failed=\(self.failures), peakWaiting=\(self.peakWaiting)")
                 completed = 0; failures = 0; peakWaiting = 0; reportAt = now
             }
-            entry.reply.resume(with: result)
+            slot.finish(result)
             running = nil
             startNext()
         }
-        running = (entry.id, task)
+        running = (slot.id, task)
     }
 }
 
@@ -304,6 +352,8 @@ enum ClipboardRPC {
     private static let logger = Logger(subsystem: "com.qx0657.phonestation", category: "rpc")
     /// 网关或手机令牌被拒时刷新本地转发。挂起等待不占这条单请求队列。
     static var onUnauthorized: (@MainActor () -> Void)?
+    /// Tests replace the HTTP send. A nil result keeps the real request. Production leaves this nil.
+    static var testSend: ((String, String, String, [String: Any], TimeInterval) async throws -> Data?)?
     static func noteUnauthorized() {
         let notify = onUnauthorized
         Task { @MainActor in notify?() }
@@ -316,13 +366,20 @@ enum ClipboardRPC {
     struct Failure: LocalizedError {
         let message: String
         var code: String? = nil
+        var layer: FailureLayer = .local
+        var rawCode: String? = nil
+        /// True only when `code` was read from an MCP tool envelope, not JSON-RPC `error.data.code`.
+        var fromTool = false
         var errorDescription: String? { message }
     }
+    static let notSentMessage = "这次请求还没发出就超时了。"
     static func call(endpoint: String, token: String, name: String, arguments: [String: Any]) async throws -> Data {
         try await call(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: 8)
     }
     static func call(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval,
                      onStart: (() async throws -> Void)? = nil) async throws -> Data {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(timeout))
         let queuedAt = ProcessInfo.processInfo.systemUptime
         let priority: Int
         switch name {
@@ -335,12 +392,16 @@ enum ClipboardRPC {
             priority = 2
         default: priority = 0
         }
-        return try await queue.run(priority: priority) {
+        return try await queue.run(priority: priority, deadline: deadline) {
             try await onStart?()
             try Task.checkCancellation()
+            let remaining = deadline - clock.now
+            guard remaining > .zero else { throw Failure(message: notSentMessage) }
+            let limit = seconds(remaining)
+            guard limit > 0 else { throw Failure(message: notSentMessage) }
             let startedAt = ProcessInfo.processInfo.systemUptime
             do {
-                let data = try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: timeout)
+                let data = try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: limit)
                 let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
                 if elapsed >= 6 {
                     logger.notice("MCP slow reply: tool=\(name, privacy: .public), queueMs=\(Int((startedAt - queuedAt) * 1000)), requestMs=\(Int(elapsed * 1000))")
@@ -352,11 +413,25 @@ enum ClipboardRPC {
             }
         }
     }
-    /// 长等待单独发出，避免挡住剪贴板、通知和控件请求。
+    /// 长等待单独发出，避免挡住剪贴板、通知和控件请求。它仍使用自己的预算，预算用尽则不发送。
     static func callDetached(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval) async throws -> Data {
-        try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: timeout)
+        guard timeout > 0 else { throw Failure(message: notSentMessage) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(timeout))
+        try Task.checkCancellation()
+        let remaining = deadline - clock.now
+        let limit = seconds(remaining)
+        guard limit > 0 else { throw Failure(message: notSentMessage) }
+        return try await send(endpoint: endpoint, token: token, name: name, arguments: arguments, timeout: limit)
+    }
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
     }
     private static func send(endpoint: String, token: String, name: String, arguments: [String: Any], timeout: TimeInterval) async throws -> Data {
+        if let testSend, let data = try await testSend(endpoint, token, name, arguments, timeout) {
+            return data
+        }
         guard let url = URL(string: endpoint), url.scheme == "http", url.host == "127.0.0.1", url.path == "/mcp",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil, !token.isEmpty else {
             throw Failure(message: "请先连接 MCP 服务")
@@ -382,18 +457,43 @@ enum ClipboardRPC {
         }
         if let error = rpc["error"] as? [String: Any] {
             let payload = error["data"] as? [String: Any]
+            let raw = payload?["code"] as? String
             throw Failure(message: error["message"] as? String ?? "手机暂时未连接，请检查 MCP 服务和手机版本",
-                          code: payload?["code"] as? String)
+                          code: raw, layer: .rpc, rawCode: raw, fromTool: false)
         }
         guard let result = rpc["result"] as? [String: Any],
               let content = result["content"] as? [[String: Any]],
               let text = content.first(where: { $0["type"] as? String == "text" })?["text"] as? String else {
+            if structuredTool(name) {
+                throw Failure(message: "结果无法读取", code: "badReply", layer: .payload, rawCode: "badReply", fromTool: false)
+            }
             throw Failure(message: "手机暂时未连接，请检查 MCP 服务和手机版本")
         }
         if result["isError"] as? Bool == true {
-            throw Failure(message: toolErrorMessage(text))
+            throw failure(fromToolText: text)
         }
         return Data(text.utf8)
+    }
+
+    /// 工具信封上的字符串码。JSON-RPC 的 data.code 走另一条构造，不能当成图库版本拒绝。
+    static func failure(fromToolText text: String) -> Failure {
+        let fields = OperationReading.toolFields(text)
+        return Failure(message: fields.message, code: fields.rawCode, layer: .tool, rawCode: fields.rawCode, fromTool: true)
+    }
+
+    static func classify(tool: String, phase: String, input: String, reply: String?) -> OperationVerdict {
+        OperationReading.classify(tool: tool, phase: phase, input: input, reply: reply)
+    }
+
+    static func structuredTool(_ name: String) -> Bool {
+        let bare = name.hasPrefix("station_") ? String(name.dropFirst("station_".count)) : name
+        switch bare {
+        case "app_install", "storage_clean", "storage_batch", "media_albums", "media_items", "media_thumbnail", "media_delete",
+             "trash_put", "trash_list", "trash_restore", "trash_purge":
+            return true
+        default:
+            return false
+        }
     }
 
     /// The phone emits `{"error": ...}`. The gateway often unwraps that into plain text such as `没有这个文件`.
@@ -406,5 +506,313 @@ enum ClipboardRPC {
         }
         let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return plain.isEmpty ? "请更新手机工位后重试" : plain
+    }
+}
+
+struct OperationVerdict: Equatable {
+    var layer: String?
+    var state: String
+    var code: String?
+    var rawCode: String?
+    var message: String
+    var bytes: Int
+    var dispatches: Int
+    var completed: Bool { state == "completed" }
+}
+
+enum OperationReading {
+    static func classify(tool: String, phase: String, input: String, reply: String?) -> OperationVerdict {
+        let count = reply?.utf8.count ?? 0
+        let dispatches = phase == "queued" ? 0 : 1
+        let verdict: OperationVerdict
+        guard let reply else {
+            verdict = missing(tool: tool, phase: phase, input: input, dispatches: dispatches)
+            return statusRead(tool, input) && verdict.completed ? replacing(verdict, dispatches: 0) : verdict
+        }
+        guard let node = JSONParser(reply).parse() else {
+            return fault("payload", "uncertain", "badReply", nil, "结果无法读取", count, dispatches)
+        }
+        if let object = node.objectValue, object["jsonrpc"] != nil, let error = object["error"]?.objectValue {
+            return rpc(error, count, dispatches)
+        }
+        if let object = node.objectValue, object["content"]?.arrayValue != nil {
+            return mcp(object, count, dispatches)
+        }
+        let body = payload(tool, node, count, dispatches)
+        return statusRead(tool, input) && body.completed ? replacing(body, dispatches: 0) : body
+    }
+
+    static func toolFields(_ text: String) -> (message: String, rawCode: String?) {
+        var message = ClipboardRPC.toolErrorMessage(text)
+        let raw = JSONParser(text).parse()?.objectValue?["code"]?.stringValue
+        if let raw, mapCode(raw) == nil, !hasHan(message) {
+            message = "请更新手机工位后重试"
+        }
+        return (message, raw)
+    }
+
+    static func mapCode(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw == "UNSUPPORTED_GALLERY_VERSION" { return "unsupported" }
+        switch raw {
+        case "invalid", "unsupported", "targetChanged", "denied", "busy", "timedOut", "badReply", "conflict", "notFound",
+             "expired", "unavailable", "incomplete", "diskFull", "cancelled", "partial", "unknown":
+            return raw
+        default:
+            return nil
+        }
+    }
+
+    static func hasHan(_ text: String) -> Bool {
+        text.contains { $0.unicodeScalars.contains { $0.value > 127 } }
+    }
+
+    private static func missing(tool: String, phase: String, input: String, dispatches: Int) -> OperationVerdict {
+        if phase == "queued" {
+            if duplicatePackages(tool, input) {
+                return fault("tool", "rejected", "invalid", nil, "这次没有执行", 0, dispatches)
+            }
+            return fault("local", "rejected", "timedOut", nil, "这次没有执行", 0, dispatches)
+        }
+        if phase == "dispatched", tool.hasPrefix("trash_") {
+            return fault("transport", "uncertain", "unknown", nil, "这次没有查到结果", 0, dispatches)
+        }
+        return fault("tool", "uncertain", "unknown", nil, "这次没有查到结果", 0, dispatches)
+    }
+
+    private static func rpc(_ error: [String: JSONNode], _ bytes: Int, _ dispatches: Int) -> OperationVerdict {
+        let raw = error["data"]?.objectValue?["code"]?.stringValue
+        let message = error["message"]?.stringValue.flatMap { hasHan($0) ? $0 : nil } ?? "请更新手机工位后重试"
+        return fault("rpc", "rejected", mapCode(raw), raw, message, bytes, dispatches)
+    }
+
+    private static func mcp(_ reply: [String: JSONNode], _ bytes: Int, _ dispatches: Int) -> OperationVerdict {
+        let text = reply["content"]?.arrayValue?.compactMap { item -> String? in
+            guard item.objectValue?["type"]?.stringValue == "text" else { return nil }
+            return item.objectValue?["text"]?.stringValue
+        }.first
+        let isError = reply["isError"]?.boolValue == true
+        guard let text else { return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches) }
+        if !isError {
+            guard let inner = JSONParser(text).parse() else {
+                return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+            }
+            return payload("", inner, bytes, dispatches)
+        }
+        if let inner = JSONParser(text).parse()?.objectValue {
+            let raw = inner["code"]?.stringValue
+            var shown = inner["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let raw, mapCode(raw) == nil, !hasHan(shown) { shown = "请更新手机工位后重试" }
+            if shown.isEmpty { shown = "请更新手机工位后重试" }
+            return fault("tool", "rejected", mapCode(raw), raw, shown, bytes, dispatches)
+        }
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return fault("tool", "rejected", nil, nil, plain.isEmpty ? "请更新手机工位后重试" : plain, bytes, dispatches)
+    }
+
+    private static func payload(_ tool: String, _ reply: JSONNode, _ bytes: Int, _ dispatches: Int) -> OperationVerdict {
+        if tool == "app_install" { return install(reply, bytes, dispatches) }
+        if tool == "meta.ping" { return OperationVerdict(layer: nil, state: "completed", code: nil, rawCode: nil, message: "", bytes: bytes, dispatches: dispatches) }
+        if let object = reply.objectValue {
+            if let error = object["error"]?.stringValue, !hasList(object) {
+                let raw = object["code"]?.stringValue
+                var shown = error
+                if let raw, mapCode(raw) == nil, !hasHan(shown) { shown = "请更新手机工位后重试" }
+                return fault("tool", "rejected", mapCode(raw), raw, shown, bytes, dispatches)
+            }
+            if hasList(object) {
+                return OperationVerdict(layer: nil, state: "completed", code: nil, rawCode: nil, message: "", bytes: bytes, dispatches: dispatches)
+            }
+        }
+        if reply.arrayValue != nil {
+            return OperationVerdict(layer: nil, state: "completed", code: nil, rawCode: nil, message: "", bytes: bytes, dispatches: dispatches)
+        }
+        return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+    }
+
+    private static func install(_ reply: JSONNode, _ bytes: Int, _ dispatches: Int) -> OperationVerdict {
+        guard let object = reply.objectValue else {
+            return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+        }
+        if let timed = object["timedOut"] {
+            guard let flag = timed.boolValue else {
+                return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+            }
+            if flag { return fault("payload", "uncertain", "timedOut", nil, "这次还没有完成", bytes, dispatches) }
+        }
+        guard let exit = object["exitCode"]?.integerValue, (0...255).contains(exit) else {
+            return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+        }
+        if exit != 0 { return fault("payload", "failed", nil, nil, "安装没有完成", bytes, dispatches) }
+        if object["timedOut"]?.boolValue == false {
+            return OperationVerdict(layer: nil, state: "completed", code: nil, rawCode: nil, message: "", bytes: bytes, dispatches: dispatches)
+        }
+        return fault("payload", "uncertain", "badReply", nil, "结果无法读取", bytes, dispatches)
+    }
+
+    private static func hasList(_ object: [String: JSONNode]) -> Bool {
+        object.values.contains { $0.arrayValue != nil }
+    }
+
+    private static func duplicatePackages(_ tool: String, _ input: String) -> Bool {
+        guard tool == "storage_clean" || tool == "storage_batch", let packages = JSONParser(input).parse()?.objectValue?["packages"]?.arrayValue else { return false }
+        var seen = Set<String>()
+        for item in packages {
+            guard let name = item.stringValue else { return true }
+            if !seen.insert(name).inserted { return true }
+        }
+        return false
+    }
+
+    private static func statusRead(_ tool: String, _ input: String) -> Bool {
+        (tool == "storage_clean" || tool == "storage_batch") && JSONParser(input).parse()?.objectValue?["action"]?.stringValue == "status"
+    }
+
+    private static func replacing(_ verdict: OperationVerdict, dispatches: Int) -> OperationVerdict {
+        var copy = verdict
+        copy.dispatches = dispatches
+        return copy
+    }
+
+    private static func fault(_ layer: String, _ state: String, _ code: String?, _ raw: String?, _ message: String, _ bytes: Int, _ dispatches: Int) -> OperationVerdict {
+        OperationVerdict(layer: layer, state: state, code: code, rawCode: raw, message: message, bytes: bytes, dispatches: dispatches)
+    }
+}
+
+struct JSONNode {
+    enum Kind { case null, bool(Bool), number(String), string(String), array([JSONNode]), object([String: JSONNode]) }
+    let kind: Kind
+    var objectValue: [String: JSONNode]? { if case .object(let value) = kind { return value }; return nil }
+    var arrayValue: [JSONNode]? { if case .array(let value) = kind { return value }; return nil }
+    var stringValue: String? { if case .string(let value) = kind { return value }; return nil }
+    var boolValue: Bool? { if case .bool(let value) = kind { return value }; return nil }
+    var integerValue: Int? {
+        guard case .number(let lex) = kind, lex.range(of: #"^(0|[1-9][0-9]*)$"#, options: .regularExpression) != nil, let value = Int(lex), (0...255).contains(value) else { return nil }
+        return value
+    }
+}
+
+struct JSONParser {
+    private let chars: [Character]
+    private var index = 0
+    init(_ text: String) { chars = Array(text) }
+
+    func parse() -> JSONNode? {
+        var copy = self
+        guard let value = copy.value() else { return nil }
+        copy.skip()
+        return copy.index == copy.chars.count ? value : nil
+    }
+
+    private mutating func value() -> JSONNode? {
+        skip()
+        guard index < chars.count else { return nil }
+        switch chars[index] {
+        case "{": return object()
+        case "[": return array()
+        case "\"": return string().map { JSONNode(kind: .string($0)) }
+        case "t": return literal("true") ? JSONNode(kind: .bool(true)) : nil
+        case "f": return literal("false") ? JSONNode(kind: .bool(false)) : nil
+        case "n": return literal("null") ? JSONNode(kind: .null) : nil
+        default: return number()
+        }
+    }
+
+    private mutating func object() -> JSONNode? {
+        guard eat("{") else { return nil }
+        var fields: [String: JSONNode] = [:]
+        skip()
+        if eat("}") { return JSONNode(kind: .object(fields)) }
+        while true {
+            skip()
+            guard let key = string() else { return nil }
+            skip()
+            guard eat(":") , let item = value() else { return nil }
+            fields[key] = item
+            skip()
+            if eat("}") { return JSONNode(kind: .object(fields)) }
+            guard eat(",") else { return nil }
+        }
+    }
+
+    private mutating func array() -> JSONNode? {
+        guard eat("[") else { return nil }
+        var items: [JSONNode] = []
+        skip()
+        if eat("]") { return JSONNode(kind: .array(items)) }
+        while true {
+            guard let item = value() else { return nil }
+            items.append(item)
+            skip()
+            if eat("]") { return JSONNode(kind: .array(items)) }
+            guard eat(",") else { return nil }
+        }
+    }
+
+    private mutating func string() -> String? {
+        guard eat("\"") else { return nil }
+        var out = ""
+        while index < chars.count {
+            let char = chars[index]
+            index += 1
+            if char == "\"" { return out }
+            if char != "\\" { out.append(char); continue }
+            guard index < chars.count else { return nil }
+            let escaped = chars[index]
+            index += 1
+            switch escaped {
+            case "\"", "\\", "/": out.append(escaped)
+            case "b": out.append("\u{08}")
+            case "f": out.append("\u{0c}")
+            case "n": out.append("\n")
+            case "r": out.append("\r")
+            case "t": out.append("\t")
+            case "u":
+                guard index + 4 <= chars.count else { return nil }
+                let hex = String(chars[index..<index + 4])
+                index += 4
+                guard let scalar = UInt32(hex, radix: 16), let unicode = UnicodeScalar(scalar) else { return nil }
+                out.append(Character(unicode))
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private mutating func number() -> JSONNode? {
+        let start = index
+        if eat("-"), index >= chars.count { return nil }
+        guard index < chars.count, chars[index].isNumber else { return nil }
+        while index < chars.count, chars[index].isNumber { index += 1 }
+        if index < chars.count, chars[index] == "." {
+            index += 1
+            guard index < chars.count, chars[index].isNumber else { return nil }
+            while index < chars.count, chars[index].isNumber { index += 1 }
+        }
+        if index < chars.count, chars[index] == "e" || chars[index] == "E" {
+            index += 1
+            if index < chars.count, chars[index] == "+" || chars[index] == "-" { index += 1 }
+            guard index < chars.count, chars[index].isNumber else { return nil }
+            while index < chars.count, chars[index].isNumber { index += 1 }
+        }
+        return JSONNode(kind: .number(String(chars[start..<index])))
+    }
+
+    private mutating func literal(_ word: String) -> Bool {
+        let token = Array(word)
+        guard index + token.count <= chars.count, Array(chars[index..<index + token.count]) == token else { return false }
+        index += token.count
+        return true
+    }
+
+    private mutating func eat(_ token: Character) -> Bool {
+        skip()
+        guard index < chars.count, chars[index] == token else { return false }
+        index += 1
+        return true
+    }
+
+    private mutating func skip() {
+        while index < chars.count, chars[index] == " " || chars[index] == "\n" || chars[index] == "\r" || chars[index] == "\t" { index += 1 }
     }
 }

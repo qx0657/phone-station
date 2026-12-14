@@ -49,6 +49,7 @@ final class StationChrome {
     final ScrollView scroll;
     private final LinearLayout tabs;
     private Button[] tabButtons = new Button[0];
+    private String[] tabLabels = new String[0];
     private android.os.Bundle displayState;
     private final java.util.List<Disclosure> disclosures = new java.util.ArrayList<>();
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -388,7 +389,55 @@ final class StationChrome {
         ripple(line);
         card.addView(line, matchWrap());
         paintOff(mark);
-        return new Control(toggle, mark, line);
+        return new Control(toggle, mark, line, name);
+    }
+
+    /** 上一页和下一页。文字按钮保持 48dp 触控高度，页码不靠颜色区分。 */
+    PageNav pageNav(LinearLayout parent) {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(Metrics.touch));
+        line.setPadding(dp(8), 0, dp(8), dp(8));
+        TextView previous = pageAction("上一页");
+        TextView label = text(14);
+        label.setGravity(Gravity.CENTER);
+        label.setTextColor(muted());
+        TextView next = pageAction("下一页");
+        line.addView(previous, new LinearLayout.LayoutParams(0, dp(Metrics.touch), 1f));
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.gravity = Gravity.CENTER_VERTICAL;
+        line.addView(label, labelParams);
+        line.addView(next, new LinearLayout.LayoutParams(0, dp(Metrics.touch), 1f));
+        parent.addView(line, matchWrap());
+        return new PageNav(previous, next, label);
+    }
+
+    private TextView pageAction(String label) {
+        TextView view = text(16);
+        view.setMinHeight(dp(Metrics.touch));
+        view.setGravity(Gravity.CENTER);
+        view.setText(StationText.translate(label));
+        view.setContentDescription(StationText.translate(label));
+        view.setClickable(true);
+        view.setFocusable(true);
+        ripple(view);
+        return view;
+    }
+
+    void showAppRow(Control row, String title, boolean checked) {
+        row.label.setText(title);
+        row.toggle.setOnCheckedChangeListener(null);
+        row.toggle.setChecked(checked);
+        row.toggle.setContentDescription(StationText.translate("同步 " + title + " 的通知"));
+    }
+
+    void placeholder(Control row) {
+        row.mark.icon.setImageResource(R.drawable.ic_status_notify);
+        paintOff(row.mark);
+    }
+
+    void showIcon(Control row, android.graphics.drawable.Drawable icon) {
+        row.mark.icon.setImageDrawable(icon);
+        row.mark.icon.clearColorFilter();
     }
 
     TextView linkRow(LinearLayout card, int iconRes, String label, View.OnClickListener click) {
@@ -588,7 +637,7 @@ final class StationChrome {
         return new Notice(view, fill);
     }
 
-    void hairline(LinearLayout parent, int startDp) {
+    View hairline(LinearLayout parent, int startDp) {
         View line = new View(activity);
         line.setBackgroundColor(color(R.color.hairline));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -596,6 +645,7 @@ final class StationChrome {
         params.setMarginStart(dp(startDp));
         params.setMarginEnd(dp(16));
         parent.addView(line, params);
+        return line;
     }
 
     void paintOn(Mark mark, boolean on) {
@@ -804,15 +854,29 @@ final class StationChrome {
         }
     }
 
+    static final class PageNav {
+        final TextView previous;
+        final TextView next;
+        final TextView label;
+
+        PageNav(TextView previous, TextView next, TextView label) {
+            this.previous = previous;
+            this.next = next;
+            this.label = label;
+        }
+    }
+
     static final class Control {
         final Switch toggle;
         final Mark mark;
         final View row;
+        final TextView label;
 
-        Control(Switch toggle, Mark mark, View row) {
+        Control(Switch toggle, Mark mark, View row, TextView label) {
             this.toggle = toggle;
             this.mark = mark;
             this.row = row;
+            this.label = label;
         }
 
         void setEnabled(boolean enabled) {
@@ -824,6 +888,7 @@ final class StationChrome {
 
     void enableTabs(String[] labels, java.util.function.IntConsumer select) {
         tabs.removeAllViews();
+        tabLabels = labels.clone();
         tabButtons = new Button[labels.length];
         for (int index = 0; index < labels.length; index++) {
             Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
@@ -843,7 +908,16 @@ final class StationChrome {
 
     void selectTab(int index) {
         for (int i = 0; i < tabButtons.length; i++) {
-            tabButtons[i].setTextColor(i == index ? held() : muted());
+            boolean chosen = i == index;
+            Button button = tabButtons[i];
+            button.setTextColor(chosen ? held() : muted());
+            button.setSelected(chosen);
+            button.setTypeface(chosen ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            String name = i < tabLabels.length ? tabLabels[i] : "";
+            button.setContentDescription(StationText.translate(chosen ? name + "，已选中" : name));
+            if (chosen) {
+                button.requestFocus();
+            }
         }
     }
 

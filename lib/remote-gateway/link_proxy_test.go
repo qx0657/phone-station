@@ -298,6 +298,17 @@ func TestBusyLocalLinkProbeDoesNotChangeHealth(t *testing.T) {
 	}
 }
 
+func TestToolCallDoesNotUseShareHTTPStatus(t *testing.T) {
+	g := testGateway("", nil)
+	g.linkCall = func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", []byte(`{"size":1}`), nil
+	}
+	body, status := g.oneLink(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"station_file_stat","arguments":{"path":"/storage/emulated/0/DCIM/a.jpg"}}}`))
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"jsonrpc"`)) {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
 func TestLocalLinkProbeAllowsSlowReplyAndStillDetectsTimeout(t *testing.T) {
 	g := testGateway("", nil)
 	g.linkLocal = true
@@ -334,16 +345,41 @@ func TestExpiredQueuedLinkCallDoesNotTouchSession(t *testing.T) {
 		t.Error("expired request reached session")
 		return "", nil, nil
 	}
-	g.linkMu.Lock()
+	lease, ok := g.link.TryAcquire()
+	if !ok {
+		t.Fatal("zero value gate did not grant")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
 		_, _, err := g.callLink(ctx, "0123456789abcdef0123456789abcdef", "device.status", []byte("{}"))
 		finished <- err
 	}()
+	deadline := time.Now().Add(time.Second)
+	for g.link.waiting() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if g.link.waiting() != 1 {
+		t.Fatal("cancelled call was not queued")
+	}
 	cancel()
-	g.linkMu.Unlock()
-	if err := <-finished; err != context.Canceled || !g.eventsReady {
-		t.Fatal("cancelled queue entry changed session", err)
+	select {
+	case err := <-finished:
+		if err != context.Canceled || !g.eventsReady {
+			t.Fatal("cancelled queue entry changed session", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel waited for the lease")
+	}
+	lease.Release()
+}
+
+func TestStorageBatchLinkOpIgnoresBatchId(t *testing.T) {
+	const batch = "22222222222222222222222222222222"
+	params := []byte(`{"name":"storage_batch","arguments":{"action":"status","v":2,"batchId":"` + batch + `"}}`)
+	first := linkOperation("tools/call", params)
+	second := linkOperation("tools/call", params)
+	if first == second || first == batch || second == batch || len(first) != 32 || len(second) != 32 {
+		t.Fatal(first, second)
 	}
 }

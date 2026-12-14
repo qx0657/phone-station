@@ -125,6 +125,17 @@ class FeatureScriptsTest(unittest.TestCase):
             self.assertIn("scrcpy", fallback.stdout)
             self.assertNotIn("native", fallback.stdout)
 
+    def test_repeated_stop_reaps_a_helper_without_claiming_success(self):
+        helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        helper.terminate()
+        first = helper.wait(timeout=2)
+        helper.terminate()
+        second = helper.wait(timeout=2)
+        self.assertIsNotNone(first)
+        self.assertEqual(second, first)
+        self.assertNotEqual(first, 0)
+        self.assertIsNotNone(helper.poll())
+
 
 if __name__ == "__main__":
     unittest.main()

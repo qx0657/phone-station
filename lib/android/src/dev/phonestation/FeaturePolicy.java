@@ -49,7 +49,7 @@ final class FeaturePolicy {
             case "station_file_create_directory": case "station_file_delete_directory": case "station_file_truncate_bytes":
             case "station_file_move": case "station_file_copy": case "station_file_delete":
             case "station_trash_put": case "station_trash_restore": case "station_trash_purge":
-            case "station_storage_clean": case "station_media_delete":
+            case "station_storage_clean": case "station_storage_batch": case "station_media_delete":
             case "station_camera_snapshot": return "files.write";
             default: return "";
         }

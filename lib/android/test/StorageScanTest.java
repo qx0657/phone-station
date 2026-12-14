@@ -1,8 +1,11 @@
 package dev.phonestation;
 
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 final class StorageScanTest {
@@ -80,6 +83,12 @@ final class StorageScanTest {
             Json enhanced = ops.storageClean("preview", "enhanced", false, List.of(), null);
             expect(enhanced.get("packages").array().size() == 2, "enhanced lists other");
             mustThrow(() -> ops.storageClean("execute", "standard", true, List.of("com.example.app"), null), "不在这次预览里");
+            mustThrow(() -> ops.storageClean("execute", "standard", true, List.of(StorageClean.OWN), null), "这次没有执行");
+            expect(Files.exists(cache.resolve("temp.bin")), "switch off leaves the cache");
+            StorageClean.configureWrites("yes");
+            expect(!StorageClean.writesEnabled, "unknown switch stays off");
+            StorageClean.configureWrites("true");
+            expect(StorageClean.writesEnabled, "explicit true enables writes");
             Json done = ops.storageClean("execute", "standard", true, List.of(StorageClean.OWN), null);
             expect(!Files.exists(cache.resolve("temp.bin")), "cache cleared");
             expect(Files.exists(keep), "symlink target remains");
@@ -91,12 +100,16 @@ final class StorageScanTest {
             expect(ops.storageClean("status", "standard", false, List.of(), id).get("id").string().equals(id), "status");
             ops.storageClean("execute", "enhanced", true, List.of("com.example.app"), null);
             expect(cleared.size() == 1 && cleared.get(0).equals("com.example.app"), "shizuku package");
+            batchCoverage(ops, cache, root);
             System.out.println("StorageScanTest ok");
         } finally {
             StorageScan.largeBytes = large;
             StorageScan.longVideoBytes = video;
             StorageScan.apkAgeMs = age;
             StorageScan.nowOverride = now;
+            StorageClean.closeWriter();
+            StorageClean.writesEnabled = false;
+            StorageClean.elapsedOverride = -1;
             StorageClean.host = host;
             StorageClean.receiptDir = receipts;
             delete(root);
@@ -154,6 +167,180 @@ final class StorageScanTest {
                 }
             });
         }
+    }
+
+    private static void batchCoverage(FileOps ops, Path cache, Path root) throws Exception {
+        List<String> cleared = new ArrayList<>();
+        StorageClean.host = countingHost(cleared, List.of(new StorageClean.Extra("com.example.app", 4)), "");
+        Files.writeString(cache.resolve("again.bin"), "again");
+        StorageClean.elapsedOverride = 50_000;
+        StorageClean.writesEnabled = true;
+
+        Json preview = payload(McpProtocol.invokeTool("storage_batch", batchPreview("standard").getBytes(StandardCharsets.UTF_8), ops, null));
+        String previewId = preview.get("previewId").string();
+        String batchId = preview.get("batchId").string();
+        Json done = payload(McpProtocol.invokeTool("storage_batch",
+                batchExecute("standard", previewId, batchId, List.of(StorageClean.OWN)).getBytes(StandardCharsets.UTF_8), ops, null));
+        expect("complete".equals(done.get("state").string()), "mcp standard complete");
+        expect(!Files.exists(cache.resolve("again.bin")), "mcp standard cleared");
+        Files.writeString(cache.resolve("again.bin"), "kept");
+        Json retry = payload(McpProtocol.invokeTool("storage_batch",
+                batchExecute("standard", previewId, batchId, List.of(StorageClean.OWN)).getBytes(StandardCharsets.UTF_8), ops, null));
+        expect(batchId.equals(retry.get("batchId").string()), "same batch");
+        expect(Files.exists(cache.resolve("again.bin")), "retry does not clear again");
+        byte[] statusOne = McpProtocol.invokeTool("storage_batch", batchStatus(batchId).getBytes(StandardCharsets.UTF_8), ops, null);
+        byte[] statusTwo = McpProtocol.invokeTool("storage_batch", batchStatus(batchId).getBytes(StandardCharsets.UTF_8), ops, null);
+        expect(Arrays.equals(statusOne, statusTwo), "consecutive status");
+        expect(cleared.isEmpty(), "standard status does not clear other apps");
+
+        Json offered = payload(LinkTools.exec("storage.batch", batchPreview("enhanced").getBytes(StandardCharsets.UTF_8), ops, null, "test"));
+        String enhancedPreview = offered.get("previewId").string();
+        String enhancedBatch = offered.get("batchId").string();
+        Json enhanced = payload(LinkTools.exec("storage.batch",
+                batchExecute("enhanced", enhancedPreview, enhancedBatch, List.of("com.example.app")).getBytes(StandardCharsets.UTF_8), ops, null, "test"));
+        expect("complete".equals(enhanced.get("state").string()), "link enhanced");
+        expect(cleared.size() == 1 && "com.example.app".equals(cleared.get(0)), "enhanced once");
+        payload(LinkTools.exec("storage.batch",
+                batchExecute("enhanced", enhancedPreview, enhancedBatch, List.of("com.example.app")).getBytes(StandardCharsets.UTF_8), ops, null, "test"));
+        expect(cleared.size() == 1, "same id does not clear again");
+        byte[] linkStatusOne = LinkTools.exec("storage.batch", batchStatus(enhancedBatch).getBytes(StandardCharsets.UTF_8), ops, null, "test");
+        byte[] linkStatusTwo = LinkTools.exec("storage.batch", batchStatus(enhancedBatch).getBytes(StandardCharsets.UTF_8), ops, null, "test");
+        expect(Arrays.equals(linkStatusOne, linkStatusTwo), "link consecutive status");
+        expect(cleared.size() == 1, "status does not clear");
+
+        StationHost denied = (StationHost) Proxy.newProxyInstance(StationHost.class.getClassLoader(), new Class<?>[] {StationHost.class},
+                (proxy, method, args) -> {
+                    if ("authorize".equals(method.getName())) {
+                        throw new FileFailure("没有这项权限");
+                    }
+                    if ("noteAuthenticated".equals(method.getName())) {
+                        return null;
+                    }
+                    throw new AssertionError(method.getName());
+                });
+        Json mcpDenied = errorPayload(McpProtocol.invokeTool("storage_batch", batchPreview("enhanced").getBytes(StandardCharsets.UTF_8), ops, denied));
+        expect(mcpDenied.get("error").string().contains("没有这项权限"), "mcp no capability");
+        Json linkDenied = errorPayload(LinkTools.exec("storage.batch", batchPreview("enhanced").getBytes(StandardCharsets.UTF_8), ops, denied, "test"));
+        expect(linkDenied.get("error").string().contains("没有这项权限"), "link no capability");
+        expect(cleared.size() == 1, "denied does not clear");
+
+        StorageClean.elapsedOverride = 80_000;
+        Json expiring = payload(McpProtocol.invokeTool("storage_batch", batchPreview("enhanced").getBytes(StandardCharsets.UTF_8), ops, null));
+        StorageClean.elapsedOverride = 80_000 + 300_000;
+        Json expired = errorPayload(McpProtocol.invokeTool("storage_batch", batchExecute("enhanced",
+                expiring.get("previewId").string(), expiring.get("batchId").string(), List.of("com.example.app")).getBytes(StandardCharsets.UTF_8), ops, null));
+        expect("expired".equals(expired.get("code").string()), "mcp preview expired");
+        StorageClean.elapsedOverride = 400_000;
+        Json linkOffer = payload(LinkTools.exec("storage.batch", batchPreview("enhanced").getBytes(StandardCharsets.UTF_8), ops, null, "test"));
+        StorageClean.elapsedOverride = 400_000 + 300_000;
+        Json linkExpired = errorPayload(LinkTools.exec("storage.batch", batchExecute("enhanced",
+                linkOffer.get("previewId").string(), linkOffer.get("batchId").string(), List.of("com.example.app")).getBytes(StandardCharsets.UTF_8), ops, null, "test"));
+        expect("expired".equals(linkExpired.get("code").string()), "link preview expired");
+        expect(cleared.size() == 1, "expired execute does not clear");
+
+        String[] partialId = new String[1];
+        StorageClean.elapsedOverride = 900_000;
+        StorageClean.host = countingHost(cleared, List.of(new StorageClean.Extra("com.example.app", 4), new StorageClean.Extra("com.example.second", 8)),
+                "com.example.second");
+        try {
+            ops.storageClean("execute", "enhanced", true, List.of("com.example.app", "com.example.second"), null);
+            throw new AssertionError("partial returned");
+        } catch (FileFailure error) {
+            expect(error.getMessage().contains("清理没有完成") && !error.getMessage().contains("undoable"), "partial is not success");
+            partialId[0] = error.getMessage().substring(error.getMessage().lastIndexOf(' ') + 1);
+        }
+        expect(partialId[0].matches("[0-9a-f]{32}"), "partial id");
+        Files.writeString(root.resolve("receipts").resolve(partialId[0] + ".json"),
+                "{\"mode\":\"enhanced\",\"undoable\":false,\"bytes\":12,\"packages\":[],\"action\":\"execute\",\"id\":\"" + partialId[0] + "\"}");
+        mustThrow(() -> ops.storageClean("status", "enhanced", false, List.of(), partialId[0]), "这张回执需要核对");
+
+        StorageClean.host = countingHost(cleared, List.of(new StorageClean.Extra("com.example.other", 4)), "unknown");
+        try {
+            ops.storageClean("execute", "enhanced", true, List.of("com.example.other"), null);
+            throw new AssertionError("unknown returned");
+        } catch (FileFailure error) {
+            expect(error.getMessage().contains("清理没有完成") && !error.getMessage().contains("undoable"), "unknown is not success");
+        }
+
+        String oldId = "0123456789abcdef0123456789abcdef";
+        Files.writeString(root.resolve("receipts").resolve(oldId + ".json"),
+                "{\"mode\":\"standard\",\"shizuku\":false,\"undoable\":false,\"bytes\":1,\"packages\":[],\"impact\":\"old\",\"action\":\"execute\",\"id\":\"" + oldId + "\"}");
+        Json old = ops.storageClean("status", "standard", false, List.of(), oldId);
+        expect(oldId.equals(old.get("id").string()) && "old".equals(old.get("impact").string()), "old receipt");
+
+        String longName = "com." + "a".repeat(80_000);
+        int clears = cleared.size();
+        StorageClean.host = countingHost(cleared, List.of(new StorageClean.Extra(longName, 1)), "");
+        mustThrow(() -> ops.storageClean("execute", "enhanced", true, List.of(longName), null), "结果放不进这条消息");
+        expect(cleared.size() == clears, "oversize host calls stay zero");
+        mustThrow(() -> ops.storageClean("execute", "standard", true, List.of(StorageClean.OWN, StorageClean.OWN), null), "包名重复");
+
+        Files.writeString(cache.resolve("link.bin"), "link");
+        Json linked = payload(LinkTools.exec("storage.clean",
+                ("{\"action\":\"execute\",\"mode\":\"standard\",\"confirm\":true,\"packages\":[\"" + StorageClean.OWN + "\"]}").getBytes(StandardCharsets.UTF_8),
+                ops, null, "test"));
+        expect(!linked.get("undoable").boolValue(), "v1 link undoable");
+        expect(!Files.exists(cache.resolve("link.bin")), "v1 link cleared");
+        expect(linked.get("id").string().matches("[0-9a-f]{32}"), "v1 link id");
+    }
+
+    private static StorageClean.Host countingHost(List<String> cleared, List<StorageClean.Extra> extras, String refuse) {
+        return new StorageClean.Host() {
+            public boolean shizukuReady() { return true; }
+            public List<StorageClean.Extra> extras() { return extras; }
+            public void clear(String packageName) throws java.io.IOException {
+                cleared.add(packageName);
+                if ("unknown".equals(refuse) && packageName.equals("com.example.other")) {
+                    throw new RuntimeException("failed");
+                }
+                if (refuse != null && !refuse.isEmpty() && refuse.equals(packageName)) {
+                    throw new CleanBatch.DefiniteRefusal();
+                }
+            }
+        };
+    }
+
+    private static String batchPreview(String mode) {
+        return Json.obj().put("action", "preview").put("v", 2).put("mode", mode).emit();
+    }
+
+    private static String batchStatus(String batchId) {
+        return Json.obj().put("action", "status").put("v", 2).put("batchId", batchId).emit();
+    }
+
+    private static String batchExecute(String mode, String previewId, String batchId, List<String> packages) {
+        Json names = Json.arr();
+        for (String name : packages) {
+            names.add(Json.str(name));
+        }
+        return Json.obj()
+                .put("action", "execute")
+                .put("v", 2)
+                .put("mode", mode)
+                .put("confirm", true)
+                .put("previewId", previewId)
+                .put("batchId", batchId)
+                .put("packages", names)
+                .emit();
+    }
+
+    private static Json payload(byte[] raw) {
+        Json envelope = Json.parse(new String(raw, StandardCharsets.UTF_8));
+        if (envelope.get("isError") != null && envelope.get("isError").isBoolean() && envelope.get("isError").boolValue()) {
+            throw new AssertionError(envelope.emit());
+        }
+        return Json.parse(envelope.get("content").array().get(0).get("text").string());
+    }
+
+    private static Json errorPayload(byte[] raw) {
+        Json envelope = Json.parse(new String(raw, StandardCharsets.UTF_8));
+        if (envelope.get("content") != null && envelope.get("content").isArray()) {
+            return Json.parse(envelope.get("content").array().get(0).get("text").string());
+        }
+        if (envelope.get("error") != null) {
+            return envelope;
+        }
+        throw new AssertionError(envelope.emit());
     }
 
     private interface Thunk { void run(); }

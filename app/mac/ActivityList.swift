@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ActivityRow: Identifiable {
     let id: String
+    let timeMs: Int64
     let time: String
     let sourceKind: String
     let source: String
@@ -20,12 +21,37 @@ struct ActivityRow: Identifiable {
         guard let id = item["id"] as? String, !id.isEmpty,
               let action = item["action"] as? String, !action.isEmpty,
               !backgroundActions.contains(action) else { return nil }
-        let millis = (item["time"] as? NSNumber)?.int64Value ?? 0
+        let millis = Self.millis(item)
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
-        return ActivityRow(id: id, time: stamp.string(from: date),
+        return ActivityRow(id: id, timeMs: millis, time: stamp.string(from: date),
                            sourceKind: item["sourceKind"] as? String ?? "mac",
                            source: item["source"] as? String ?? "",
                            action: action, result: item["result"] as? String ?? "")
+    }
+
+    /// List order is time descending, then the full id. An explicit id never falls back to the first row.
+    static func present(_ items: [[String: Any]], id: String? = nil) -> [ActivityRow] {
+        var rows = items.compactMap(receipt).filter { !noise($0) }
+        if let id, !id.isEmpty {
+            rows = rows.filter { $0.id == id }
+        }
+        return rows.sorted { left, right in
+            if left.timeMs != right.timeMs { return left.timeMs > right.timeMs }
+            return left.id < right.id
+        }
+    }
+
+    private static func millis(_ item: [String: Any]) -> Int64 {
+        if let number = item["time"] as? NSNumber { return number.int64Value }
+        if let number = item["time"] as? Int { return Int64(number) }
+        if let number = item["time"] as? Int64 { return number }
+        return 0
+    }
+
+    private static func noise(_ row: ActivityRow) -> Bool {
+        guard row.action == "storage.batch" else { return false }
+        let state = row.result.components(separatedBy: " · ").first ?? ""
+        return state == "preview" || state == "status"
     }
 
     private static let stamp: DateFormatter = {
@@ -52,6 +78,8 @@ struct ActivityRow: Identifiable {
         case "apps.pingroup": return "固定应用分组"
         case "media.delete", "trash.put": return "移入回收站"
         case "trash.restore": return "恢复文件"
+        case "storage.batch": return "清理缓存"
+        case "传输", "transfer", "file.pull", "file.read", "share.pull": return "传输"
         default: return action
         }
     }
@@ -65,6 +93,7 @@ struct ActivityRow: Identifiable {
         case "running": state = "进行中"
         case "unknown": state = "结果未知"
         case "requested": state = "已请求"
+        case "partial": state = "部分完成"
         case "canceled": state = "已取消"
         case "expired": state = "已过期"
         default: state = parts.first ?? ""
@@ -302,7 +331,7 @@ struct ActivityList: View {
             let page = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             guard requestID == request, original == route, !Task.isCancelled else { return }
             let items = page["items"] as? [[String: Any]] ?? []
-            let rows = items.compactMap(ActivityRow.receipt)
+            let rows = ActivityRow.present(items, id: id)
             if let id, let row = rows.first(where: { $0.id == id }), let index = model.rows.firstIndex(where: { $0.id == id }) {
                 model.rows[index] = row
                 model.detail = id

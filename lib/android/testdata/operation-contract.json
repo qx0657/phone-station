@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "clean-interrupt-two",
+      "tool": "storage_clean",
+      "inputText": "{\"action\":\"execute\",\"mode\":\"enhanced\",\"confirm\":true,\"packages\":[\"example.first\",\"example.second\"]}",
+      "replyText": null,
+      "phase": "dispatched",
+      "expectedLayer": "tool",
+      "expectedState": "uncertain",
+      "expectedCode": "unknown",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "clean-duplicate-packages",
+      "tool": "storage_clean",
+      "inputText": "{\"action\":\"execute\",\"mode\":\"enhanced\",\"confirm\":true,\"packages\":[\"example.first\",\"example.first\"]}",
+      "replyText": null,
+      "phase": "queued",
+      "expectedLayer": "tool",
+      "expectedState": "rejected",
+      "expectedCode": "invalid",
+      "expectedDispatches": 0
+    },
+    {
+      "id": "clean-old-receipt",
+      "tool": "storage_clean",
+      "inputText": "{\"action\":\"status\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "replyText": "{\"mode\":\"enhanced\",\"shizuku\":true,\"undoable\":false,\"bytes\":4,\"packages\":[{\"package\":\"example.first\",\"bytes\":4,\"own\":false,\"undoable\":false,\"impact\":\"经 Shizuku 只清这个应用的缓存，不能恢复，也不读取里面的文件\"}],\"impact\":\"只会清理列出的应用缓存。不读取缓存内容，不能恢复，也没有一键全清。\",\"action\":\"execute\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "phase": "replied",
+      "expectedLayer": null,
+      "expectedState": "completed",
+      "expectedCode": null,
+      "expectedDispatches": 0
+    },
+    {
+      "id": "install-exit-zero",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":0,\"timedOut\":false}",
+      "phase": "replied",
+      "expectedLayer": null,
+      "expectedState": "completed",
+      "expectedCode": null,
+      "expectedDispatches": 1
+    },
+    {
+      "id": "install-exit-nonzero",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":1}",
+      "phase": "replied",
+      "expectedLayer": "payload",
+      "expectedState": "failed",
+      "expectedCode": null,
+      "expectedDispatches": 1
+    },
+    {
+      "id": "install-empty",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{}",
+      "phase": "replied",
+      "expectedLayer": "payload",
+      "expectedState": "uncertain",
+      "expectedCode": "badReply",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "install-null-timeout",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":null,\"timedOut\":true}",
+      "phase": "replied",
+      "expectedLayer": "payload",
+      "expectedState": "uncertain",
+      "expectedCode": "timedOut",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "install-zero-timeout",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":0,\"timedOut\":true}",
+      "phase": "replied",
+      "expectedLayer": "payload",
+      "expectedState": "uncertain",
+      "expectedCode": "timedOut",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "install-bool-exit",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":false}",
+      "phase": "replied",
+      "expectedLayer": "payload",
+      "expectedState": "uncertain",
+      "expectedCode": "badReply",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "tool-error-unsupported",
+      "tool": "storage_clean",
+      "inputText": "{\"action\":\"preview\",\"mode\":\"enhanced\"}",
+      "replyText": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":\\\"不支持\\\",\\\"code\\\":\\\"unsupported\\\"}\"}],\"isError\":true}",
+      "phase": "replied",
+      "expectedLayer": "tool",
+      "expectedState": "rejected",
+      "expectedCode": "unsupported",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "rpc-error-unsupported",
+      "tool": "storage_clean",
+      "inputText": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"storage_clean\"}}",
+      "replyText": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\",\"data\":{\"code\":\"unsupported\"}}}",
+      "phase": "replied",
+      "expectedLayer": "rpc",
+      "expectedState": "rejected",
+      "expectedCode": "unsupported",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "move-trash-lost",
+      "tool": "trash_put",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.bin\",\"targetVersion\":\"v1\"}",
+      "replyText": null,
+      "phase": "dispatched",
+      "expectedLayer": "transport",
+      "expectedState": "uncertain",
+      "expectedCode": "unknown",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "unknown-response-code",
+      "tool": "storage_clean",
+      "inputText": "{\"action\":\"status\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+      "replyText": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":\\\"未见过\\\",\\\"code\\\":\\\"totally_new\\\"}\"}],\"isError\":true}",
+      "phase": "replied",
+      "expectedLayer": "tool",
+      "expectedState": "rejected",
+      "expectedCode": null,
+      "expectedDispatches": 1
+    },
+    {
+      "id": "gallery-version-rejected",
+      "tool": "media_albums",
+      "inputText": "{\"galleryVersion\":2,\"fresh\":false}",
+      "replyText": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":\\\"当前手机暂不支持这个图库版本。\\\",\\\"code\\\":\\\"UNSUPPORTED_GALLERY_VERSION\\\"}\"}],\"isError\":true}",
+      "phase": "replied",
+      "expectedLayer": "tool",
+      "expectedState": "rejected",
+      "expectedCode": "unsupported",
+      "expectedDispatches": 1
+    },
+    {
+      "id": "audit-c-control-deadline",
+      "tool": "meta.ping",
+      "inputText": "{\"method\":\"meta.ping\",\"params\":{}}",
+      "replyText": null,
+      "phase": "queued",
+      "expectedLayer": "local",
+      "expectedState": "rejected",
+      "expectedCode": "timedOut",
+      "expectedDispatches": 0
+    },
+    {
+      "id": "malformed-reply",
+      "tool": "app_install",
+      "inputText": "{\"path\":\"/storage/emulated/0/Download/sample.apk\"}",
+      "replyText": "{\"exitCode\":",
+      "phase": "dispatched",
+      "expectedLayer": "payload",
+      "expectedState": "uncertain",
+      "expectedCode": "badReply",
+      "expectedDispatches": 1
+    }
+  ]
+}

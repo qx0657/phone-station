@@ -121,14 +121,26 @@ func aiTools() []catalogTool {
 			field("confirm", "boolean", "Must be true for execute."),
 			field("packages", "array", "Package names from the preview."),
 			field("id", "string", "Receipt id for status."))),
-		aiTool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false, schema(nil,
-			field("fresh", "boolean", "True drops the saved snapshot and reads again."))),
-		aiTool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails.", true, false, schema(nil,
-			field("album", "string", "Album id, or all."),
-			field("fresh", "boolean", "True drops the saved snapshot before this read."),
-			field("offset", "integer", "First item to skip. Defaults to 0."),
-			field("limit", "integer", "Page size, at most 200. Defaults to 200."),
-			field("includeAlbums", "boolean", "True attaches the album summary."))),
+		aiTool("storage_batch", "Preview, execute, or read one cache-clean batch. Same capability and confirmation rule as storage_clean. Cleanup cannot be undone.", false, true, schema(nil,
+			field("action", "string", "preview, execute, or status."),
+			field("v", "integer", "Must be 2."),
+			field("mode", "string", "standard or enhanced."),
+			field("confirm", "boolean", "Must be true for execute."),
+			field("previewId", "string", "Preview id."),
+			field("batchId", "string", "Batch id."),
+			field("packages", "array", "Package names from the preview."))),
+		aiTool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data. Omit galleryVersion or pass 1 for the current summary, with fresh defaulting to false. Integer 2 accepts only galleryVersion and fresh. Version 1 rejects snapshot and cursor. The two versions do not share fields.", true, false, schema(nil,
+			field("fresh", "boolean", "Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false."),
+			field("galleryVersion", "integer", "Optional. Omitted or 1 is the current summary. 2 requests a snapshot summary. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected. Version 1 rejects snapshot and cursor. Version 2 accepts only galleryVersion and fresh."))),
+		aiTool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails. Version 1 defaults are album all, offset 0, limit 200, includeAlbums false, and fresh false. Version 2 requires galleryVersion and snapshot, defaults album to all and limit to 36, and omits cursor on the first page. Version 2 rejects fresh, includeAlbums, and offset even when those values are false or 0. Version 1 rejects snapshot and cursor.", true, false, schema(nil,
+			field("album", "string", "Album id. Version 1 uses all or a relative directory and defaults to all. Version 2 uses an id from the summary and defaults to all."),
+			field("fresh", "boolean", "Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false. Version 2 rejects this field."),
+			field("offset", "integer", "Version 1 only. Items to skip. Defaults to 0. Version 2 rejects this field."),
+			field("limit", "integer", "Page size. Version 1 defaults to 200. Version 2 defaults to 36. Maximum 200."),
+			field("includeAlbums", "boolean", "Version 1 only. True attaches the album summary. Defaults to false. Version 2 rejects this field."),
+			field("galleryVersion", "integer", "Optional. Omitted or 1 uses offset and limit. 2 requires snapshot and pages with cursor. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected."),
+			field("snapshot", "string", "Required for version 2. 32 lowercase hex characters. Version 1 rejects this field."),
+			field("cursor", "string", "The previous nextCursor. Omit it on the first version 2 page. Version 1 rejects this field."))),
 		aiTool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema([]string{"path"},
 			field("path", "string", "Photo or video path."))),
 		aiTool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema([]string{"path"},
@@ -311,7 +323,11 @@ func rewriteAICall(name string, raw json.RawMessage) (aiRoute, error) {
 	case "storage_scan":
 		return aiRoute{method: "storage.scan", params: mustArgs(args)}, nil
 	case "storage_clean":
+		restoreAction(args, action)
 		return aiRoute{method: "storage.clean", params: mustArgs(args)}, nil
+	case "storage_batch":
+		restoreAction(args, action)
+		return aiRoute{method: "storage.batch", params: mustArgs(args)}, nil
 	case "media_albums":
 		return aiRoute{method: "media.albums", params: mustArgs(args)}, nil
 	case "media_items":
@@ -420,6 +436,17 @@ func copyArg(args map[string]json.RawMessage, from, to string) {
 		return
 	}
 	args[to] = append(json.RawMessage(nil), raw...)
+}
+
+func restoreAction(args map[string]json.RawMessage, action string) {
+	if action == "" {
+		return
+	}
+	quoted, err := json.Marshal(action)
+	if err != nil {
+		return
+	}
+	args["action"] = quoted
 }
 
 func mustArgs(args map[string]json.RawMessage) []byte {
@@ -539,10 +566,7 @@ func rawCall(ctx context.Context, op, method string, params []byte, call func(co
 	if state != "complete" {
 		return nil, rpcErrorBody(nil, -32001, callFailureMessage(state, result)), httpOK
 	}
-	if len(result) == 0 || !json.Valid(result) {
-		result = []byte("{}")
-	}
-	return result, nil, httpOK
+	return admitToolResult(method, result), nil, httpOK
 }
 
 // callFailureMessage is the sentence a page can show. A bare protocol word such as
@@ -627,7 +651,7 @@ func completeCall(ctx context.Context, id json.RawMessage, op, method string, pa
 		patched := rewriteErrorID(fail, id)
 		return patched, status
 	}
-	return rpcResult(id, result), httpOK
+	return rpcResultRaw(id, result), httpOK
 }
 
 func attachStructured(envelope []byte) []byte {

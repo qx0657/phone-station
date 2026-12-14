@@ -175,6 +175,13 @@ enum PhoneVolumeTest {
         precondition(elapsed < 1.5, "propfind waited \(elapsed)s")
         let headReply = exchange(port: server.port, method: "HEAD", path: "/DCIM/Camera/wide.jpg", timeout: 2)
         precondition(headReply.status == 503, "head status \(headReply.status)")
+        do {
+            let refused = try PhoneVolumeServer(store: store, timeout: 0.2, listenPort: 1)
+            refused.stop()
+            preconditionFailure("a privileged port must not mount")
+        } catch is PhoneVolumeUnavailable {}
+        socketServer.stop()
+        socketServer.stop()
         print("PhoneVolumeTest ok")
     }
 

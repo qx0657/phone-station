@@ -100,6 +100,14 @@ import Foundation
         let delayedAsset = AVURLAsset(url: delayedFile)
         let delayedAudio = try await delayedAsset.loadTracks(withMediaType: .audio)
         precondition(delayedAudio.count == 1, "slow setup must preserve a late AAC track")
+        do {
+            _ = try ScreenPacket(Data([1]) + ScreenPacket.bigEndian(0, bytes: 8) + ScreenPacket.bigEndian(4, bytes: 4) + Data([1, 2]))
+            preconditionFailure("a half frame must not decode")
+        } catch is ScreenProtocolError {}
+        do {
+            _ = try ScreenPacket(Data([0, 1, 2, 3]))
+            preconditionFailure("a short control packet must not decode")
+        } catch is ScreenProtocolError {}
         print("Remote screen native H.264/AAC and MP4 tests ok")
     }
 }

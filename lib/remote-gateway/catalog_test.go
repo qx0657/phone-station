@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func TestCatalogToolsListIsLocal(t *testing.T) {
 		"device_list", "device_status", "files_list", "files_stat", "files_read", "files_write",
 		"files_edit", "files_manage", "files_grep", "files_transfer",
 		"trash_list", "trash_put", "trash_restore", "trash_purge",
-		"storage_scan", "storage_clean",
+		"storage_scan", "storage_clean", "storage_batch",
 		"media_albums", "media_items", "media_thumbnail", "media_delete",
 		"apps_list", "apps_pin_group", "apps_uninstall", "apps_set_enabled",
 		"apps_open", "apps_force_stop", "apps_clear",
@@ -144,7 +145,8 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 		{"trash_restore", `{"id":"0123456789abcdef0123456789abcdef"}`, "trash.restore", `"id"`},
 		{"trash_purge", `{"id":"0123456789abcdef0123456789abcdef","confirm":true}`, "trash.purge", `"confirm":true`},
 		{"storage_scan", `{}`, "storage.scan", ""},
-		{"storage_clean", `{"action":"preview","mode":"standard"}`, "storage.clean", `"mode":"standard"`},
+		{"storage_clean", `{"action":"preview","mode":"standard"}`, "storage.clean", `"action":"preview"`},
+		{"storage_batch", `{"action":"execute","v":2,"mode":"enhanced","confirm":true,"previewId":"11111111111111111111111111111111","batchId":"22222222222222222222222222222222","packages":["example.first"]}`, "storage.batch", `"batchId":"22222222222222222222222222222222"`},
 		{"media_albums", `{}`, "media.albums", ""},
 		{"media_albums", `{"fresh":true}`, "media.albums", `"fresh":true`},
 		{"media_items", `{"album":"all"}`, "media.items", `"album":"all"`},
@@ -194,6 +196,50 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 	}
 	if method, ok := linkMethodName("station_torch"); !ok || method != "torch.call" {
 		t.Fatal(method, ok)
+	}
+}
+
+func TestStorageBatchKeepsBatchFields(t *testing.T) {
+	raw := `{"action":"execute","v":2,"mode":"enhanced","confirm":true,"previewId":"11111111111111111111111111111111","batchId":"22222222222222222222222222222222","packages":["example.first","example.second"]}`
+	routed, err := rewriteAICall("storage_batch", json.RawMessage(raw))
+	if err != nil || routed.method != "storage.batch" {
+		t.Fatal(routed.method, err)
+	}
+	var params map[string]any
+	if json.Unmarshal(routed.params, &params) != nil {
+		t.Fatal(string(routed.params))
+	}
+	for _, key := range []string{"action", "v", "mode", "confirm", "previewId", "batchId", "packages"} {
+		if params[key] == nil {
+			t.Fatal("missing", key, string(routed.params))
+		}
+	}
+	if params["action"] != "execute" || params["batchId"] != "22222222222222222222222222222222" {
+		t.Fatal(string(routed.params))
+	}
+}
+
+func TestRejectedStorageBatchDoesNotExecuteClean(t *testing.T) {
+	var calls []string
+	params := json.RawMessage(`{"name":"storage_batch","arguments":{"action":"preview","v":2,"mode":"enhanced"}}`)
+	_, _, ok := answerAI(context.Background(), json.RawMessage(`"batch"`), params, func(ctx context.Context, op, method string, args []byte) (string, []byte, error) {
+		calls = append(calls, method+" "+string(args))
+		return "", nil, errors.New("拒绝")
+	})
+	if !ok {
+		t.Fatal("not answered")
+	}
+	executes := 0
+	for _, call := range calls {
+		if strings.Contains(call, `"action":"execute"`) || strings.Contains(call, "storage.clean") {
+			executes++
+		}
+		if !strings.Contains(call, "storage.batch") || !strings.Contains(call, `"action":"preview"`) {
+			t.Fatal(call)
+		}
+	}
+	if executes != 0 || len(calls) != 1 {
+		t.Fatal(calls)
 	}
 }
 
@@ -352,6 +398,215 @@ func TestScopedLinkToolsListFilters(t *testing.T) {
 	}
 }
 
+func TestLegacyGalleryFreeze(t *testing.T) {
+	var listed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			InputSchema struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if json.Unmarshal(catalogTools(), &listed) != nil {
+		t.Fatal("catalog")
+	}
+	var albums, items *struct {
+		Properties map[string]json.RawMessage
+		Required   []string
+	}
+	for i := range listed.Tools {
+		tool := &listed.Tools[i]
+		switch tool.Name {
+		case "media_albums":
+			albums = &struct {
+				Properties map[string]json.RawMessage
+				Required   []string
+			}{tool.InputSchema.Properties, tool.InputSchema.Required}
+		case "media_items":
+			items = &struct {
+				Properties map[string]json.RawMessage
+				Required   []string
+			}{tool.InputSchema.Properties, tool.InputSchema.Required}
+		}
+	}
+	if albums == nil || items == nil {
+		t.Fatal("missing media tools")
+	}
+	if len(albums.Required) != 0 || len(albums.Properties) != 2 || albums.Properties["fresh"] == nil || albums.Properties["galleryVersion"] == nil || albums.Properties["snapshot"] != nil {
+		t.Fatal("albums schema", albums.Properties)
+	}
+	for _, key := range []string{"album", "fresh", "offset", "limit", "includeAlbums", "galleryVersion", "snapshot", "cursor"} {
+		if items.Properties[key] == nil {
+			t.Fatal("items missing", key)
+		}
+	}
+	if len(items.Required) != 0 || len(items.Properties) != 8 {
+		t.Fatal("items schema", items.Properties)
+	}
+
+	const summary = `{"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}`
+	const page = `{"album":"DCIM/Camera","items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"},{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"DCIM/Camera","duration":7500}],"count":2,"offset":0,"hasMore":false,"truncated":false}`
+	if len([]byte(summary)) != 183 || len([]byte(page)) != 382 {
+		t.Fatal(len([]byte(summary)), len([]byte(page)))
+	}
+	if legacyGalleryV2(summary) || legacyGalleryV2(page) {
+		t.Fatal("old payload judged v2")
+	}
+	const sampleSummary = `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}]}`
+	if !legacyGalleryV2(sampleSummary) {
+		t.Fatal("sample summary")
+	}
+	plain := `{"content":[{"type":"text","text":"没有这个方法"}],"isError":true}`
+	structured := `{"content":[{"type":"text","text":"{\"error\":\"没有这个文件\"}"}],"isError":true}`
+	if len([]byte(plain)) != 72 || len([]byte(structured)) != 88 {
+		t.Fatal("envelope bytes", len([]byte(plain)), len([]byte(structured)))
+	}
+
+	kept, more := legacyTakeThenFilter(36)
+	if len(kept) != 36 || more || kept[0] != 74 || kept[35] != 39 {
+		t.Fatal("old window", kept, more)
+	}
+	filtered := legacyFilterThenTake(0, 73)
+	if len(filtered) != 73 || filtered[0] != 74 || filtered[35] != 39 || filtered[36] != 37 || filtered[72] != 1 {
+		t.Fatal("filtered", filtered)
+	}
+	first, second, last := legacyFilterThenTake(0, 36), legacyFilterThenTake(36, 36), legacyFilterThenTake(72, 36)
+	if len(first) != 36 || !legacyHasMore(0, 36) || len(second) != 36 || second[0] != 37 || !legacyHasMore(36, 36) || len(last) != 1 || last[0] != 1 || legacyHasMore(72, 36) {
+		t.Fatal("pages", first, second, last)
+	}
+	movedFirst, firstMore := legacyTakeThenFilter(0)
+	movedLast, lastMore := legacyTakeThenFilter(73)
+	if len(movedFirst) != 36 || firstMore || len(movedLast) != 36 || !lastMore || movedLast[0] != 74 {
+		t.Fatal("moved", movedFirst, firstMore, movedLast, lastMore)
+	}
+
+	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
+	g.linkLocal = true
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "failed", []byte(`{"error":"系统图库暂时读不出来。"}`), nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	missing := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	missingBody := missing.Body.String()
+	if missing.Code != http.StatusOK || !strings.Contains(missingBody, "系统图库暂时读不出来") || strings.Contains(missingBody, `"albums"`) {
+		t.Fatal(missing.Code, missingBody)
+	}
+
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "complete", []byte(summary), nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	found := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	foundBody := found.Body.Bytes()
+	if found.Code != http.StatusOK || !bytes.Contains(foundBody, []byte(summary)) || bytes.Contains(foundBody, []byte("galleryVersion")) {
+		t.Fatal(found.Code, found.Body.String())
+	}
+	want := []byte(`{"jsonrpc":"2.0","id":"g01","result":` + summary + `}`)
+	if !bytes.Equal(foundBody, want) {
+		t.Fatal(len(foundBody), found.Body.String())
+	}
+
+	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
+		if method == "meta.ping" {
+			return "complete", []byte("{}"), nil
+		}
+		if method == "media.albums" {
+			return "complete", nil, nil
+		}
+		t.Errorf("unexpected %s", method)
+		return "failed", nil, nil
+	}
+	empty := callGateway(g, `{"jsonrpc":"2.0","id":"g01","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	emptyBody := empty.Body.String()
+	if empty.Code != http.StatusOK || !strings.Contains(emptyBody, "badReply") || strings.Contains(emptyBody, `"albums"`) {
+		t.Fatal(empty.Code, emptyBody)
+	}
+}
+
+func legacyGalleryV2(payload string) bool {
+	var fields map[string]any
+	if json.Unmarshal([]byte(payload), &fields) != nil {
+		return false
+	}
+	version, ok := fields["galleryVersion"].(float64)
+	snapshot, _ := fields["snapshot"].(string)
+	if !ok || version != 2 || len(snapshot) != 32 {
+		return false
+	}
+	for _, r := range snapshot {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyFilterThenTake(start, limit int) []int {
+	valid := make([]int, 0, 73)
+	for number := 74; number >= 1; number-- {
+		if number != 38 {
+			valid = append(valid, number)
+		}
+	}
+	if start > len(valid) {
+		return nil
+	}
+	end := start + limit
+	if end > len(valid) {
+		end = len(valid)
+	}
+	return valid[start:end]
+}
+
+func legacyHasMore(start, limit int) bool {
+	return start+len(legacyFilterThenTake(start, limit)) < 73
+}
+
+func legacyTakeThenFilter(excludedAt int) ([]int, bool) {
+	valid := legacyFilterThenTake(0, 73)
+	raw := make([]*int, 0, len(valid)+1)
+	cursor := 0
+	for index := 0; index < len(valid)+1; index++ {
+		if index == excludedAt {
+			raw = append(raw, nil)
+			continue
+		}
+		number := valid[cursor]
+		cursor++
+		raw = append(raw, &number)
+	}
+	page := []int{}
+	hasMore := false
+	ask := len(raw)
+	if ask > 37 {
+		ask = 37
+	}
+	for index := 0; index < ask; index++ {
+		if raw[index] == nil {
+			continue
+		}
+		if len(page) == 36 {
+			hasMore = true
+			break
+		}
+		page = append(page, *raw[index])
+	}
+	return page, hasMore
+}
+
 func toolPayload(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var reply struct {
@@ -385,4 +640,160 @@ func toolText(payload string) []byte {
 		panic(err)
 	}
 	return raw
+}
+
+func TestGalleryGatewayForwardsRaw(t *testing.T) {
+	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
+	ctx := context.Background()
+	listed, status := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"list","method":"tools/list"}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		t.Fatal("catalog called the phone")
+		return "", nil, errors.New("phone")
+	})
+	if status != http.StatusOK || !bytes.Contains(listed, []byte("Version 1")) || !bytes.Contains(listed, []byte("Version 2")) {
+		t.Fatal(status, string(listed))
+	}
+	var catalog struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				InputSchema struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+					Required []string `json:"required"`
+				} `json:"inputSchema"`
+				Annotations struct {
+					ReadOnly    bool `json:"readOnlyHint"`
+					Destructive bool `json:"destructiveHint"`
+				} `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(listed, &catalog) != nil {
+		t.Fatal("list")
+	}
+	var albums, items bool
+	for _, tool := range catalog.Result.Tools {
+		if tool.Name != "media_albums" && tool.Name != "media_items" {
+			continue
+		}
+		if !tool.Annotations.ReadOnly || tool.Annotations.Destructive || len(tool.InputSchema.Required) != 0 {
+			t.Fatal(tool.Name, "flags")
+		}
+		if tool.Name == "media_albums" {
+			albums = true
+			if tool.InputSchema.Properties["fresh"].Type != "boolean" || tool.InputSchema.Properties["galleryVersion"].Type != "integer" || len(tool.InputSchema.Properties) != 2 {
+				t.Fatal("album fields")
+			}
+		}
+		if tool.Name == "media_items" {
+			items = true
+			want := map[string]string{
+				"album": "string", "fresh": "boolean", "offset": "integer", "limit": "integer",
+				"includeAlbums": "boolean", "galleryVersion": "integer", "snapshot": "string", "cursor": "string",
+			}
+			if len(tool.InputSchema.Properties) != len(want) {
+				t.Fatal("item fields", len(tool.InputSchema.Properties))
+			}
+			for key, kind := range want {
+				if tool.InputSchema.Properties[key].Type != kind {
+					t.Fatal(key, tool.InputSchema.Properties[key].Type)
+				}
+			}
+		}
+	}
+	if !albums || !items {
+		t.Fatal("tools")
+	}
+
+	const cursor = "0123456789abcdef0123456789abcdef.1.1"
+	page := `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","start":0,"count":1,"items":[],"hasMore":true,"nextCursor":"` + cursor + `","truncated":false}`
+	cases := []struct {
+		name string
+		args string
+		keep map[string]string
+		drop []string
+	}{
+		{"media_albums", `{}`, map[string]string{}, []string{"galleryVersion", "snapshot", "cursor", "fresh"}},
+		{"media_albums", `{"fresh":true}`, map[string]string{"fresh": "true"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_albums", `{"galleryVersion":2,"fresh":true}`, map[string]string{"galleryVersion": "2", "fresh": "true"}, []string{"snapshot", "cursor"}},
+		{"media_items", `{"album":"all","offset":0,"limit":200,"includeAlbums":false,"fresh":false}`, map[string]string{"album": `"all"`, "offset": "0", "limit": "200", "includeAlbums": "false", "fresh": "false"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","limit":1}`, map[string]string{"galleryVersion": "2", "snapshot": `"0123456789abcdef0123456789abcdef"`, "album": `"dir/DCIM/Camera"`, "limit": "1"}, []string{"cursor", "fresh", "offset", "includeAlbums"}},
+		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","cursor":"` + cursor + `","limit":1}`, map[string]string{"cursor": `"` + cursor + `"`, "galleryVersion": "2", "limit": "1"}, []string{"fresh", "offset"}},
+		{"media_items", `{"cursor":null,"limit":9007199254740993}`, map[string]string{"cursor": "null", "limit": "9007199254740993"}, []string{"galleryVersion"}},
+		{"media_items", `{"album":".","offset":0,"limit":36}`, map[string]string{"album": `"."`, "offset": "0", "limit": "36"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_items", `{"album":"./all","offset":9,"limit":1}`, map[string]string{"album": `"./all"`, "offset": "9", "limit": "1"}, []string{"galleryVersion", "snapshot", "cursor"}},
+	}
+	for _, item := range cases {
+		var got []byte
+		body, code := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"g09","method":"tools/call","params":{"name":"`+item.name+`","arguments":`+item.args+`}}`), func(_ context.Context, op, method string, args []byte) (string, []byte, error) {
+			wantMethod := "media.albums"
+			if item.name == "media_items" {
+				wantMethod = "media.items"
+			}
+			if got != nil || op == "" || method != wantMethod {
+				t.Fatal("call", method, op)
+			}
+			got = append([]byte(nil), args...)
+			if item.name == "media_items" && strings.Contains(item.args, cursor) {
+				return "complete", []byte(page), nil
+			}
+			return "complete", []byte(`{"albums":[{"id":"all","name":"全部","count":0,"bytes":0}],"truncated":false}`), nil
+		})
+		if code != http.StatusOK || got == nil {
+			t.Fatal(item.name, code, string(body))
+		}
+		fields := map[string]json.RawMessage{}
+		if json.Unmarshal(got, &fields) != nil {
+			t.Fatal(string(got))
+		}
+		for key, raw := range item.keep {
+			if string(fields[key]) != raw {
+				t.Fatal(item.name, key, string(fields[key]), raw)
+			}
+		}
+		for _, key := range item.drop {
+			if _, ok := fields[key]; ok {
+				t.Fatal(item.name, "added", key, string(got))
+			}
+		}
+		if item.args == `{}` && !bytes.Contains(body, []byte("全部")) {
+			t.Fatal("chinese name", string(body))
+		}
+	}
+
+	alias := []byte(`{"albums":[{"id":"all","name":"全部","count":2,"bytes":2},{"id":"./all","name":"全部照片","count":1,"bytes":1,"path":"/storage/emulated/0/all"},{"id":".","name":"手机存储","count":1,"bytes":1}],"truncated":false}`)
+	passed, passedCode := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"alias","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", alias, nil
+	})
+	if passedCode != http.StatusOK || !bytes.Contains(passed, []byte(`"./all"`)) || !bytes.Contains(passed, []byte(`"."`)) || bytes.Contains(passed, []byte("dir/")) || bytes.Contains(passed, []byte("galleryVersion")) {
+		t.Fatal(passedCode, string(passed))
+	}
+
+	denied := []byte(`{"content":[{"type":"text","text":"{\"error\":\"当前手机暂不支持这个图库版本。\",\"code\":\"UNSUPPORTED_GALLERY_VERSION\"}"}],"isError":true}`)
+	body, code := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"err","method":"tools/call","params":{"name":"media_albums","arguments":{"galleryVersion":2,"fresh":true}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", denied, nil
+	})
+	if code != http.StatusOK || !bytes.Contains(body, []byte(`"isError":true`)) || !bytes.Contains(body, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(body, []byte("当前手机暂不支持这个图库版本。")) {
+		t.Fatal(code, string(body))
+	}
+	down, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"down","method":"tools/call","params":{"name":"media_items","arguments":{"galleryVersion":2}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "", nil, errors.New("down")
+	})
+	if bytes.Contains(down, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(down, []byte("无法连接手机")) {
+		t.Fatal(string(down))
+	}
+	failed, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"fail","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "failed", []byte(`{"error":"系统图库暂时读不出来。"}`), nil
+	})
+	if bytes.Contains(failed, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(failed, []byte("系统图库暂时读不出来。")) {
+		t.Fatal(string(failed))
+	}
+	broken, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"bad","method":"tools/call","params":{"name":"media_items","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", []byte("not-json"), nil
+	})
+	if bytes.Contains(broken, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(broken, []byte("badReply")) {
+		t.Fatal(string(broken))
+	}
 }

@@ -209,6 +209,7 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     private var reportedNeedPrepare = false
     private var parser = MicrophonePCM()
     private var closed = false
+    private var stdoutClosed = false
     private var receiving = false
     private var launchAt: UInt64 = 0
     private var lastFrame = DispatchTime.now()
@@ -311,7 +312,17 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
         var buffer = Data(count: 8192)
         let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
         if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
-        guard count > 0 else { finish(reason: "stdout closed"); return }
+        guard count > 0 else {
+            // Stdout can close before the phone writes PS_ERR. Cancelling the
+            // source avoids a level-triggered spin; finish waits for stderr.
+            reader?.cancel()
+            reader = nil
+            stdoutClosed = true
+            if errorReader == nil {
+                finish(reason: "stdout closed")
+            }
+            return
+        }
         do {
             for block in try parser.push(Data(buffer.prefix(count))) {
                 guard MicrophoneAudio.write(block, to: device) else { finish(reason: "driver rejected PCM"); return }
@@ -331,6 +342,7 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
     }
 
     private func readError(from fd: Int32) {
+        guard !closed else { return }
         var buffer = Data(count: 512)
         let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
         if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
@@ -339,6 +351,9 @@ final class MicrophoneCapture: MicrophoneCaptureHandle, @unchecked Sendable {
             errorFD = -1
             errorReader?.cancel()
             errorReader = nil
+            if stdoutClosed {
+                finish(reason: "stdout closed")
+            }
             return
         }
         errorLineBuffer.append(buffer.prefix(count))

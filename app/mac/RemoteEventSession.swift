@@ -74,6 +74,8 @@ final class RemoteEventSession: NSObject, URLSessionTaskDelegate {
     }
     func receive(_ frame: [String: Any]) throws {
         guard let type = frame["type"] as? String else { throw EventStreamError.invalid }
+        // stop() clears ready. A late frame from the old socket must not call back.
+        guard ready || type == "ready" else { return }
         receivedAt = Date()
         switch type {
         case "ready":

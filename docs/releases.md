@@ -2,6 +2,14 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-14 重构批次没有发布
+
+这一批只停在测试构建。没有正式签名，没有设备资料，三端安装包和逐批开关走查记为待验。没有发布，没有切流，没有替换正在使用的 Mac 应用。
+
+写入开关默认关。Mac `cleanBatchEnabled` 和 `managedInstallEnabled` 只有字符串 `true` 才打开，缺省和其他值都是关。Android `StorageClean.writesEnabled` 默认 false，`configureWrites` 只在配置正好是 `true` 时打开；这就是设计里的 `cleanBatchWritesEnabled`。关着的时候新的清理 execute 不执行，已有回执仍可查询。设计名 `fileBackedDownloadEnabled` 没有对应的运行时开关；原件下载走 OriginalFile，旧的字节适配器在分配前拒绝超过 8 MiB。图库不在这组写入开关里：`GalleryWire.PRODUCTION_MODE` 保持 `OPT_IN`，`MediaLibrary.toolMode` 默认 `LEGACY_ONLY`，Mac `GalleryPreference` 默认 `legacy`。
+
+清单核对版本、架构和摘要。摘要、架构或版本对不上，或者清单把自己标成已发布，验证就失败，打包脚本停止，不继续分发。Swift 独立测试的文件和依赖只从 `lib/check.py` 的 `MAC_TESTS` 读出。`ConnectionStatusTest` 仍用除应用入口外的全量源码。Android 打包前对照自动发现的测试、`lib/android/build.sh` 的编译和运行名单，以及平台 APK 源码。唯一的例外是 `MicrophoneAgentCoreTest.java`：它在 `lib/android/microphone`，单独编译，不进平台 APK。
+
 ## 2026-12-13 Mac 86 文件页拖放
 
 在 `qx0657/mac-drag`（基线 `71bd05a`）执行 `scripts/install-mac-app.sh`，退出码为 0。`CFBundleVersion` 仍是 86。安装前 `scripts/check.sh --scope mac` 通过，耗时 22.4 秒。没有改 Android，没有动中继。麦克风包生成时有四次签名写入被拒绝，安装包仍然写出。没有重装音频组件。钥匙串辅助程序按未变化复用。源码此时还未提交。[验证记录](history/validation.md#2026-12-13-文件页拖放)

@@ -31,6 +31,12 @@ enum RemoteEventSessionTest {
         try session.receive(["type":"reset"])
         precondition(subscriptions.last! == (false,false), "phone reconnection revokes confirmed subscription")
         session.stop()
+        let delivered = events
+        let grants = subscriptions.count
+        try session.receive(["type":"event", "subscriptionId":"new", "topic":"clipboard"])
+        try session.receive(["type":"reset"])
+        precondition(events == delivered, "a stopped session does not deliver late frames")
+        precondition(subscriptions.count == grants, "a stopped session does not revoke again")
         print("RemoteEventSessionTest passed")
     }
 }

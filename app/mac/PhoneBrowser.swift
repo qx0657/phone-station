@@ -922,6 +922,7 @@ struct PhoneBrowser: View {
         defer { claimed.subtract(fresh) }
         guard !fresh.isEmpty else { return [] }
         var failed: [String] = []
+        var keptCopy = false
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for path in fresh {
             if Task.isCancelled { break }
@@ -939,18 +940,19 @@ struct PhoneBrowser: View {
                 dragNote = name
                 dragTotal = size
                 dragSent = 0
-                let data = try await FileTransfer.pull(path: path, size: size, endpoint: route.endpoint, token: route.token)
-                guard Int64(data.count) == size else { failed.append(name); continue }
-                try data.write(to: dest, options: .withoutOverwriting)
+                let outcome = await station.deliverFile(path: path, version: version, size: size, route: route,
+                                                         to: dest, move: false, collision: .conflict)
+                guard case .saved = outcome else { failed.append(name); continue }
                 dragSent = size
-                if effect == .move {
-                    _ = try await station.libraryCall(route, "trash_put", ["path": path, "targetVersion": version], timeout: FolderOpen.mutationTimeout)
-                }
+                if effect == .move { keptCopy = true }
             } catch {
                 failed.append(name)
             }
         }
         changedFiles()
+        if keptCopy && failed.isEmpty {
+            notice = StationL10n.text("已保存副本，手机上的文件还在。")
+        }
         return failed
     }
 
@@ -991,9 +993,14 @@ struct PhoneBrowser: View {
     private func previewImage(_ entry: PhoneEntry) {
         perform {
             let stat = try await station.libraryStat(route, path: entry.path)
-            guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-            let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-            guard Int64(data.count) == stat.size, let image = NSImage(data: data), image.isValid else {
+            guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phonestation-preview-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let outcome = await station.deliverFile(path: entry.path, version: stat.version, size: stat.size, route: route,
+                                                     to: folder.appendingPathComponent("preview"), move: false, collision: .conflict)
+            guard case .saved(let url, _) = outcome, let image = PreviewFit.image(at: url), image.isValid else {
+                if case .notSaved(let code) = outcome { throw DeliveryFailure(code: code) }
                 throw FileTransfer.Failure.incomplete
             }
             preview = PreviewImage(name: entry.name, image: image)
@@ -1088,7 +1095,7 @@ struct PhoneBrowser: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.message = StationL10n.text("发送到手机 Download/手机工位")
-        if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url) } }
+        if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url, purpose: .place) } }
     }
 
     private func download(_ entries: [PhoneEntry], openAfter: Bool = false) {
@@ -1106,9 +1113,9 @@ struct PhoneBrowser: View {
             }
             let dest = destination
             perform {
-                try await save(entry, to: dest)
-                if openAfter { NSWorkspace.shared.open(dest) }
-                else { notice = StationL10n.format("已保存到 {0}", dest.path) }
+                let saved = try await save(entry, to: dest)
+                if openAfter { NSWorkspace.shared.open(saved) }
+                else { notice = StationL10n.format("已保存到 {0}", saved.path) }
             }
             return
         }
@@ -1124,13 +1131,17 @@ struct PhoneBrowser: View {
         }
     }
 
-    private func save(_ entry: PhoneEntry, to dest: URL) async throws {
+    private func save(_ entry: PhoneEntry, to dest: URL) async throws -> URL {
         let stat = try await station.libraryStat(route, path: entry.path)
         guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-        let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
-        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: dest, options: .withoutOverwriting)
+        let outcome = await station.deliverFile(path: entry.path, version: stat.version, size: stat.size, route: route,
+                                                 to: dest, move: false, collision: .conflict)
+        switch outcome {
+        case .saved(let url, _):
+            return url
+        case .notSaved(let code):
+            throw DeliveryFailure(code: code)
+        }
     }
 
     static func uniqueReceived(_ name: String) -> URL {
@@ -1159,14 +1170,6 @@ struct PhoneBrowser: View {
     }
 }
 
-private struct InboxRow: Identifiable, Hashable {
-    var id: String { url.path }
-    let url: URL
-    let size: Int64
-    let modified: Date?
-    let directory: Bool
-}
-
 private struct ReceivedFiles: View {
     let folder: URL
     let revision: Int
@@ -1178,9 +1181,12 @@ private struct ReceivedFiles: View {
     @Binding var dragTotal: Int64
     var onDrop: ([NSItemProvider], [String], FileDragModifiers, URL) -> Void
 
-    @StationViewState private var items: [InboxRow] = []
-    @StationViewState private var selected = Set<String>()
-    @StationViewState private var anchor: String?
+    /// Keyboard selection keeps the system selected trait and a bold name.
+    /// Row drag and per-row drop stay on the existing modifiers.
+    @StationViewState private var board = InboxBoard()
+    @StationViewState private var session = InboxScanSession()
+    @StationViewState private var ticket: Task<Void, Never>?
+    @StationViewState private var request = UUID()
     @StationViewState private var localNotice = ""
 
     var body: some View {
@@ -1199,13 +1205,17 @@ private struct ReceivedFiles: View {
             }.padding(.horizontal, 12).padding(.vertical, 10)
             Divider()
             Group {
-                if items.isEmpty {
+                if board.blocked != nil {
+                    LibraryMessage(symbol: "folder.badge.questionmark", title: InboxCopy.accessFailed,
+                                   actionTitle: "刷新", action: reload)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if board.rows.isEmpty {
                     LibraryMessage(symbol: "tray", title: "收件夹是空的", detail: "从手机送到 Mac 的文件会出现在这里。可以把文件拖到这里。")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(items) { item in row(item) }
+                            ForEach(board.rows) { item in row(item) }
                         }
                     }
                 }
@@ -1220,7 +1230,27 @@ private struct ReceivedFiles: View {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
                 }
             }
-            if !dragNote.isEmpty || !notice.isEmpty || !localNotice.isEmpty {
+            .overlay(alignment: .topLeading) {
+                InboxKeyMonitor { chord, editing in
+                    guard let action = InboxKeys.command(chord, rows: board.rows, selected: board.selected,
+                                                          anchor: board.anchor, cursor: board.cursor, editing: editing) else {
+                        return false
+                    }
+                    switch action {
+                    case .select(let selected, let anchor, let cursor):
+                        board.selected = selected
+                        board.anchor = anchor
+                        board.cursor = cursor
+                    case .open(let urls):
+                        for url in urls { NSWorkspace.shared.open(url) }
+                    case .refresh:
+                        reload()
+                    }
+                    return true
+                }
+                .frame(width: 1, height: 1)
+            }
+            if !dragNote.isEmpty || !notice.isEmpty || !localNotice.isEmpty || board.stale {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     if !dragNote.isEmpty {
@@ -1235,6 +1265,11 @@ private struct ReceivedFiles: View {
                     if !notice.isEmpty {
                         Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
+                    if board.stale {
+                        Label(StationL10n.text(board.notice), systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                            .font(.caption).foregroundStyle(StationPalette.caution)
+                            .accessibilityLabel(StationL10n.text(board.notice))
+                    }
                     if !localNotice.isEmpty {
                         Text(localNotice).font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
                     }
@@ -1245,82 +1280,165 @@ private struct ReceivedFiles: View {
         .librarySurface()
         .onAppear { reload() }
         .onChange(of: revision) { _, _ in reload() }
+        .onDisappear {
+            ticket?.cancel()
+            ticket = nil
+        }
     }
 
     private func row(_ item: InboxRow) -> some View {
-        HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+        let chosen = board.selected.contains(item.id)
+        let directory = board.directories.contains(item.id)
+        return HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.id.path))
                 .resizable().frame(width: 22, height: 22)
-            Text(item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                .accessibilityHidden(true)
+            Text(item.displayName).lineLimit(1).truncationMode(.middle)
+                .font(chosen ? .body.bold() : .body)
             Spacer(minLength: 8)
             if let date = item.modified {
                 Text(date, format: .dateTime.month().day().hour().minute())
                     .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text(StationL10n.text(InboxCopy.unknown)).font(.callout).foregroundStyle(.secondary)
             }
-            Text(item.directory ? "—" : TransferBytes.text(item.size))
+            Text(directory ? "—" : (item.size.map(TransferBytes.text) ?? StationL10n.text(InboxCopy.unknown)))
                 .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(minWidth: 62, alignment: .trailing)
             LibraryButton(title: "在访达中显示", symbol: "magnifyingglass", iconOnly: true) {
-                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                NSWorkspace.shared.activateFileViewerSelecting([item.id])
             }.controlSize(.small)
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
         .background {
-            if highlighted == item.id {
+            if highlighted == item.id.path {
                 RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18))
-            } else if selected.contains(item.id) {
+            } else if chosen {
                 RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.10))
             } else {
                 HoverWash(radius: 0)
             }
         }
-        .onTapGesture(count: 2) { NSWorkspace.shared.open(item.url) }
+        .contextMenu {
+            Button(StationL10n.text("打开")) { NSWorkspace.shared.open(item.id) }
+            Button(StationL10n.text("在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([item.id]) }
+        }
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(item.id) }
         .onTapGesture { choose(item.id) }
         .onDrag {
-            let ids = FileDrop.draggedIDs(anchor: item.id, selected: selected, ordered: items.map(\.id))
+            let anchor = item.id.path
+            let selectedPaths = Set(board.selected.map(\.path))
+            let ordered = board.rows.map(\.id.path)
+            let ids = FileDrop.draggedIDs(anchor: anchor, selected: selectedPaths, ordered: ordered)
             FileDragHandoff.beginInbox(ids)
             return FileDrag.inboxProvider(ids)
         }
         .modifier(FileDragOperations())
         .fileDrop(target: .macInbox, inboxRoot: inboxRoot,
-                  highlightKey: item.directory ? item.id : "inbox-list", highlighted: $highlighted) { providers, paths, modifiers in
-            onDrop(providers, paths, modifiers, item.directory ? item.url : folder)
+                  highlightKey: directory ? item.id.path : "inbox-list", highlighted: $highlighted) { providers, paths, modifiers in
+            onDrop(providers, paths, modifiers, directory ? item.id : folder)
         }
     }
 
-    private func choose(_ path: String) {
+    private func choose(_ id: URL) {
         let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.shift), let anchor, let start = items.firstIndex(where: { $0.id == anchor }),
-           let end = items.firstIndex(where: { $0.id == path }) {
-            selected = Set(items[min(start, end)...max(start, end)].map(\.id))
+        if flags.contains(.shift), let anchor = board.anchor,
+           let start = board.rows.firstIndex(where: { $0.id == anchor }),
+           let end = board.rows.firstIndex(where: { $0.id == id }) {
+            board.selected = Set(board.rows[min(start, end)...max(start, end)].map(\.id))
+            board.cursor = id
         } else if flags.contains(.command) {
-            if selected.contains(path) { selected.remove(path) } else { selected.insert(path) }
-            self.anchor = path
+            if board.selected.contains(id) { board.selected.remove(id) } else { board.selected.insert(id) }
+            board.anchor = id
+            board.cursor = id
         } else {
-            selected = [path]
-            anchor = path
+            board.selected = [id]
+            board.anchor = id
+            board.cursor = id
         }
     }
 
     private func reload() {
-        do {
-            let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]
-            let found = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            items = found.map { url in
-                let values = try? url.resourceValues(forKeys: keys)
-                let directory = values?.isDirectory == true
-                let size = directory ? -1 : Int64(values?.fileSize ?? 0)
-                return InboxRow(url: url, size: size, modified: values?.contentModificationDate, directory: directory)
+        ticket?.cancel()
+        let id = UUID()
+        request = id
+        let folder = folder
+        let queue = session.queue
+        ticket = Task { @MainActor in
+            do {
+                let page = try await queue.load(folder, requestID: id)
+                guard !Task.isCancelled, request == id else { return }
+                board.apply(page)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled, request == id else { return }
+                board.noteRefreshFailure()
             }
-            let live = Set(items.map(\.id))
-            selected = selected.intersection(live)
-            if let anchor, !live.contains(anchor) { self.anchor = nil }
-            localNotice = ""
-        } catch {
-            items = []
-            localNotice = (error as NSError).code == NSFileReadNoSuchFileError ? "" : error.localizedDescription
+        }
+    }
+}
+
+/// Arrow, Shift range, ⌘A, ⌘O, and ⌘R belong to the inbox. A text editor keeps the key.
+private struct InboxKeyMonitor: NSViewRepresentable {
+    var handle: (InboxChord, Bool) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(handle: handle) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = RefreshShortcutView(frame: .zero)
+        context.coordinator.install(on: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.handle = handle
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.remove() }
+
+    final class Coordinator {
+        var handle: (InboxChord, Bool) -> Bool
+        private var monitor: Any?
+        init(handle: @escaping (InboxChord, Bool) -> Bool) { self.handle = handle }
+
+        func install(on view: NSView) {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak view] event in
+                guard let self, let view, event.window === view.window else { return event }
+                guard let chord = Self.chord(event) else { return event }
+                if Self.editing(event.window) { return event }
+                return self.handle(chord, false) ? nil : event
+            }
+        }
+
+        func remove() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        static func editing(_ window: NSWindow?) -> Bool {
+            guard let responder = window?.firstResponder else { return false }
+            return responder is NSTextView || responder is NSTextField
+        }
+
+        static func chord(_ event: NSEvent) -> InboxChord? {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let chars = event.charactersIgnoringModifiers?.lowercased()
+            if flags == .command {
+                switch chars {
+                case "a": return InboxChord(key: .selectAll, shift: false)
+                case "o": return InboxChord(key: .open, shift: false)
+                case "r": return InboxChord(key: .refresh, shift: false)
+                default: return nil
+                }
+            }
+            guard flags.isEmpty || flags == .shift else { return nil }
+            if event.keyCode == 126 { return InboxChord(key: .up, shift: flags.contains(.shift)) }
+            if event.keyCode == 125 { return InboxChord(key: .down, shift: flags.contains(.shift)) }
+            return nil
         }
     }
 }

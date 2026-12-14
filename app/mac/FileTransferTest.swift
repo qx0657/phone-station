@@ -47,16 +47,35 @@ enum FileTransferTest {
         precondition(FileShare.pullRequest(path: "/storage/emulated/0/Android/data/a.jpg", size: 1, endpoint: endpoint, token: "t") == nil)
 
         SharePullStub.body = Data(repeating: 7, count: wide)
+        SharePullStub.request = nil
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SharePullStub.self]
         let session = URLSession(configuration: config)
-        let file = try await FileTransfer.pull(path: path, size: Int64(wide), endpoint: endpoint, token: "t", session: session)
-        precondition(file.count == wide)
-        precondition(file.allSatisfy { $0 == 7 })
+        do {
+            _ = try await FileTransfer.pull(path: path, size: Int64(wide), endpoint: endpoint, token: "t", session: session)
+            fatalError("wide body was accepted")
+        } catch let error as FileTransfer.Failure {
+            precondition(error == .refused)
+            precondition(error.localizedDescription == "这个文件不能接收")
+        }
+        precondition(SharePullStub.request == nil, "wide pull must not start a request")
+        do {
+            _ = try await PhotoOriginal.pull(path: path, size: Int64(wide), endpoint: endpoint, token: "t", session: session)
+            fatalError("wide photo was accepted")
+        } catch let error as FileTransfer.Failure {
+            precondition(error == .refused)
+        }
+        precondition(SharePullStub.request == nil)
+
+        let small = Data("jpeg".utf8)
+        SharePullStub.body = small
+        SharePullStub.contentLength = "4"
+        let file = try await FileTransfer.pull(path: path, size: 4, endpoint: endpoint, token: "t", session: session)
+        precondition(file == small)
         precondition(SharePullStub.request?.httpMethod == "GET")
         precondition(SharePullStub.request?.url?.path == "/v2/share")
         precondition(SharePullStub.request?.value(forHTTPHeaderField: "Phone-Station-Path") == path)
-        let photo = try await PhotoOriginal.pull(path: path, size: Int64(wide), endpoint: endpoint, token: "t", session: session)
+        let photo = try await PhotoOriginal.pull(path: path, size: 4, endpoint: endpoint, token: "t", session: session)
         precondition(photo == file)
 
         // A stale directory size is not a failed read when the body is complete.

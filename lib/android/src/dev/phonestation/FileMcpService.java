@@ -117,7 +117,7 @@ public final class FileMcpService extends Service {
             token = newToken();
             try {
                 FileOps.deviceOwnCache = getCacheDir().toPath();
-                StorageClean.receiptDir = getFilesDir().toPath().resolve("clean-receipts");
+                StorageClean.useReceiptRoot(getFilesDir().toPath().resolve("clean-receipts"));
                 AppCatalog.receiptDir = getFilesDir().toPath().resolve("app-receipts");
                 ActivityLog.receiptRoot = getFilesDir().toPath().resolve("link-receipts");
                 CameraCatalog.receiptDir = getFilesDir().toPath().resolve("camera-receipts");

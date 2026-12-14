@@ -1,6 +1,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -78,6 +79,50 @@ func TestFetchOriginalFallsBackWithoutListening(t *testing.T) {
 	})
 	if err != nil || via != "relay" || string(body) != "original" {
 		t.Fatalf("relay %s %q %v", via, body, err)
+	}
+}
+
+func TestFetchFileDoesNotWalkAfterDenied(t *testing.T) {
+	next := 0
+	_, route, err := FetchFile(context.Background(), "/storage/emulated/0/DCIM/a.jpg", FilePlan{
+		Direct: func(context.Context, string) (OriginalFile, error) {
+			return nil, ErrFileDenied
+		},
+		Peer: func(context.Context, string) (OriginalFile, error) {
+			next++
+			return nil, nil
+		},
+		Relay: func(context.Context, string) (OriginalFile, error) {
+			next++
+			return nil, nil
+		},
+	})
+	if !errors.Is(err, ErrFileDenied) || route != FileDirect || next != 0 {
+		t.Fatalf("route %s err %v next %d", route, err, next)
+	}
+}
+
+func TestFetchOriginalRefusesTheByteAdapterOverEightMiB(t *testing.T) {
+	relayed := false
+	body, via, err := FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return bytes.Repeat([]byte{1}, legacyByteLimit+1), nil
+		},
+		Relay: func(context.Context) ([]byte, error) {
+			relayed = true
+			return []byte("no"), nil
+		},
+	})
+	if body != nil || via != "peer" || !errors.Is(err, ErrFileLimit) || relayed {
+		t.Fatalf("over %s %v relayed %v len %d", via, err, relayed, len(body))
+	}
+	body, via, err = FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return []byte("ok"), nil
+		},
+	})
+	if err != nil || via != "peer" || string(body) != "ok" {
+		t.Fatalf("small %s %q %v", via, body, err)
 	}
 }
 

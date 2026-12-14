@@ -5,11 +5,14 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.graphics.Typeface;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** 首页、能力和活动。能力页是功能、权限和远程范围的入口；旧页面仍可从处理入口打开。 */
 final class StationDesk {
@@ -39,6 +42,12 @@ final class StationDesk {
     private boolean painting;
     private boolean saving;
     private int tab = HOME;
+    private final ActivitySelection selection = new ActivitySelection(ACTIVITY);
+    private final ExecutorService activityReads = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "station-activity");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     StationDesk(Activity activity, StationChrome ui) {
         this.activity = activity;
@@ -81,6 +90,41 @@ final class StationDesk {
     }
 
     void show(int next) {
+        selection.showPage(next);
+        apply(next);
+        if (next == ACTIVITY) {
+            scheduleActivity();
+        }
+    }
+
+    void restore(android.os.Bundle state) {
+        if (state == null) {
+            return;
+        }
+        int page = state.getInt("station_tab", HOME);
+        selection.restore(page, state.getString("station_activity_id"), state.getString("station_activity_anchor"));
+        apply(page);
+        if (page == ACTIVITY) {
+            scheduleActivity();
+        }
+    }
+
+    void save(android.os.Bundle state) {
+        selection.anchor(Integer.toString(ui.scroll.getScrollY()));
+        ActivitySelection.Saved saved = selection.save();
+        state.putInt("station_tab", saved.page);
+        if (saved.id != null) {
+            state.putString("station_activity_id", saved.id);
+        }
+        state.putString("station_activity_anchor", saved.anchor);
+    }
+
+    void close() {
+        selection.close();
+        activityReads.shutdownNow();
+    }
+
+    private void apply(int next) {
         tab = next;
         boolean homeTab = next == HOME;
         for (View view : home) {
@@ -94,9 +138,6 @@ final class StationDesk {
         capabilities.setVisibility(next == CAPABILITY ? View.VISIBLE : View.GONE);
         activityPage.setVisibility(next == ACTIVITY ? View.VISIBLE : View.GONE);
         ui.selectTab(next);
-        if (next == ACTIVITY) {
-            reloadActivity(null);
-        }
         if (next == CAPABILITY) {
             paintCapabilities(HostProbe.current(activity));
         }
@@ -256,24 +297,68 @@ final class StationDesk {
     }
 
     private void reloadActivity(String id) {
-        new Thread(() -> {
-            Json listed;
-            String failure = "";
-            try {
-                listed = ActivityLog.list(ActivityLog.receiptRoot, id);
-            } catch (RuntimeException error) {
-                listed = null;
-                failure = error.getMessage();
-            }
-            Json ready = listed;
-            String message = failure;
-            handler.post(() -> {
-                if (activity.isDestroyed()) {
-                    return;
+        selection.select(id);
+        scheduleActivity();
+    }
+
+    private void scheduleActivity() {
+        if (activityReads.isShutdown() || !selection.claim()) {
+            return;
+        }
+        try {
+            activityReads.execute(this::readActivity);
+        } catch (RuntimeException error) {
+            selection.release();
+        }
+    }
+
+    private void readActivity() {
+        try {
+            while (!activity.isDestroyed()) {
+                ActivitySelection.Ticket ticket = selection.take();
+                if (ticket == null) {
+                    if (selection.stillPending()) {
+                        continue;
+                    }
+                    break;
                 }
-                paintActivity(ready, message, id);
-            });
-        }, "station-activity").start();
+                Json listed = null;
+                String failure = "";
+                boolean missing = false;
+                try {
+                    listed = ActivityLog.list(ActivityLog.receiptRoot, ticket.id);
+                } catch (FileFailure error) {
+                    missing = ActivitySelection.MISSING.equals(error.getMessage());
+                    if (!missing) {
+                        failure = error.getMessage();
+                    }
+                } catch (RuntimeException error) {
+                    failure = error.getMessage();
+                }
+                Json ready = listed;
+                String message = failure;
+                boolean gone = missing;
+                handler.post(() -> deliverActivity(ticket, ready, message, gone));
+            }
+        } finally {
+            selection.release();
+            if (selection.stillPending() && !activity.isDestroyed()) {
+                handler.post(this::scheduleActivity);
+            }
+        }
+    }
+
+    private void deliverActivity(ActivitySelection.Ticket ticket, Json listed, String failure, boolean missing) {
+        if (!selection.accept(ticket, !activity.isDestroyed())) {
+            return;
+        }
+        if (missing) {
+            selection.missing(ticket, !activity.isDestroyed());
+            activityDetail.setText(StationText.translate(selection.notice()));
+            scheduleActivity();
+            return;
+        }
+        paintActivity(listed, failure, ticket.id);
     }
 
     private void paintActivity(Json listed, String failure, String lookup) {
@@ -286,9 +371,10 @@ final class StationDesk {
             activityDetail.setText(StationText.translate(listed.get("note").string()));
             return;
         }
-        activityDetail.setText(StationText.translate(lookup == null || lookup.isEmpty()
-                ? listed.get("note").string()
-                : "回执 " + lookup));
+        String headline = lookup == null || lookup.isEmpty()
+                ? (selection.notice().isEmpty() ? listed.get("note").string() : selection.notice())
+                : "回执 " + lookup;
+        activityDetail.setText(StationText.translate(headline));
         for (Json item : listed.get("items").array()) {
             String id = item.get("id").string();
             String kind = item.get("sourceKind").string();
@@ -301,7 +387,13 @@ final class StationDesk {
                     + "\n" + id;
             Button button = ui.textAction(label, view -> reloadActivity(id));
             button.setGravity(android.view.Gravity.START);
+            boolean chosen = id.equals(selection.selectedId());
+            button.setSelected(chosen);
+            button.setTypeface(chosen ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             activityList.addView(button, new LinearLayout.LayoutParams(-1, -2));
+            if (chosen) {
+                button.requestFocus();
+            }
         }
     }
 }

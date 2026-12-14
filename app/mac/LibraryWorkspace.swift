@@ -3,15 +3,28 @@ import SwiftUI
 
 extension Station {
     /// Bind both the queued request and its reply to the route the user saw.
+    func libraryCallData(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
+                         timeout: TimeInterval = 45) async throws -> Data {
+        let generation = operations.generation
+        guard route.available, route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+        do {
+            let data = try await ClipboardRPC.call(endpoint: route.endpoint, token: route.token, name: name,
+                                                    arguments: arguments, timeout: timeout) { @MainActor in
+                guard route == self.workstationReadRoute, self.operations.generation == generation else { throw CancellationError() }
+            }
+            try Task.checkCancellation()
+            guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+            return data
+        } catch {
+            try Task.checkCancellation()
+            guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+            throw error
+        }
+    }
+
     func libraryCall(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
                      timeout: TimeInterval = 45) async throws -> [String: Any] {
-        guard route.available, route == workstationReadRoute else { throw CancellationError() }
-        let data = try await ClipboardRPC.call(endpoint: route.endpoint, token: route.token, name: name,
-                                                arguments: arguments, timeout: timeout) { @MainActor in
-            guard route == self.workstationReadRoute else { throw CancellationError() }
-        }
-        try Task.checkCancellation()
-        guard route == workstationReadRoute else { throw CancellationError() }
+        let data = try await libraryCallData(route, name, arguments, timeout: timeout)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ClipboardRPC.Failure(message: "手机返回的数据不完整")
         }
@@ -25,6 +38,33 @@ extension Station {
             throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。")
         }
         return (version, size.int64Value, time.int64Value)
+    }
+
+    /// Copy one original onto the Mac. Production never calls trash_put from this path.
+    func deliverFile(path: String, version: String, size: Int64, route: WorkstationReadRoute,
+                     to destination: URL, move: Bool, collision: NameCollision = .unique) async -> DeliveryOutcome {
+        guard route.available, let owner = operations.currentOwner else { return .notSaved(.targetChanged) }
+        let ticket = OperationTicket(key: OperationKey(owner: owner, taskID: UUID()),
+                                     deadline: ContinuousClock().now.advanced(by: .seconds(60)))
+        let source = OriginalSource(path: path, version: version, size: size)
+        let courier = FileCourier(
+            contract: .production,
+            downloader: ShareOriginalDownload(endpoint: route.endpoint, token: route.token),
+            collision: collision,
+            currentOwner: { [weak self] in self?.operations.currentOwner },
+            stat: { [weak self] source, _ in
+                guard let self else {
+                    throw OperationFault(layer: .local, code: .cancelled, rawCode: nil, phase: .replied, message: "已取消")
+                }
+                let fresh = try await self.libraryStat(route, path: source.path)
+                guard let live = self.operations.currentOwner else {
+                    throw OperationFault(layer: .local, code: .targetChanged, rawCode: nil, phase: .replied, message: "文件已变化，请刷新后再试。")
+                }
+                return DeliveryStat(path: source.path, version: fresh.version, size: fresh.size, deviceID: live.deviceID)
+            },
+            trash: { _, _ in .lost }
+        )
+        return await courier.receive(source, ticket: ticket, destination: destination, move: move)
     }
 }
 
@@ -105,12 +145,15 @@ struct LibraryConnection: View {
 struct LibraryReadError: View {
     @ObservedObject var station: Station
     let message: String
+    var actionTitle = "重新读取"
     var retry: () -> Void
     var body: some View {
         VStack(spacing: 8) {
             LibraryMessage(symbol: "exclamationmark.circle", title: "暂时无法读取", detail: message,
-                           actionTitle: "重新读取", action: retry).fixedSize(horizontal: false, vertical: true)
-            Button(StationL10n.text(PhotoRead.permissionAction)) { station.showSettings(.connection) }.buttonStyle(.link)
+                           actionTitle: actionTitle, action: retry).fixedSize(horizontal: false, vertical: true)
+            if actionTitle != PhotoRead.permissionAction {
+                Button(StationL10n.text(PhotoRead.permissionAction)) { station.showSettings(.connection) }.buttonStyle(.link)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

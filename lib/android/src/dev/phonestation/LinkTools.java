@@ -15,6 +15,9 @@ final class LinkTools {
                 throw new IllegalStateException(tool);
             }
         }
+        if (!"station_storage_batch".equals(TOOLS.get("storage.batch"))) {
+            throw new IllegalStateException("storage.batch");
+        }
     }
 
     private LinkTools() {}
@@ -54,7 +57,9 @@ final class LinkTools {
             if (tool == null) {
                 return failed("没有这个方法");
             }
-            return McpProtocol.invokeLink(tool, params, files, host);
+            return OperationEnvelope.admit(method, McpProtocol.invokeLink(tool, params, files, host));
+        } catch (GalleryContract.Fault error) {
+            return OperationEnvelope.admit(method, McpProtocol.toolError(error).emit().getBytes(StandardCharsets.UTF_8));
         } catch (Exception error) {
             return failed(new String(CallFailure.body(error), StandardCharsets.UTF_8));
         }

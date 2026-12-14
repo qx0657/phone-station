@@ -21,8 +21,7 @@ final class Station: ObservableObject {
     @Published var aiSection: AISection = .model
     let library = LibraryCache()
     var pendingPhotoReview = false
-    @Published var pendingAPK: UUID?
-    var pendingAPKRoute: WorkstationReadRoute?
+    let installs: InstallCoordinator
     let activity = ActivityListModel()
     let commands: CommandSession
     let login: LoginSession
@@ -36,6 +35,9 @@ final class Station: ObservableObject {
     let health: DeviceHealthSession
     let remoteControls: RemoteControlsSession
     let pairing = WirelessPairingSession()
+    let operations: OperationLedger
+    let clean: CleanSession
+    private var operationFingerprint: String?
     private var workspaceNavigation = StationNavigation(home: .overview)
     private var settingsNavigation = StationNavigation(home: .settingsGeneral)
     private var suppressWorkspaceNavigation = false
@@ -191,9 +193,13 @@ final class Station: ObservableObject {
     private var pageWatch = Set<AnyCancellable>()
     private var lastLinkSerial: String?
 
-    init() {
+    init(operationFolder: URL? = nil) {
         let feedback = StationFeedback()
         self.feedback = feedback
+        let ledgerFolder = operationFolder ?? OperationLedger.supportFolder()
+        operations = OperationLedger(folder: ledgerFolder)
+        clean = CleanSession(folder: ledgerFolder.appendingPathComponent("clean", isDirectory: true))
+        installs = InstallCoordinator(folder: ledgerFolder.appendingPathComponent("installs", isDirectory: true))
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
         torch = TorchSession(feedback: feedback)
@@ -210,7 +216,66 @@ final class Station: ObservableObject {
         wire()
         bindPage()
         phoneVolume.attach(self)
-        transfers.onFinished = { [weak self] item in self?.placeUploaded(item) }
+        transfers.onFinished = { [weak self] item in
+            guard let self else { return }
+            if item.purpose == .install {
+                guard self.installs.enabled else { return }
+                let owner = item.key.owner
+                if item.state == .done, let path = FileShare.phoneDownload(item.name) {
+                    self.installs.transferEnded(item.id, owner: owner, result: .success(path))
+                } else {
+                    let fault = OperationFault(layer: .transport, code: .unknown, rawCode: nil, phase: .dispatched,
+                                               message: item.detail.isEmpty ? "传送失败" : item.detail)
+                    self.installs.transferEnded(item.id, owner: owner, result: .failure(fault))
+                }
+                return
+            }
+            self.placeUploaded(item)
+        }
+        transfers.onStarted = { [weak self] item in
+            guard item.purpose == .install else { return }
+            self?.installs.noteUploading(item.id)
+        }
+        transfers.onRetry = { [weak self] item in
+            guard item.purpose == .install else { return }
+            self?.installs.noteRetry(item.id)
+        }
+        installs.installer = { [weak self] request in
+            guard let self, self.operations.currentOwner == request.key.owner else { return .unverified(.targetChanged) }
+            do {
+                let data = try await self.libraryCallData(self.workstationReadRoute, "app_install", ["path": request.phonePath], timeout: 90)
+                return InstallVerdict.judge(data)
+            } catch {
+                return InstallVerdict.afterInterrupt()
+            }
+        }
+        transfers.routeFor = { [weak self] owner in
+            guard let self, self.operations.currentOwner == owner else { return nil }
+            return TransferRoute(owner: owner, endpoint: self.mcp.endpoint, token: self.mcp.token)
+        }
+        clean.transport = { [weak self] name, arguments in
+            guard let self else { throw CancellationError() }
+            do {
+                return try await self.libraryCallData(self.workstationReadRoute, name, arguments, timeout: 90)
+            } catch let failure as ClipboardRPC.Failure {
+                if failure.code == "unsupported" || failure.rawCode == "unsupported" || failure.rawCode == "unknown_tool" {
+                    throw CleanCallError.unsupported
+                }
+                if failure.code == "denied" || failure.rawCode == "denied" {
+                    throw CleanCallError.denied
+                }
+                throw failure
+            }
+        }
+    }
+
+    func syncCleanAccess() {
+        guard clean.batchEnabled else { return }
+        if let features = phoneFeatures, !features.allows("files.write") {
+            clean.revoke()
+        } else {
+            clean.bind(operations.currentOwner)
+        }
     }
 
     func startLocalEvents() { localEvents.start() }
@@ -250,8 +315,19 @@ final class Station: ObservableObject {
                 observe(files); observe(transfers); observe(phoneVolume)
             case .apps:
                 observe(transfers)
-            case .photos, .cleanup:
+                if installs.enabled { observe(installs) }
+            case .photos:
                 break
+            case .cleanup:
+                if clean.batchEnabled {
+                    observe(clean)
+                    link.objectWillChange.sink { [weak self] _ in
+                        Task { @MainActor in self?.syncCleanAccess() }
+                    }.store(in: &pageWatch)
+                    remoteControls.objectWillChange.sink { [weak self] _ in
+                        Task { @MainActor in self?.syncCleanAccess() }
+                    }.store(in: &pageWatch)
+                }
             case .relay:
                 observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
             case .peripherals:
@@ -334,10 +410,10 @@ final class Station: ObservableObject {
     var torchOn: Bool { link.serial != nil || torch.isBeating ? torch.torchOn : remoteControls.torchOn }
 
     @discardableResult
-    func acceptDroppedFile(_ url: URL) -> UUID? {
+    func acceptDroppedFile(_ url: URL, purpose: TransferPurpose = .place) -> UUID? {
         let name = url.lastPathComponent
         guard let dest = FileShare.phoneDownload(name) else { return nil }
-        guard mcp.requestAvailable else {
+        guard mcp.requestAvailable, let owner = operations.currentOwner else {
             feedback.notice = StationL10n.format("将保存到 {0}。文件还没有送上链路。", dest)
             return nil
         }
@@ -350,10 +426,44 @@ final class Station: ObservableObject {
             feedback.notice = StationL10n.text("当前传送通道仅支持可打印的 ASCII 文件名，且不能含双引号或反斜线。")
             return nil
         }
-        let endpoint = mcp.endpoint
-        let token = mcp.token
-        let id = transfers.enqueue(name: name, file: url, total: Int64(size), endpoint: endpoint, token: token)
+        let id = transfers.enqueue(name: name, file: url, total: Int64(size), owner: owner, purpose: purpose)
         feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", dest)
+        return id
+    }
+
+    /// Register the install before the transfer can start. The switch-off path only delivers the file.
+    @discardableResult
+    func enqueueInstall(_ url: URL) -> UUID? {
+        guard url.pathExtension.lowercased() == "apk" else { return nil }
+        guard installs.enabled else {
+            let id = acceptDroppedFile(url, purpose: .install)
+            feedback.notice = StationL10n.text("尚未安装")
+            return id
+        }
+        let display = url.lastPathComponent
+        guard mcp.requestAvailable, let owner = operations.currentOwner else {
+            feedback.notice = StationL10n.text("请先确认目标手机")
+            return nil
+        }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values?.isRegularFile == true, let size = values?.fileSize, Int64(size) <= FileShare.maxShareBytes else {
+            feedback.notice = StationL10n.text("这份文件太大或不是普通文件，还没有送上链路。")
+            return nil
+        }
+        let transferID = UUID()
+        let stored = InstallCoordinator.uploadName(transferID)
+        guard let phonePath = FileShare.phoneDownload(stored) else { return nil }
+        let request = InstallRequest(key: OperationKey(owner: owner, taskID: UUID()), transferID: transferID, phonePath: phonePath)
+        do {
+            try installs.register(request)
+        } catch {
+            feedback.notice = StationL10n.text((error as? OperationFault)?.message ?? "尚未安装")
+            return nil
+        }
+        installs.label(transferID, display)
+        let id = transfers.enqueue(name: stored, file: url, total: Int64(size), owner: owner, purpose: .install,
+                                   displayName: display, transferID: transferID)
+        feedback.notice = StationL10n.format("已加入传送队列，将保存到 {0}。", phonePath)
         return id
     }
 
@@ -388,14 +498,16 @@ final class Station: ObservableObject {
         let route = workstationReadRoute
         guard route.available, !item.directory else { throw FileTransfer.Failure.refused }
         let stat = try await libraryStat(route, path: item.path)
-        guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-        let data = try await FileTransfer.pull(path: item.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
+        guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("phonestation-drag-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent(item.name)
-        try data.write(to: file, options: .atomic)
-        return file
+        let outcome = await deliverFile(path: item.path, version: stat.version, size: stat.size, route: route,
+                                         to: file, move: false, collision: .conflict)
+        if case .saved(let url, _) = outcome { return url }
+        try? FileManager.default.removeItem(at: dir)
+        if case .notSaved(let code) = outcome { throw DeliveryFailure(code: code) }
+        throw FileTransfer.Failure.incomplete
     }
 
     private func discardInbox(_ path: String, route: WorkstationReadRoute) async {
@@ -443,7 +555,31 @@ final class Station: ObservableObject {
         NSApplication.shared.terminate(nil)
     }
 
+    func requestTargetConfirmation() {
+        showSettings(.connection)
+    }
+
+    func applyOperationSignal(deviceID: String?, connected: Bool, paused: Bool, endpoint: String, channel: String) {
+        let fingerprint = [deviceID ?? "", connected ? "1" : "0", paused ? "1" : "0", endpoint, channel].joined(separator: "\u{1}")
+        if fingerprint == operationFingerprint { return }
+        operationFingerprint = fingerprint
+        let identified = deviceID?.isEmpty == false
+        operations.rotate(to: identified ? deviceID : nil, allowMutations: connected && !paused && identified)
+    }
+
+    private func refreshOperationOwner() {
+        let deviceID = OperationIdentity.deviceID(serial: link.serial, seats: link.phones)
+        let route = workstationReadRoute
+        applyOperationSignal(deviceID: deviceID, connected: route.available && deviceID != nil,
+                             paused: isPhonePaused, endpoint: route.endpoint, channel: route.channel)
+    }
+
     private func wire() {
+        operations.onRotated = { [weak self] in
+            self?.objectWillChange.send()
+            self?.transfers.noteOwnerChanged()
+            self?.syncCleanAccess()
+        }
         camera.allowed = { [weak self] in
             guard let self else { return false }
             return self.link.serial != nil && !self.isPhonePaused
@@ -552,6 +688,7 @@ final class Station: ObservableObject {
         }
         link.onSerial = { [weak self] serial in
             guard let self else { return }
+            self.refreshOperationOwner()
             let recovered = serial != nil && self.lastLinkSerial == nil
             self.lastLinkSerial = serial
             self.microphone.notePhones(self.link.phones, preferred: PhoneRoster.remembered(defaults: .standard))
@@ -567,6 +704,7 @@ final class Station: ObservableObject {
         remoteControls.onUpdated = { [weak self] in
             guard let self else { return }
             self.link.notePhoneFeatures(self.remoteControls.reading?.features)
+            self.refreshOperationOwner()
             self.publishEventIdentity()
             self.syncLocalMcp()
         }
@@ -577,6 +715,7 @@ final class Station: ObservableObject {
             guard let self else { return }
             let changed = self.link.remoteConnected != connected
             self.link.noteRemoteConnection(connected)
+            self.refreshOperationOwner()
             // RTT/status updates must not start another controls read each time.
             if !self.mcp.requestAvailable || changed {
                 self.remoteControls.refresh()
@@ -601,9 +740,11 @@ final class Station: ObservableObject {
             guard let self else { return }
             let wasPaused = self.link.phonePaused
             self.link.notePhonePaused(paused)
+            self.refreshOperationOwner()
             if wasPaused && !paused { self.microphone.noteLinkRecovered() }
         }
         mcp.onRoute = { [weak self] in
+            self?.refreshOperationOwner()
             self?.localEvents.consider()
         }
         torch.onQuit = {
@@ -612,6 +753,7 @@ final class Station: ObservableObject {
         setup.onFinished = { [weak self] in
             Task { await self?.link.probe(readingControls: true) }
         }
+        refreshOperationOwner()
         refreshMtPhone()
     }
 

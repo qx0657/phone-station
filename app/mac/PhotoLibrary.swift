@@ -72,6 +72,19 @@ enum AIThumbnailFit {
     }
 }
 
+enum PhotoFailureAction: Equatable {
+    case retryPage
+    case reread
+    case permissions
+    var title: String {
+        switch self {
+        case .retryPage: return "重试本页"
+        case .reread: return "重新读取"
+        case .permissions: return "查看连接与权限"
+        }
+    }
+}
+
 @MainActor
 final class PhotoLibraryModel: ObservableObject {
     @Published var items: [PhotoTile] = []
@@ -88,28 +101,54 @@ final class PhotoLibraryModel: ObservableObject {
     @Published var hasLaterGroups = false
     /// True only when this read failed before anything was shown, so the page can show the error.
     @Published var replacesPage = false
+    @Published var failureAction: PhotoFailureAction?
     @Published private(set) var userScrolled = false
     private let thumbnailDirectory: URL
-    init(thumbnailDirectory: URL) { self.thumbnailDirectory = thumbnailDirectory }
+    init(thumbnailDirectory: URL, preference: GalleryPreference = .legacy, transport: (any GalleryTransport)? = nil, newID: @escaping () -> UUID = { UUID() }) {
+        self.thumbnailDirectory = thumbnailDirectory
+        self.preference = preference
+        self.injected = transport
+        self.newID = newID
+    }
 
     private var epoch = UUID()
     private var activeThumbnails = 0
     private var thumbnailWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
-    private var pendingPlans: [PhotoGroupPlan] = []
-    private var cursors: [String: [AlbumCursor]] = [:]
-    private var settled = false
-    private var stale = false
-    private var readID = 0
-    private var pageID = 0
-    private var busy = false
-    private static let pageSize = 36
-    private static let firstGroupCount = 3
+    private let preference: GalleryPreference
+    private let injected: (any GalleryTransport)?
+    private let newID: () -> UUID
+    private var read = GalleryReadState.initial
+    private var reader: (any GalleryTransport)?
+    private var readerRoute: WorkstationReadRoute?
+    private var boundRoute: WorkstationReadRoute?
+    private var routeID = UUID()
+    private var loopID = UUID()
+    private var driving = false
+    private var knownPaths = Set<String>()
+    private var albumNames: [String: String] = [:]
+    private var tilesByGroup: [String: [PhotoTile]] = [:]
+    private var generationTiles: [PhotoTile] = []
+    private(set) var access: UUID?
     private static let readTimeout: TimeInterval = 60
 
-    private struct AlbumCursor {
-        var ref: PhotoAlbumRef
-        var offset: Int
-        var hasMore: Bool
+    func openAccess() -> UUID {
+        let token = newID()
+        access = token
+        return token
+    }
+
+    /// Only the access that started this visit can cancel it. A redraw does not get a new token.
+    func closeAccess(_ token: UUID) {
+        guard access == token else { return }
+        access = nil
+        loopID = UUID()
+        _ = read.apply(.cancel, newID: newID)
+        driving = false
+        loading = false
+        refreshing = false
+        loadingMore = false
+        userScrolled = false
+        read.scrolled = false
     }
 
     private func acquireThumbnailSlot() async throws {
@@ -151,264 +190,381 @@ final class PhotoLibraryModel: ObservableObject {
         wakeThumbnailWaiter()
     }
 
-    /// Show the groups already kept for this phone. Read only when they are missing or a file change marked them stale.
-    func ensure(station: Station, route: WorkstationReadRoute) {
-        if busy { return }
-        if settled && !stale { return }
-        start(station: station, route: route, fresh: stale)
+    /// Show the groups already kept for this phone. Read only when they are missing, stale, or the route changed.
+    func ensure(station: Station, route: WorkstationReadRoute) async {
+        guard route.available else { return }
+        remember(station, route)
+        if boundRoute != route {
+            boundRoute = route
+            routeID = newID()
+            await begin(fresh: false)
+            return
+        }
+        if driving || read.active != nil { return }
+        if read.phase == .stale || read.interrupted != nil || (read.failure.map(Self.canRetry) == true) {
+            await perform(read.apply(.resume, newID: newID))
+            return
+        }
+        if read.phase == .idle {
+            await begin(fresh: false)
+        }
     }
 
-    /// The user asked to refresh. Shown groups stay until the new read finishes.
-    func reload(station: Station, route: WorkstationReadRoute) {
-        start(station: station, route: route, fresh: true)
+    /// The user asked to refresh. Shown groups stay until the new read replaces them or reports an empty library.
+    func reload(station: Station, route: WorkstationReadRoute) async {
+        guard route.available else { return }
+        remember(station, route)
+        if boundRoute != route {
+            boundRoute = route
+            routeID = newID()
+        }
+        failure = ""
+        failureAction = nil
+        await begin(fresh: true)
     }
 
     /// The phone's files changed elsewhere. The grid stays until the next visit reads behind it.
-    func expire() { stale = true }
+    func expire() {
+        loopID = UUID()
+        _ = read.apply(.expire, newID: newID)
+        driving = false
+        updateChrome()
+    }
 
     /// The page was opened again at the top, so a later page waits for a new scroll.
-    func armScroll() { userScrolled = false }
+    func armScroll() {
+        userScrolled = false
+        read.scrolled = false
+    }
 
-    func noteScrolled() {
-        if !userScrolled { userScrolled = true }
+    func noteScrolled(station: Station, route: WorkstationReadRoute) {
+        remember(station, route)
+        if !userScrolled {
+            userScrolled = true
+            _ = read.apply(.scroll, newID: newID)
+        }
+        guard !driving, route.available else { return }
+        Task { await self.loadNextGroup(station: station, route: route) }
     }
 
     /// Drop the in-flight read when this model is replaced by another phone's library.
     func cancel() {
-        readID += 1
-        pageID += 1
+        loopID = UUID()
+        access = nil
+        _ = read.apply(.cancel, newID: newID)
         epoch = UUID()
-        busy = false
+        driving = false
         loading = false
         refreshing = false
         loadingMore = false
+        userScrolled = false
     }
 
     func loadNextGroup(station: Station, route: WorkstationReadRoute) async {
-        guard !busy, !loadingMore, let plan = pendingPlans.first else { return }
-        loadingMore = true
-        let page = pageID
-        let generation = readID
-        defer { if pageID == page, readID == generation { loadingMore = false } }
-        do {
-            let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: generation)
-            guard pageID == page, readID == generation else { return }
-            pendingPlans.removeFirst()
-            hasLaterGroups = !pendingPlans.isEmpty
-            if !loaded.group.items.isEmpty || loaded.group.hasMore {
-                groups.append(loaded.group)
-                cursors[plan.id] = loaded.cursors
-                if loaded.partial { partial = true }
-                publishItems(keepingPreviews: true)
-            }
-            failure = ""
-            replacesPage = false
-        } catch {
-            guard pageID == page, readID == generation else { return }
-            keepShown(error)
-        }
+        guard route.available, userScrolled else { return }
+        remember(station, route)
+        let effects = read.aggregateLegacy
+            ? read.apply(.loadMore("__legacy_all__"), newID: newID)
+            : read.apply(.loadNextGroup, newID: newID)
+        await perform(effects)
     }
 
     func loadPage(_ groupID: String, station: Station, route: WorkstationReadRoute) async {
-        guard userScrolled, !busy, !loadingMore, let current = cursors[groupID], current.contains(where: \.hasMore),
-              let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
-        loadingMore = true
-        let page = pageID
-        let generation = readID
-        let existing = groups[index].items
-        let plan = PhotoGroupPlan(id: groups[index].id, title: groups[index].title, count: groups[index].count, albums: current.map(\.ref))
-        defer { if pageID == page, readID == generation { loadingMore = false } }
-        do {
-            let loaded = try await oneGroup(plan, existing: existing, cursors: current, station: station, route: route, generation: generation)
-            guard pageID == page, readID == generation, let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
-            groups[idx].items = loaded.group.items
-            groups[idx].hasMore = loaded.group.hasMore
-            groups[idx].loaded = true
-            cursors[groupID] = loaded.cursors
-            if loaded.partial { partial = true }
-            publishItems(keepingPreviews: true)
-            failure = ""
-            replacesPage = false
-        } catch {
-            guard pageID == page, readID == generation else { return }
-            keepShown(error)
-        }
+        guard route.available, userScrolled else { return }
+        remember(station, route)
+        await perform(read.apply(.loadMore(groupID), newID: newID))
     }
 
-    private func start(station: Station, route: WorkstationReadRoute, fresh: Bool) {
-        readID += 1
-        pageID += 1
-        let id = readID
-        busy = true
-        loadingMore = false
-        userScrolled = false
-        failure = ""
-        replacesPage = false
-        if items.isEmpty {
-            loading = true
-            refreshing = false
+    func performFailure(station: Station, route: WorkstationReadRoute) async {
+        guard route.available else { return }
+        remember(station, route)
+        if failureAction == .reread {
+            await reload(station: station, route: route)
+            return
+        }
+        guard failureAction == .retryPage else { return }
+        await perform(read.apply(.retry, newID: newID))
+    }
+
+    private func begin(fresh: Bool) async {
+        let effects = read.apply(.begin(revision: newID(), route: routeID, fresh: fresh, preference: preference), newID: newID)
+        updateChrome()
+        await perform(effects)
+    }
+
+    private func remember(_ station: Station, _ route: WorkstationReadRoute) {
+        readerRoute = route
+        if let injected {
+            reader = injected
         } else {
-            refreshing = true
-            loading = false
-        }
-        Task { @MainActor [weak self] in
-            await self?.finishRead(id: id, station: station, route: route, fresh: fresh)
+            reader = StationGalleryTransport(station: station, route: route)
         }
     }
 
-    private func finishRead(id: Int, station: Station, route: WorkstationReadRoute, fresh: Bool) async {
+    private func perform(_ effects: [GalleryEffect]) async {
+        guard !effects.isEmpty else { return }
+        let id = UUID()
+        loopID = id
+        driving = true
         defer {
-            if readID == id {
-                loading = false
-                refreshing = false
-                loadingMore = false
-                busy = false
+            if Task.isCancelled, loopID == id { _ = read.apply(.cancel, newID: newID) }
+            if loopID == id { driving = false; updateChrome() }
+        }
+        var batch = effects
+        while !batch.isEmpty && loopID == id && !Task.isCancelled {
+            batch = await step(batch, id: id)
+            if batch.isEmpty && loopID == id && !Task.isCancelled {
+                batch = followScroll()
             }
         }
+    }
+
+    private func step(_ effects: [GalleryEffect], id: UUID) async -> [GalleryEffect] {
+        var pending = effects
+        while !pending.isEmpty {
+            if loopID != id || Task.isCancelled { return [] }
+            switch pending.removeFirst() {
+            case .cancelActive:
+                continue
+            case .send(let ticket):
+                guard let event = await fetch(ticket, id: id) else { return [] }
+                guard loopID == id, read.active == ticket else { return [] }
+                pending.append(contentsOf: read.apply(event, newID: newID))
+            case .commit(let group, let page, let replaceOld):
+                renderCommit(group, page, replaceOld)
+            case .showEmpty:
+                renderEmpty()
+            case .report(let failure):
+                renderFailure(failure)
+            }
+        }
+        return []
+    }
+
+    private func followScroll() -> [GalleryEffect] {
+        guard userScrolled, read.scrolled, read.active == nil, read.failure == nil, read.phase != .stale, read.phase != .blocked else { return [] }
+        if read.aggregateLegacy {
+            return read.apply(.loadMore("__legacy_all__"), newID: newID)
+        }
+        return read.apply(.loadNextGroup, newID: newID)
+    }
+
+    private func fetch(_ ticket: GalleryTicket, id: UUID) async -> GalleryEvent? {
+        guard let transport = reader, let route = readerRoute, route.available else {
+            return .failed(ticket, .routeChanged)
+        }
         do {
-            var albumArgs: [String: Any] = [:]
-            if fresh { albumArgs["fresh"] = true }
-            let albumPage = try await station.libraryCall(route, "media_albums", albumArgs, timeout: Self.readTimeout)
-            try Task.checkCancellation()
-            guard readID == id else { return }
-            guard let raw = albumPage["albums"] as? [[String: Any]] else {
-                throw ClipboardRPC.Failure(message: "手机没有返回相册内容，请检查手机版本。")
+            let data = try await transport.send(ticket.request, timeout: Self.readTimeout)
+            guard loopID == id, read.active == ticket else { return nil }
+            return try event(for: ticket, data: data)
+        } catch is CancellationError {
+            if loopID == id, read.active == ticket { _ = read.apply(.cancel, newID: newID) }
+            return nil
+        } catch {
+            guard loopID == id, read.active == ticket else { return nil }
+            return .failed(ticket, mapped(error))
+        }
+    }
+
+    private func event(for ticket: GalleryTicket, data: Data) throws -> GalleryEvent {
+        switch ticket.request {
+        case .albums(let preference, _):
+            let summary = try GalleryProtocol().summary(data, preference: preference)
+            albumNames = Dictionary(summary.albums.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
+            let planned = GalleryReadState.plans(for: summary)
+            return .summary(ticket, summary, planned.plans, aggregateLegacy: planned.aggregateLegacy)
+        case .items(let request):
+            guard let album = read.progress[request.album]?.album else { throw GalleryFailure.malformed }
+            let page = try GalleryProtocol().page(data, request: request, album: album)
+            return try vetted(ticket, page)
+        }
+    }
+
+    /// A repeated path is malformed on V2. V1 keeps the page, drops the extra path, and marks a partial result.
+    /// Paths from the previous generation are not duplicates of this one.
+    private func vetted(_ ticket: GalleryTicket, _ page: GalleryPage) throws -> GalleryEvent {
+        let baseline = read.hasCommittedContent ? knownPaths : Set<String>()
+        var seen = Set<String>()
+        var kept: [GalleryEntry] = []
+        var dropped = false
+        for entry in page.rows {
+            if baseline.contains(entry.path) || !seen.insert(entry.path).inserted {
+                if case .v2 = read.version { return .failed(ticket, .malformed) }
+                dropped = true
+                continue
             }
-            let albums = raw.compactMap { row -> PhotoAlbumRef? in
-                guard let albumID = row["id"] as? String, let name = row["name"] as? String else { return nil }
-                return PhotoAlbumRef(id: albumID, name: name, count: (row["count"] as? NSNumber)?.intValue ?? 0)
-            }
-            let plans = PhotoGroups.plan(albums)
-            let albumTruncated = albumPage["truncated"] as? Bool == true
-            let opened = OpenFlag()
-            for (index, plan) in plans.prefix(Self.firstGroupCount).enumerated() {
-                do {
-                    let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: id) { snapshot in
-                        guard self.readID == id else { return }
-                        if !opened.value {
-                            self.groups = []
-                            self.cursors = [:]
-                            self.partial = albumTruncated
-                            opened.value = true
-                            if self.items.isEmpty {
-                                self.loading = false
-                                self.loadingMore = true
-                            }
-                        }
-                        self.show(plan, snapshot)
-                    }
-                    guard readID == id else { return }
-                    if loaded.partial { partial = true }
-                    if !loaded.group.items.isEmpty || loaded.group.hasMore {
-                        if !opened.value {
-                            groups = []
-                            cursors = [:]
-                            partial = albumTruncated
-                            opened.value = true
-                        }
-                        show(plan, loaded)
-                    }
-                } catch {
-                    guard readID == id else { return }
-                    if error is CancellationError || Task.isCancelled { return }
-                    if opened.value && !items.isEmpty {
-                        keepShown(error)
-                        pendingPlans = Array(plans.dropFirst(index + 1))
-                        hasLaterGroups = !pendingPlans.isEmpty
-                        settled = true
-                        stale = false
-                        return
-                    }
-                    throw error
+            kept.append(entry)
+        }
+        let vetted = GalleryPage(request: page.request, rows: kept, next: page.next, partial: page.partial || dropped)
+        return .page(ticket, vetted)
+    }
+
+    private func mapped(_ error: Error) -> GalleryFailure {
+        if let failure = error as? GalleryFailure { return failure }
+        if PhotoRead.isTimeout(error) { return .remote(.timeout) }
+        if let rpc = error as? ClipboardRPC.Failure {
+            if GalleryProtocol.allowsLegacyDowngrade(rpc) { return .remote(.unsupported) }
+            if rpc.fromTool, let raw = rpc.rawCode, let code = GalleryCode(rawValue: raw) { return .remote(code) }
+            return .transport(GalleryProtocol.display(rpc.message))
+        }
+        return .transport(GalleryProtocol.display(error.localizedDescription))
+    }
+
+    private func renderCommit(_ group: String, _ page: GalleryPage, _ replaceOld: Bool) {
+        if replaceOld {
+            epoch = UUID()
+            clearShown()
+        }
+        var added: [PhotoTile] = []
+        for entry in page.rows {
+            guard knownPaths.insert(entry.path).inserted, let tile = tile(from: entry) else { continue }
+            added.append(tile)
+        }
+        if read.aggregateLegacy {
+            generationTiles.append(contentsOf: added)
+            rebuildAggregate()
+        } else if let plan = read.plans.first(where: { $0.group == group }) {
+            var existing = tilesByGroup[group] ?? []
+            existing.append(contentsOf: added)
+            existing.sort { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
+            tilesByGroup[group] = existing
+            let more = plan.albums.contains { read.progress[$0.id]?.next != nil }
+            if existing.isEmpty && !more {
+                groups.removeAll { $0.id == group }
+            } else {
+                let visible = PhotoGroup(id: plan.group, title: plan.title, count: plan.albums.reduce(0) { $0 + $1.count },
+                                         items: existing, hasMore: more, loaded: true)
+                if let index = groups.firstIndex(where: { $0.id == group }) { groups[index] = visible }
+                else { groups.append(visible) }
+                groups.sort { left, right in
+                    let leftIndex = read.plans.firstIndex { $0.group == left.id } ?? 0
+                    let rightIndex = read.plans.firstIndex { $0.group == right.id } ?? 0
+                    return leftIndex < rightIndex
                 }
             }
-            guard readID == id else { return }
-            if !opened.value {
-                groups = []
-                cursors = [:]
-                partial = albumTruncated
-            }
-            pendingPlans = Array(plans.dropFirst(Self.firstGroupCount))
-            hasLaterGroups = !pendingPlans.isEmpty
-            settled = true
-            stale = false
-            failure = ""
-            replacesPage = false
-            publishItems(keepingPreviews: true)
-        } catch {
-            guard readID == id else { return }
-            if error is CancellationError || Task.isCancelled { return }
-            let kept = PhotoScreen.failure(items, error: error)
-            items = kept.items
-            failure = kept.outcome.message
-            replacesPage = kept.outcome.replacesPage
         }
-    }
-
-    private func cursors(for plan: PhotoGroupPlan) -> [AlbumCursor] {
-        plan.albums.map { AlbumCursor(ref: $0, offset: 0, hasMore: true) }
-    }
-
-    private struct GroupLoad {
-        var group: PhotoGroup
-        var cursors: [AlbumCursor]
-        var partial: Bool
-    }
-
-    private final class OpenFlag {
-        var value = false
-    }
-
-    /// One page from each album that still has more, merged newest first. The first page can publish before the next album.
-    private func oneGroup(_ plan: PhotoGroupPlan, existing: [PhotoTile], cursors: [AlbumCursor], station: Station, route: WorkstationReadRoute, generation: Int, afterAlbum: ((GroupLoad) -> Void)? = nil) async throws -> GroupLoad {
-        var tiles = existing
-        var known = Set(tiles.map(\.id))
-        var next = cursors
-        var partial = false
-        for index in next.indices where next[index].hasMore {
-            let ref = next[index].ref
-            let page = try await station.libraryCall(route, "media_items", [
-                "album": ref.id, "offset": next[index].offset, "limit": Self.pageSize, "includeAlbums": false
-            ], timeout: Self.readTimeout)
-            try Task.checkCancellation()
-            guard readID == generation else { throw CancellationError() }
-            guard let echoed = page["album"] as? String, echoed == ref.id, let rows = page["items"] as? [[String: Any]] else {
-                throw ClipboardRPC.Failure(message: "手机没有返回相册内容，请检查手机版本。")
-            }
-            for row in rows {
-                var copy = row
-                if copy["album"] == nil { copy["album"] = ref.id }
-                if (copy["albumName"] as? String)?.isEmpty != false { copy["albumName"] = ref.name }
-                guard let tile = PhotoTile(copy), known.insert(tile.id).inserted else { continue }
-                tiles.append(tile)
-            }
-            next[index].offset += rows.count
-            next[index].hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
-            if page["truncated"] as? Bool == true { partial = true }
-            PhotoThumbCache.absorb(rows, directory: thumbnailDirectory)
-            let snapshot = assembled(plan, tiles: tiles, cursors: next, partial: partial)
-            if !snapshot.group.items.isEmpty || snapshot.group.hasMore {
-                afterAlbum?(snapshot)
-            }
-        }
-        return assembled(plan, tiles: tiles, cursors: next, partial: partial)
-    }
-
-    private func assembled(_ plan: PhotoGroupPlan, tiles: [PhotoTile], cursors: [AlbumCursor], partial: Bool) -> GroupLoad {
-        let sorted = tiles.sorted { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
-        let group = PhotoGroup(id: plan.id, title: plan.title, count: plan.count, items: sorted, hasMore: cursors.contains(where: \.hasMore), loaded: true)
-        return GroupLoad(group: group, cursors: cursors, partial: partial)
-    }
-
-    private func show(_ plan: PhotoGroupPlan, _ loaded: GroupLoad) {
-        if loaded.partial { partial = true }
-        if let index = groups.firstIndex(where: { $0.id == plan.id }) {
-            groups[index] = loaded.group
-        } else {
-            groups.append(loaded.group)
-        }
-        cursors[plan.id] = loaded.cursors
+        failure = ""
+        failureAction = nil
+        replacesPage = false
         publishItems(keepingPreviews: true)
+        syncTail()
+        updateChrome()
+    }
+
+    private func rebuildAggregate() {
+        let sources = generationTiles.map {
+            PhotoSourceItem(path: $0.path, name: $0.name, kind: $0.kind, modified: $0.modified, album: $0.album, albumName: $0.albumName)
+        }
+        groups = PhotoGroups.sections(sources).map { section in
+            let tiles = section.items.compactMap { item in generationTiles.first { $0.path == item.path } }
+            return PhotoGroup(id: section.id, title: section.title, count: tiles.count, items: tiles, hasMore: false, loaded: true)
+        }
+    }
+
+    private func renderEmpty() {
+        epoch = UUID()
+        clearShown()
+        failure = ""
+        failureAction = nil
+        replacesPage = false
+        partial = false
+        hasLaterGroups = false
+        updateChrome()
+    }
+
+    private func renderFailure(_ failure: GalleryFailure) {
+        switch failure {
+        case .remote(.permission):
+            epoch = UUID()
+            clearShown()
+            self.failure = "没有读取照片和视频的权限。"
+            failureAction = .permissions
+            replacesPage = true
+        case .routeChanged:
+            failureAction = nil
+            self.failure = ""
+            replacesPage = false
+        default:
+            let message: String
+            switch failure {
+            case .remote(.timeout):
+                message = items.isEmpty ? "读取超时，可以再试。" : "读取超时，已保留刚才的照片和视频。"
+            case .remote(.expired):
+                message = "图库已变化，请重新读取。"
+            case .remote(.invalidCursor):
+                message = "读取位置无效，请重新读取。"
+            case .remote(.busy):
+                message = "图库正忙，请稍后再试。"
+            case .remote(.source):
+                message = "系统图库暂时读不出来。"
+            case .transport(let text):
+                message = text
+            default:
+                message = "读取照片和视频没有完成。"
+            }
+            self.failure = PhotoRead.spoken(message)
+            replacesPage = items.isEmpty
+            failureAction = Self.canRetry(failure) ? .retryPage : .reread
+        }
+        updateChrome()
+    }
+
+    private func clearShown() {
+        groups = []
+        items = []
+        tilesByGroup = [:]
+        generationTiles = []
+        knownPaths = []
+        previews = [:]
+        text = [:]
+        unavailable = []
+    }
+
+    private func tile(from entry: GalleryEntry) -> PhotoTile? {
+        PhotoTile([
+            "path": entry.path,
+            "name": entry.name,
+            "kind": entry.kind.rawValue,
+            "modified": NSNumber(value: entry.modified),
+            "bytes": NSNumber(value: entry.bytes),
+            "album": entry.album,
+            "albumName": albumNames[entry.album] ?? "",
+            "duration": NSNumber(value: entry.duration ?? 0),
+        ])
+    }
+
+    private func syncTail() {
+        if read.aggregateLegacy {
+            hasLaterGroups = read.progress.values.contains { $0.next != nil }
+        } else {
+            hasLaterGroups = !read.later.isEmpty
+        }
+        partial = read.partial
+    }
+
+    private func updateChrome() {
+        switch read.phase {
+        case .opening, .initial:
+            if items.isEmpty { loading = true; refreshing = false }
+            else { loading = false; refreshing = true }
+            loadingMore = false
+        case .paging:
+            loading = false
+            refreshing = false
+            loadingMore = true
+        case .ready, .idle, .blocked, .stale:
+            loading = false
+            refreshing = false
+            loadingMore = false
+        }
+        partial = read.partial
+    }
+
+    private static func canRetry(_ failure: GalleryFailure) -> Bool {
+        switch failure {
+        case .remote(.source), .remote(.busy), .remote(.timeout), .transport: return true
+        default: return false
+        }
     }
 
     private func publishItems(keepingPreviews: Bool) {
@@ -431,14 +587,6 @@ final class PhotoLibraryModel: ObservableObject {
         }
         result.sort { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
         return result
-    }
-
-    private func keepShown(_ error: Error) {
-        if error is CancellationError || Task.isCancelled { return }
-        let kept = PhotoScreen.failure(items, error: error)
-        items = kept.items
-        failure = kept.outcome.message
-        replacesPage = false
     }
 
     private func applyCachedPreviews(_ tiles: [PhotoTile]) {
@@ -523,11 +671,24 @@ final class PhotoLibraryModel: ObservableObject {
     }
 }
 
+/// One list read stays on the route captured when the request was created.
+@MainActor
+private struct StationGalleryTransport: GalleryTransport {
+    let station: Station
+    let route: WorkstationReadRoute
+
+    func send(_ request: GalleryRequest, timeout: TimeInterval) async throws -> Data {
+        guard route.available, station.workstationReadRoute == route else { throw CancellationError() }
+        return try await station.libraryCallData(route, request.toolName, request.arguments, timeout: timeout)
+    }
+}
+
 struct PhotosPage: View {
     @ObservedObject var station: Station
     @ObservedObject private var model: PhotoLibraryModel
     private let route: WorkstationReadRoute
     @StationViewState private var review: Bool
+    @StationViewState private var access: UUID?
     @StationViewState private var query = ""
     @StationViewState private var removal: Removal?
     @StationViewState private var visualID: UUID?
@@ -591,7 +752,7 @@ struct PhotosPage: View {
                     Text(StationL10n.format("已载入 {0} 项", String(model.items.count))).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) {
-                    model.reload(station: station, route: route)
+                    Task { await model.reload(station: station, route: route) }
                 }.disabled(!route.available || reviewBusy)
             }
             if !route.available {
@@ -599,8 +760,9 @@ struct PhotosPage: View {
             } else if model.loading && model.items.isEmpty {
                 LibraryMessage(symbol: "photo", title: "正在读取照片和视频", loading: true).librarySurface()
             } else if model.items.isEmpty && (model.replacesPage || !model.failure.isEmpty) {
-                LibraryReadError(station: station, message: model.failure) {
-                    model.reload(station: station, route: route)
+                LibraryReadError(station: station, message: model.failure, actionTitle: model.failureAction?.title ?? "重新读取") {
+                    if model.failureAction == .permissions { station.showSettings(.connection) }
+                    else { Task { await model.performFailure(station: station, route: route) } }
                 }.librarySurface()
             } else if review {
                 reviewPane
@@ -638,11 +800,21 @@ struct PhotosPage: View {
                 }
                 .coordinateSpace(name: "photo-groups")
                 .onPreferenceChange(PhotoScrollOffset.self) { minY in
-                    if minY < -24 { model.noteScrolled() }
+                    if minY < -24 { model.noteScrolled(station: station, route: route) }
                 }
             }
             if model.partial { Text(StationL10n.text("手机仅返回了部分图库。")).font(.caption).foregroundStyle(.secondary) }
-            if !model.failure.isEmpty && !model.items.isEmpty { Text(StationL10n.text(model.failure)).foregroundStyle(StationPalette.caution) }
+            if !model.failure.isEmpty && !model.items.isEmpty {
+                HStack(spacing: 8) {
+                    Text(StationL10n.text(model.failure)).foregroundStyle(StationPalette.caution)
+                    if let action = model.failureAction {
+                        Button(StationL10n.text(action.title)) {
+                            if action == .permissions { station.showSettings(.connection) }
+                            else { Task { await model.performFailure(station: station, route: route) } }
+                        }.buttonStyle(.bordered)
+                    }
+                }
+            }
             if !model.notice.isEmpty { Text(model.notice).foregroundStyle(.secondary) }
         }
         .libraryPageInsets()
@@ -661,9 +833,18 @@ struct PhotosPage: View {
         .onChange(of: model.items) { _, _ in
             if removal == nil { resetReview() }
         }
-        .task(id: route.available) {
-            guard route.available else { return }
-            model.ensure(station: station, route: route)
+        .task(id: route) {
+            let token = model.openAccess()
+            access = token
+            guard route.available else {
+                model.closeAccess(token)
+                return
+            }
+            model.armScroll()
+            await model.ensure(station: station, route: route)
+        }
+        .onDisappear {
+            if let access { model.closeAccess(access) }
         }
         .sheet(item: $inspection) { context in
             PhotoInspector(station: station, model: model, route: route, initial: context.initial,
@@ -1046,24 +1227,21 @@ private struct PhotoInspector: View {
         busy = true
         notice = ""
         let target = tile
-        let endpoint = route.endpoint
-        let token = route.token
         Task {
             defer { busy = false }
             do {
                 let stat = try await station.libraryStat(route, path: target.path)
                 guard stat.size == target.bytes else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
-                let data = try await PhotoOriginal.pull(path: target.path, size: stat.size, endpoint: endpoint, token: token)
                 let folder = PhoneBrowser.receivedFolder
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var dest = folder.appendingPathComponent(target.name)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    let ext = dest.pathExtension
-                    let base = dest.deletingPathExtension().lastPathComponent
-                    dest = folder.appendingPathComponent(base + "-2" + (ext.isEmpty ? "" : "." + ext))
+                let outcome = await station.deliverFile(path: target.path, version: stat.version, size: stat.size, route: route,
+                                                         to: folder.appendingPathComponent(target.name), move: false, collision: .unique)
+                switch outcome {
+                case .saved(let url, _):
+                    notice = StationL10n.format("已保存到 {0}", url.path)
+                case .notSaved(let code):
+                    throw DeliveryFailure(code: code)
                 }
-                try data.write(to: dest, options: .withoutOverwriting)
-                notice = StationL10n.format("已保存到 {0}", dest.path)
             } catch {
                 if !Task.isCancelled { notice = StationL10n.text(error.localizedDescription) }
             }

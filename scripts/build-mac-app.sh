@@ -168,76 +168,38 @@ spawn_job "$SWIFTC" -O -swift-version 5 \
 spawn_job build_microphone_driver_test
 spawn_job build_icon
 
-spawn_job run_swift_test "$ROOT/build/.phone-station/reconnect-policy-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/Reconnect.swift" "$ROOT/app/mac/ReconnectPolicyTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/adb-command-line-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/AdbCommandLine.swift" "$ROOT/app/mac/AdbCommandLineTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/remote-relay-profile-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/RemoteRelayProfile.swift" "$ROOT/app/mac/StationRunner.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/RemoteRelayProfileTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/remote-event-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/RemoteEventSession.swift" "$ROOT/app/mac/RemoteEventSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/station-runner-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/UsageCounters.swift" \
-  "$ROOT/app/mac/StationRunnerTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/adb-device-stream-test" \
-  "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/AdbDeviceStreamTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/camera-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/UsageCounters.swift" \
-  "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/CameraSession.swift" "$ROOT/app/mac/CameraSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-sync-policy-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSyncPolicyTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/clipboard-transport-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/ClipboardSession.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardTransportTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/device-health-session-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/DeviceHealthSession.swift" \
-  "$ROOT/app/mac/DeviceHealthSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/notification-session-test" \
-  -framework UserNotifications "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
-  "$ROOT/app/mac/NotificationProtocol.swift" "$ROOT/app/mac/NotificationDelivery.swift" \
-  "$ROOT/app/mac/NotificationSession.swift" "$ROOT/app/mac/NotificationBanner.swift" "$ROOT/app/mac/NotificationSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/notification-banner-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/NotificationProtocol.swift" \
-  "$ROOT/app/mac/NotificationBanner.swift" "$ROOT/app/mac/NotificationBannerTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/install-task-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/InstallTask.swift" "$ROOT/app/mac/InstallTaskTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/command-session-test" \
-  -framework CoreServices \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationState.swift" "$ROOT/app/mac/StationRunner.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/AdbCommandLine.swift" \
-  "$ROOT/app/mac/TerminalLaunch.swift" "$ROOT/app/mac/CommandSession.swift" "$ROOT/app/mac/CommandSessionTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/ai-provider-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
-  "$ROOT/app/mac/AIProvider.swift" "$ROOT/app/mac/AppClassification.swift" "$ROOT/app/mac/AISuggestions.swift" \
-  "$ROOT/app/mac/AppGroups.swift" "$ROOT/app/mac/AIProviderTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/localization-test" \
-  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/StationLocalizationTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \
-  "$ROOT/app/mac/PairingPrompt.swift" "$ROOT/app/mac/PairingPromptTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/usage-counters-test" \
-  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/UsageCountersTest.swift"
-spawn_job run_swift_test "$ROOT/build/.phone-station/microphone-phone-test" \
-  -framework CryptoKit "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/ClipboardProtocol.swift" \
-  "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" "$ROOT/app/mac/PhoneRoster.swift" \
-  "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" "$ROOT/app/mac/MicrophonePhoneTest.swift"
-
-# Compile MicrophoneSessionTest in Wave 1 and run it alongside ConnectionStatusTest on quiet CPU.
-spawn_job "$SWIFTC" -parse-as-library -swift-version 5 "$ROOT/app/mac/StationLocalization.swift" -target "$TARGET" -sdk "$SDK" \
-  -framework AppKit -framework CoreAudio -framework CryptoKit \
-  "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/StationRunner.swift" \
-  "$ROOT/app/mac/PhoneRoster.swift" "$ROOT/app/mac/AdbDeviceStream.swift" "$ROOT/app/mac/MicrophonePhone.swift" \
-  "$ROOT/app/mac/MicrophoneAudio.swift" "$ROOT/app/mac/MicrophoneSession.swift" \
-  "$ROOT/app/mac/MicrophoneSessionTest.swift" \
-  -o "$ROOT/build/.phone-station/microphone-session-test"
+# Independent Swift tests come from lib/check.py. ConnectionStatusTest stays on the full source list above.
+typeset -a SWIFT_TEST_FRAMEWORKS=(
+  -framework AppKit -framework ImageIO -framework CoreServices -framework CoreAudio
+  -framework UserNotifications -framework Security -framework CryptoKit
+)
+typeset -a QUIET_TESTS=()
+INVENTORY="$ROOT/build/.phone-station/mac-test-inventory.txt"
+python3 "$ROOT/lib/check.py" --inventory > "$INVENTORY"
+while IFS=$'\t' read -r slug kind files_text; do
+  [[ -n $slug ]] || continue
+  out="$ROOT/build/.phone-station/${slug}-test"
+  files=(${=files_text})
+  abs=()
+  for name in "${files[@]}"; do
+    abs+=("$ROOT/app/mac/$name")
+  done
+  if [[ $kind == quiet ]]; then
+    spawn_job "$SWIFTC" -parse-as-library -swift-version 5 -target "$TARGET" -sdk "$SDK" \
+      "${SWIFT_TEST_FRAMEWORKS[@]}" "${abs[@]}" -o "$out"
+    QUIET_TESTS+=("$out")
+  else
+    spawn_job run_swift_test "$out" "${SWIFT_TEST_FRAMEWORKS[@]}" "${abs[@]}"
+  fi
+done < "$INVENTORY"
+rm -f "$INVENTORY"
 
 wait_all_jobs
 
 # Wave 2: run timing-sensitive Mac tests after heavy compilations finish.
-spawn_job "$ROOT/build/.phone-station/microphone-session-test"
+for bin in "${QUIET_TESTS[@]}"; do
+  spawn_job "$bin"
+done
 spawn_job "$CONNECTION_TEST"
 wait_all_jobs
 
@@ -285,4 +247,6 @@ rm -rf "$APP"
 mv "$STAGING" "$APP"
 python3 "$ROOT/lib/release_manifest.py" android "$ROOT/build/phone-app.apk" "$ROOT/build/.phone-station/android-manifest.json"
 python3 "$ROOT/lib/release_manifest.py" mac "$APP" "$ROOT/build/.phone-station/mac-manifest.json"
+python3 "$ROOT/lib/release_manifest.py" --verify "$ROOT/build/.phone-station/android-manifest.json" "$ROOT/build/phone-app.apk"
+python3 "$ROOT/lib/release_manifest.py" --verify "$ROOT/build/.phone-station/mac-manifest.json" "$APP"
 print -r -- "已生成 $APP"

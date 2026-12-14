@@ -180,7 +180,36 @@ enum ClipboardSessionTest {
         await remotePollingTests()
         await eventSubscriptionTests()
         await schedulerTests()
+        await routeHandover()
         print("ClipboardSessionTest passed")
+    }
+    @MainActor
+    static func routeHandover() async {
+        var endpoint = "http://127.0.0.1:18765/mcp"
+        let fake = Fake(), session = fake.session()
+        session.route = { (endpoint, "token-a") }
+        session.refresh()
+        await waitFor { session.connected }
+        fake.holdExchange = true
+        session.refresh()
+        await waitFor { fake.exchangeWait != nil }
+        let exchanges = fake.calls.filter { $0.0 == "clipboard.exchange" }.count
+        endpoint = "http://127.0.0.1:19999/mcp"
+        session.refresh()
+        precondition(fake.calls.filter { $0.0 == "clipboard.exchange" }.count == exchanges,
+                     "a route change does not send the old exchange again")
+        let body = fake.reply()
+        fake.phone = "stale-from-a"
+        fake.exchangeWait!.resume(returning: body)
+        fake.exchangeWait = nil
+        await waitFor { !session.connected }
+        precondition(fake.writes.isEmpty, "a reply from route A must not write device B")
+        precondition(session.mac.text != "stale-from-a")
+        fake.phone = "old-phone"
+        endpoint = "http://127.0.0.1:18765/mcp"
+        session.refresh()
+        await waitFor { session.connected }
+        precondition(fake.writes.isEmpty, "returning to A does not apply the abandoned exchange")
     }
     @MainActor
     static func imageTests() async {

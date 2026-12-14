@@ -173,6 +173,15 @@ class RemoteOpsTest(unittest.TestCase):
                 self.assertTrue(ops.wait_install(object(), "abc", 10)["verified"])
         self.assertEqual([call.args[1] for call in read.call_args_list], ["abc"] * 3)
 
+    def test_missing_gateway_fails_without_adb(self):
+        with patch.object(ops, "ROOT", Path("/no/such/phone-station")):
+            with self.assertRaisesRegex(ops.RemoteError, "找不到远程网关"):
+                ops.gateway_binary()
+        with patch.object(ops.subprocess, "run") as run, patch.object(ops, "ROOT", Path("/no/such/phone-station")):
+            with self.assertRaises(ops.RemoteError):
+                ops.Client()
+            run.assert_not_called()
+
     def test_unknown_device_does_not_request_adb_fallback(self):
         with patch.object(ops, "Client") as client, patch.object(ops.sys, "stderr", io.StringIO()):
             client.return_value.initialize.side_effect = ops.DeviceMismatch("unknown device")

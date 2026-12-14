@@ -221,6 +221,18 @@ enum CommandSessionTest {
         session.run(session.commands[1]); await waitFor { feedback.activity == nil }
         precondition(session.commandOutput?.text.contains("手机已停止") == true)
         precondition(session.commandOutput?.text.contains("输出不完整") == true)
+        phone.stdout = ""
+        phone.stderr = ""
+        phone.exitCode = 0
+        phone.timedOut = false
+        phone.truncated = false
+        phone.state = "completed"
+        let emptyStarts = phone.starts.count
+        session.run(session.commands[1])
+        await waitFor { feedback.activity == nil }
+        precondition(phone.starts.count == emptyStarts + 1, "an empty command is not sent again")
+        precondition(session.pendingCommand == nil)
+        precondition(session.commandOutput?.text.contains("尚未执行") != true, "empty output is a finished command")
         phone.state = "rejected"
         session.run(session.commands[1]); await waitFor { feedback.activity == nil }
         precondition(session.pendingCommand == nil && session.commandOutput?.text.contains("尚未执行") == true)

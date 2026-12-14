@@ -24,8 +24,14 @@ private final class ProbeSequence: @unchecked Sendable {
 struct ConnectionStatusTest {
     @MainActor
     static func main() async {
+        legacyGalleryFreeze()
+        await galleryReadBinding()
+        await galleryGenerationSeam()
         workstationPresentationTest()
+        operationBindingTest()
         activityReceiptsTest()
+        activityProjectionTest()
+        inboxSelectionTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
         phoneStorageToolbarTest()
@@ -239,7 +245,177 @@ struct ConnectionStatusTest {
         await findPhoneTest()
         await remoteControlsTest()
         sidebarContentSelectionTest()
+        await transferOwnershipTest()
+        do { try await rpcDeadlineTest() } catch { preconditionFailure("deadline test failed: \(error)") }
+        let cleanFolder = FileManager.default.temporaryDirectory.appendingPathComponent("clean-recovery-\(UUID().uuidString)", isDirectory: true)
+        await CleanRecoveryFixture.run(folder: cleanFolder)
+        try? FileManager.default.removeItem(at: cleanFolder)
+        let installFolder = FileManager.default.temporaryDirectory.appendingPathComponent("install-recovery-\(UUID().uuidString)", isDirectory: true)
+        await InstallRecoveryFixture.run(folder: installFolder)
+        try? FileManager.default.removeItem(at: installFolder)
         print("ConnectionStatusTest ok")
+    }
+
+    @MainActor
+    static func transferOwnershipTest() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("transfer-owner-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeFile(_ name: String) -> URL {
+            let url = root.appendingPathComponent(name)
+            try! Data("payload".utf8).write(to: url)
+            return url
+        }
+        let ownerA = OperationOwner(deviceID: "phone-a", generation: UUID())
+        let ownerB = OperationOwner(deviceID: "phone-b", generation: UUID())
+
+        final class Log {
+            var requests: [(host: String, token: String, name: String)] = []
+            var cancels = 0
+            var next = 1
+            var begins = 0
+            var ends = 0
+        }
+
+        func queue(current: OperationOwner, scope: Bool = true) -> (TransferQueue, Log) {
+            let log = Log()
+            let queue = TransferQueue()
+            var owner = current
+            queue.routeFor = { candidate in
+                guard candidate == owner else { return nil }
+                return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+            }
+            queue.beginScope = { _ in
+                log.begins += 1
+                return scope
+            }
+            queue.endScope = { _ in log.ends += 1 }
+            queue.uploader = { request, _ in
+                log.requests.append((request.url?.host ?? "", request.value(forHTTPHeaderField: "Authorization") ?? "",
+                                     request.value(forHTTPHeaderField: "Phone-Station-Name") ?? ""))
+                log.next += 1
+                return log.next
+            }
+            queue.cancelUpload = { _ in log.cancels += 1 }
+            return (queue, log)
+        }
+
+        // The caller can record the transfer ID before the upload is scheduled.
+        let (early, earlyLog) = queue(current: ownerA)
+        let earlyFile = makeFile("early.txt")
+        let earlyID = early.enqueue(name: "early.txt", file: earlyFile, total: 7, owner: ownerA, purpose: .place, destination: "/storage/emulated/0/Download/手机工位/early.txt")
+        precondition(earlyLog.requests.isEmpty && early.items.first?.state == .queued, "id is registered before scheduling")
+        var placed: [TransferQueue.Item] = []
+        early.onFinished = { placed.append($0) }
+        await early.flush()
+        precondition(earlyLog.requests.count == 1 && earlyLog.requests[0].host == "phone-a.example")
+        precondition(earlyLog.requests[0].token == "Bearer tok-phone-a" && earlyLog.requests[0].name == "early.txt")
+        let earlyTask = early.items.first?.taskID
+        early.receive(task: earlyTask ?? -1, status: 204, error: nil)
+        precondition(placed.count == 1 && placed[0].state == .done && placed[0].id == earlyID)
+        precondition(placed[0].destination == "/storage/emulated/0/Download/手机工位/early.txt")
+        precondition(earlyLog.begins == 1 && earlyLog.ends == 1, "a held scope is released once")
+        early.receive(task: earlyTask ?? -1, status: 204, error: nil)
+        precondition(placed.count == 1 && earlyLog.ends == 1, "a late success does not finish twice")
+
+        // Two phones interleaved: the other phone's file is not sent to the current endpoint.
+        let (mixed, mixedLog) = queue(current: ownerA)
+        var mixedCurrent = ownerA
+        mixed.routeFor = { candidate in
+            guard candidate == mixedCurrent else { return nil }
+            return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+        }
+        var mixedFinished: [TransferQueue.Item] = []
+        mixed.onFinished = { mixedFinished.append($0) }
+        let firstA = mixed.enqueue(name: "a.txt", file: makeFile("a.txt"), total: 7, owner: ownerA, purpose: .place)
+        let firstB = mixed.enqueue(name: "b.txt", file: makeFile("b.txt"), total: 7, owner: ownerB, purpose: .place)
+        await mixed.flush()
+        precondition(mixedLog.requests.count == 1 && mixedLog.requests[0].host == "phone-a.example" && mixedLog.requests[0].name == "a.txt")
+        precondition(mixed.items.first { $0.id == firstB }?.state == .queued)
+        precondition(!mixedLog.requests.contains { $0.host == "phone-b.example" }, "wrong device receives nothing")
+        let staleTask = mixed.items.first { $0.id == firstA }?.taskID ?? -1
+        mixedCurrent = ownerB
+        mixed.noteOwnerChanged()
+        precondition(mixed.items.first { $0.id == firstA }?.state == .failed)
+        precondition(mixed.items.first { $0.id == firstB }?.state == .sending)
+        precondition(mixedLog.requests.count == 2 && mixedLog.requests[1].host == "phone-b.example" && mixedLog.requests[1].name == "b.txt")
+        mixed.receive(task: staleTask, status: 204, error: nil)
+        precondition(mixed.items.first { $0.id == firstA }?.state == .failed, "an old callback cannot complete after the switch")
+        precondition(mixedFinished.contains { $0.id == firstA && $0.state == .failed })
+        precondition(mixedLog.requests.filter { $0.host == "phone-a.example" }.count == 1, "the old phone is not used again")
+
+        // A failed name does not block the next file, and a refused name makes no request.
+        let (serial, serialLog) = queue(current: ownerA)
+        var serialFinished: [TransferQueue.Item] = []
+        serial.onFinished = { serialFinished.append($0) }
+        _ = serial.enqueue(name: "a\"b.txt", file: makeFile("quote.txt"), total: 7, owner: ownerA, purpose: .place)
+        _ = serial.enqueue(name: "next.txt", file: makeFile("next.txt"), total: 7, owner: ownerA, purpose: .place)
+        await serial.flush()
+        precondition(serialLog.requests.count == 1 && serialLog.requests[0].name == "next.txt")
+        precondition(serialFinished.contains { $0.name == "a\"b.txt" && $0.state == .failed })
+        precondition(serial.items.first { $0.name == "next.txt" }?.state == .sending)
+
+        // Cancel, then a late callback, releases the scope once and does not place the file.
+        let (cancelled, cancelLog) = queue(current: ownerA)
+        var cancelFinished: [TransferQueue.Item] = []
+        cancelled.onFinished = { cancelFinished.append($0) }
+        let cancelID = cancelled.enqueue(name: "cancel.txt", file: makeFile("cancel.txt"), total: 7, owner: ownerA, purpose: .place)
+        await cancelled.flush()
+        let cancelTask = cancelled.items.first { $0.id == cancelID }?.taskID ?? -1
+        cancelled.cancel(cancelID)
+        precondition(cancelFinished.count == 1 && cancelFinished[0].state == .cancelled)
+        precondition(cancelLog.begins == 1 && cancelLog.ends == 1 && cancelLog.cancels == 1)
+        cancelled.receive(task: cancelTask, status: 204, error: nil)
+        precondition(cancelFinished.count == 1 && cancelLog.ends == 1 && cancelled.items[0].state == .cancelled)
+
+        // Retry keeps the same target, uses a new attempt, and ignores the old task.
+        let (again, againLog) = queue(current: ownerA)
+        var againCurrent = ownerA
+        again.routeFor = { candidate in
+            guard candidate == againCurrent else { return nil }
+            return TransferRoute(owner: candidate, endpoint: "http://\(candidate.deviceID).example", token: "tok-\(candidate.deviceID)")
+        }
+        var againFinished: [TransferQueue.Item] = []
+        again.onFinished = { againFinished.append($0) }
+        let retryID = again.enqueue(name: "retry.txt", file: makeFile("retry.txt"), total: 7, owner: ownerA, purpose: .place, destination: "/storage/emulated/0/Download/手机工位/retry.txt")
+        _ = again.enqueue(name: "after.txt", file: makeFile("after.txt"), total: 7, owner: ownerA, purpose: .place)
+        await again.flush()
+        let oldAttempt = again.items[0].attemptID
+        let oldTask = again.items[0].taskID ?? -1
+        let oldOwner = again.items[0].key.owner
+        again.receive(task: oldTask, status: 500, error: nil)
+        precondition(again.items[0].state == .failed && again.items[1].state == .sending, "the next file continues after a failure")
+        again.receive(task: again.items[1].taskID ?? -1, status: 500, error: nil)
+        again.retry(retryID)
+        await again.flush()
+        precondition(again.items[0].attemptID != oldAttempt)
+        precondition(again.items[0].key.owner == oldOwner && again.items[0].destination == "/storage/emulated/0/Download/手机工位/retry.txt")
+        precondition(againLog.requests.filter { $0.name == "retry.txt" }.count == 2)
+        precondition(againLog.requests.allSatisfy { $0.host == "phone-a.example" })
+        again.receive(task: oldTask, status: 204, error: nil)
+        precondition(again.items[0].state == .sending, "the previous attempt cannot complete the retry")
+        let newTask = again.items[0].taskID ?? -1
+        again.receive(task: newTask, status: 500, error: nil)
+        precondition(again.items[0].state == .failed && againLog.begins == againLog.ends)
+        precondition(againFinished.allSatisfy { $0.state == .failed })
+        let requestsBeforeRetarget = againLog.requests.count
+        let attemptBeforeRetarget = again.items[0].attemptID
+        againCurrent = ownerB
+        again.retry(retryID)
+        await again.flush()
+        precondition(againLog.requests.count == requestsBeforeRetarget, "retry does not send the file to the new phone")
+        precondition(again.items[0].key.owner == oldOwner && again.items[0].attemptID == attemptBeforeRetarget)
+
+        // A scope that was not granted is not released.
+        let (ungranted, ungrantedLog) = queue(current: ownerA, scope: false)
+        var ungrantedFinished: [TransferQueue.Item] = []
+        ungranted.onFinished = { ungrantedFinished.append($0) }
+        _ = ungranted.enqueue(name: "plain.txt", file: makeFile("plain.txt"), total: 7, owner: ownerA, purpose: .place)
+        await ungranted.flush()
+        let plainTask = ungranted.items[0].taskID ?? -1
+        ungranted.receive(task: plainTask, status: 204, error: nil)
+        precondition(ungrantedFinished.count == 1 && ungrantedFinished[0].state == .done)
+        precondition(ungrantedLog.begins == 1 && ungrantedLog.ends == 0)
     }
 
     static func lanCopyTest() {
@@ -315,6 +491,40 @@ struct ConnectionStatusTest {
         precondition(rows.map(\.id) == ["open", "file", "edit", "clipboard", "future"])
         precondition(rows[1].sourceKind == "ai" && rows[1].source == "Codex")
         precondition(rows[2].result == "failed" && rows[4].result == "unknown")
+    }
+
+    static func activityProjectionTest() {
+        let items: [[String: Any]] = [
+            ["id": "b", "action": "file.list", "result": "complete", "time": 5],
+            ["id": "a", "action": "file.move", "result": "complete", "time": 5],
+            ["id": "preview", "action": "storage.batch", "result": "preview", "time": 9],
+            ["id": "status", "action": "storage.batch", "result": "status", "time": 8],
+            ["id": "clean", "action": "storage.batch", "result": "partial", "time": 7],
+            ["id": "pull", "action": "file.pull", "result": "complete", "time": 6]
+        ]
+        let shown = ActivityRow.present(items)
+        precondition(shown.map(\.id) == ["clean", "pull", "a", "b"], "time descending, then id, without preview noise")
+        precondition(shown.first { $0.id == "pull" }?.actionTitle == "传输", "a finished transfer stays a transfer")
+        precondition(shown.first { $0.id == "clean" }?.actionTitle == "清理缓存")
+        precondition(shown.first { $0.id == "clean" }?.resultText == StationL10n.text("部分完成"))
+        precondition(ActivityRow.present(items, id: "missing").isEmpty, "a missing id does not select the first row")
+        precondition(ActivityRow.present(items, id: "a").map(\.id) == ["a"])
+    }
+
+    static func inboxSelectionTest() {
+        let folder = URL(fileURLWithPath: "/inbox", isDirectory: true)
+        let stay = InboxRow(id: folder.appendingPathComponent("stay.txt"), displayName: "stay.txt", modified: nil, size: 1)
+        let gone = InboxRow(id: folder.appendingPathComponent("gone.txt"), displayName: "gone.txt", modified: nil, size: 1)
+        precondition(InboxKeys.keeping([stay.id, gone.id], rows: [stay]) == [stay.id], "old selection intersects the new rows")
+        var board = InboxBoard()
+        board.rows = [stay, gone]
+        board.selected = [stay.id, gone.id]
+        board.noteRefreshFailure()
+        precondition(board.rows.map(\.id) == [stay.id, gone.id] && board.stale, "a failed refresh keeps the previous snapshot")
+        board.apply(.inaccessible(.denied))
+        precondition(board.rows.isEmpty && board.blocked?.rawValue == OperationCode.denied.rawValue)
+        let editing = InboxKeys.command(InboxChord(key: .refresh, shift: false), rows: [stay], selected: [], anchor: nil, cursor: nil, editing: true)
+        precondition(editing == nil, "text editing does not take the inbox shortcut")
     }
 
     /// Sidebar selection changes the content, and a second Escape stays on its root.
@@ -1197,6 +1407,706 @@ struct ConnectionStatusTest {
         return ToolbarMarks(titles: ordered.map(\.title), text: text,
                             sendWidth: ordered.first?.width ?? 0, sendEnabled: ordered.first?.enabled ?? true,
                             debug: notes.joined(separator: " | "))
+    }
+
+    /// G12. A fake transport drives the real photo model. Nothing here deletes a file on the phone.
+    @MainActor
+    private final class GalleryScript: GalleryTransport {
+        struct Reply {
+            var data: Data?
+            var error: Error?
+            var hang = false
+            static func data(_ data: Data) -> Reply { Reply(data: data) }
+            static func error(_ error: Error) -> Reply { Reply(error: error) }
+            static var hang: Reply { Reply(hang: true) }
+        }
+
+        var replies: [Reply] = []
+        private(set) var requests: [GalleryRequest] = []
+        private var parked: [CheckedContinuation<Data, Error>] = []
+        var parkedCount: Int { parked.count }
+
+        func send(_ request: GalleryRequest, timeout: TimeInterval) async throws -> Data {
+            precondition(timeout == 60, "gallery list timeout \(timeout)")
+            requests.append(request)
+            precondition(!replies.isEmpty, "no reply for \(Self.describe(request))")
+            let reply = replies.removeFirst()
+            if reply.hang {
+                return try await withCheckedThrowingContinuation { parked.append($0) }
+            }
+            if let error = reply.error { throw error }
+            return reply.data ?? Data()
+        }
+
+        func finishOldest(_ data: Data) {
+            precondition(!parked.isEmpty, "nothing parked")
+            parked.removeFirst().resume(returning: data)
+        }
+
+        func failOldest(_ error: Error) {
+            precondition(!parked.isEmpty, "nothing parked")
+            parked.removeFirst().resume(throwing: error)
+        }
+
+        static func describe(_ request: GalleryRequest) -> String {
+            switch request {
+            case .albums(let preference, let fresh):
+                return "albums \(preference) fresh=\(fresh)"
+            case .items(let page):
+                return "items \(page.album) \(page.position)"
+            }
+        }
+    }
+
+    /// Task 10. Device generation invalidates an in-flight gallery page. The album request is sent again.
+    @MainActor
+    private static func galleryGenerationSeam() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-seam-\(UUID().uuidString)", isDirectory: true)
+        let thumbs = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-seam-thumbs-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            ClipboardRPC.testSend = nil
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: thumbs)
+        }
+        try! FileManager.default.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        let station = Station(operationFolder: folder)
+        let endpoint = "http://127.0.0.1:18765/mcp"
+        station.mcp.testingUse(endpoint: endpoint, token: "seam-token", channel: "local", available: true)
+        station.link.testingSerial("phone-a")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: endpoint, channel: "local")
+        let route = station.workstationReadRoute
+        precondition(route.available && route.device == "phone-a" && route.endpoint == endpoint, "seam route")
+        let generation = station.operations.generation
+
+        final class Gate: @unchecked Sendable {
+            struct Call { var name: String; var album: String?; var versioned: Bool }
+            let lock = NSLock()
+            var calls: [Call] = []
+            var replies: [Data] = []
+            var entered: CheckedContinuation<Void, Never>?
+            var hanging: CheckedContinuation<Data, Error>?
+
+            func takeOrHang(name: String, album: String?, versioned: Bool) -> (Data?, CheckedContinuation<Void, Never>?) {
+                lock.lock()
+                calls.append(Call(name: name, album: album, versioned: versioned))
+                let wake = entered
+                entered = nil
+                let data = replies.isEmpty ? nil : replies.removeFirst()
+                lock.unlock()
+                return (data, wake)
+            }
+
+            func park(_ continuation: CheckedContinuation<Data, Error>) -> Data? {
+                lock.lock()
+                defer { lock.unlock() }
+                if !replies.isEmpty { return replies.removeFirst() }
+                hanging = continuation
+                return nil
+            }
+
+            func claim(_ count: Int, _ cont: CheckedContinuation<Void, Never>?) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if calls.count >= count { return true }
+                entered = cont
+                return false
+            }
+
+            func enter(name: String, album: String?, versioned: Bool) async throws -> Data {
+                let (ready, wake) = takeOrHang(name: name, album: album, versioned: versioned)
+                wake?.resume()
+                if let ready { return ready }
+                return try await withCheckedThrowingContinuation { continuation in
+                    if let ready = park(continuation) { continuation.resume(returning: ready) }
+                }
+            }
+
+            func waitUntil(_ count: Int) async {
+                while !claim(count, nil) {
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        if claim(count, cont) { cont.resume() }
+                    }
+                }
+            }
+
+            func push(_ data: Data) {
+                lock.lock()
+                let pending = hanging
+                if pending != nil { hanging = nil } else { replies.append(data) }
+                lock.unlock()
+                pending?.resume(returning: data)
+            }
+        }
+
+        let gate = Gate()
+        let summary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        let page = Data(#"{"album":"DCIM/Camera","offset":0,"count":1,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/seam.jpg","name":"seam.jpg","kind":"photo","bytes":1,"modified":5,"album":"DCIM/Camera"}]}"#.utf8)
+        gate.push(summary)
+        ClipboardRPC.testSend = { _, _, name, arguments, _ in
+            guard name == "media_albums" || name == "media_items" else { return nil }
+            return try await gate.enter(name: name, album: arguments["album"] as? String, versioned: arguments["galleryVersion"] != nil)
+        }
+        let model = PhotoLibraryModel(thumbnailDirectory: thumbs)
+        let first = Task { await model.ensure(station: station, route: route) }
+        await gate.waitUntil(2)
+        precondition(gate.calls.map(\.name) == ["media_albums", "media_items"], "opened \(gate.calls.map(\.name))")
+        precondition(gate.calls[1].album == "DCIM/Camera" && !gate.calls[1].versioned, "album token \(gate.calls)")
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: endpoint, channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: endpoint, channel: "local")
+        precondition(station.operations.generation != generation, "reconnect rotates generation")
+        precondition(station.workstationReadRoute == route, "route fields came back")
+        gate.push(page)
+        await first.value
+        precondition(model.items.isEmpty, "old generation committed the gallery page")
+        gate.push(page)
+        await model.ensure(station: station, route: route)
+        precondition(model.items.map(\.name) == ["seam.jpg"], "resumed album \(model.items.map(\.name))")
+        precondition(gate.calls.map(\.name) == ["media_albums", "media_items", "media_items"], "resent \(gate.calls.map(\.name))")
+        precondition(gate.calls[2].album == "DCIM/Camera" && !gate.calls[2].versioned, "album token changed")
+        precondition(model.failure.isEmpty, "cancellation became a gallery error")
+        print("Gallery generation seam ok")
+    }
+
+    @MainActor
+    private static func galleryReadBinding() async {
+        let station = Station()
+        let route = WorkstationReadRoute(available: true, endpoint: "http://gallery.test", token: "token-a",
+                                          device: "phone-a", channel: "local")
+        let home = "/storage/emulated/0"
+        func photo(_ folder: String, _ name: String) -> String { home + "/" + folder + "/" + name }
+        func item(_ path: String, _ album: String, _ modified: Int) -> String {
+            let name = (path as NSString).lastPathComponent
+            return #"{"path":"\#(path)","name":"\#(name)","kind":"photo","bytes":1,"modified":\#(modified),"album":"\#(album)"}"#
+        }
+        func v1Page(_ album: String, _ offset: Int, _ count: Int, _ hasMore: Bool, _ items: [String]) -> Data {
+            let more = hasMore ? "true" : "false"
+            let body = #"{"album":"\#(album)","offset":\#(offset),"count":\#(count),"hasMore":\#(more),"truncated":false,"items":[\#(items.joined(separator: ","))]}"#
+            return Data(body.utf8)
+        }
+        func tool(_ code: String, _ message: String) -> Error {
+            ClipboardRPC.Failure(message: message, code: code, layer: .tool, rawCode: code, fromTool: true)
+        }
+        func integer(_ request: GalleryRequest, _ key: String) -> Int? {
+            if let value = request.arguments[key] as? Int { return value }
+            return (request.arguments[key] as? NSNumber)?.intValue
+        }
+        func itemAlbum(_ request: GalleryRequest) -> String? {
+            if case .items(let page) = request { return page.album }
+            return nil
+        }
+        let banned = ["UNSUPPORTED_GALLERY_VERSION", "SNAPSHOT_EXPIRED", "Exception", "cursor", "snapshot", "timeout", "permission_denied"]
+        func clean(_ text: String, _ note: String) {
+            let lower = text.lowercased()
+            for word in banned {
+                precondition(!lower.contains(word.lowercased()), "\(note) contains \(word): \(text)")
+            }
+        }
+        func until(_ note: String, _ ready: () -> Bool) async {
+            for _ in 0..<80 where !ready() { await Task.yield() }
+            precondition(ready(), note)
+        }
+        func model(_ script: GalleryScript, preference: GalleryPreference = .legacy) -> PhotoLibraryModel {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-g12-\(UUID().uuidString)", isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return PhotoLibraryModel(thumbnailDirectory: directory, preference: preference, transport: script)
+        }
+
+        let offlineScript = GalleryScript()
+        let offlineModel = model(offlineScript)
+        let offline = WorkstationReadRoute(available: false, endpoint: route.endpoint, token: route.token,
+                                            device: route.device, channel: route.channel)
+        await offlineModel.ensure(station: station, route: offline)
+        precondition(offlineScript.requests.isEmpty, "unavailable route sent \(offlineScript.requests.count)")
+
+        let script = GalleryScript()
+        let library = model(script)
+        let summary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":2,"bytes":2,"path":"/storage/emulated/0/DCIM/Camera"},{"id":"Vendor/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/Vendor/Camera"},{"id":"Pictures/Screenshots","name":"截图","count":1,"bytes":1,"path":"/storage/emulated/0/Pictures/Screenshots"},{"id":"Tencent/MicroMsg","name":"微信","count":1,"bytes":1,"path":"/storage/emulated/0/Tencent/MicroMsg"},{"id":"Download/Album","name":"其他","count":1,"bytes":1,"path":"/storage/emulated/0/Download/Album"}],"truncated":false}"#.utf8)
+        script.replies = [
+            .data(summary),
+            .data(v1Page("DCIM/Camera", 0, 2, true, [item(photo("DCIM/Camera", "a.jpg"), "DCIM/Camera", 50)])),
+            .error(URLError(.timedOut)),
+        ]
+        await library.ensure(station: station, route: route)
+        precondition(script.requests.first?.arguments.isEmpty == true, "legacy summary sent \(script.requests.first?.arguments ?? [:])")
+        precondition(script.requests.compactMap(itemAlbum) == ["DCIM/Camera", "Vendor/Camera"], "opened \(script.requests.map(GalleryScript.describe))")
+        precondition(integer(script.requests[1], "offset") == 0 && integer(script.requests[1], "limit") == 36)
+        precondition((script.requests[1].arguments["includeAlbums"] as? Bool) == false)
+        precondition(script.requests[1].arguments["galleryVersion"] == nil)
+        precondition(library.items.contains { $0.name == "a.jpg" } && !library.items.contains { $0.name == "b.jpg" })
+        precondition(library.failure.contains("超时") && library.failureAction == .retryPage)
+        clean(library.failure, "timeout")
+        precondition(script.requests.compactMap(itemAlbum).filter { $0 == "Download/Album" }.isEmpty, "fourth group before scroll")
+
+        script.replies = [
+            .data(v1Page("Vendor/Camera", 0, 1, false, [item(photo("Vendor/Camera", "b.jpg"), "Vendor/Camera", 40)])),
+            .data(v1Page("Pictures/Screenshots", 0, 1, false, [item(photo("Pictures/Screenshots", "c.jpg"), "Pictures/Screenshots", 30)])),
+            .data(v1Page("Tencent/MicroMsg", 0, 1, false, [item(photo("Tencent/MicroMsg", "d.jpg"), "Tencent/MicroMsg", 20)])),
+        ]
+        await library.performFailure(station: station, route: route)
+        precondition(library.failure.isEmpty && library.failureAction == nil)
+        precondition(library.groups.map(\.id) == ["camera", "screenshots", "wechat"], "\(library.groups.map(\.id))")
+        precondition(library.groups.first { $0.id == "camera" }?.hasMore == true)
+        precondition(library.hasLaterGroups)
+        precondition(!library.userScrolled)
+        precondition(script.requests.compactMap(itemAlbum).filter { $0 == "Download/Album" }.isEmpty, "fourth group still waiting")
+        let seen = Set(library.items.map(\.name))
+        precondition(seen.isSuperset(of: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]) && !seen.contains("e.jpg"))
+
+        script.replies = [.data(v1Page("Download/Album", 0, 1, false, [item(photo("Download/Album", "e.jpg"), "Download/Album", 10)]))]
+        library.noteScrolled(station: station, route: route)
+        await until("fourth group") { library.items.contains { $0.name == "e.jpg" } }
+        script.replies = [.data(v1Page("DCIM/Camera", 1, 2, false, [item(photo("DCIM/Camera", "a2.jpg"), "DCIM/Camera", 60)]))]
+        await library.loadPage("camera", station: station, route: route)
+        precondition(script.requests.compactMap(itemAlbum) == [
+            "DCIM/Camera", "Vendor/Camera", "Vendor/Camera", "Pictures/Screenshots", "Tencent/MicroMsg", "Download/Album", "DCIM/Camera",
+        ], "order \(script.requests.map(GalleryScript.describe))")
+        precondition(integer(script.requests.last!, "offset") == 1)
+        precondition(Set(library.items.map(\.name)).isSuperset(of: ["a.jpg", "a2.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]))
+        precondition(library.groups.map(\.id) == ["camera", "screenshots", "wechat", "other:其他"], "\(library.groups.map(\.id))")
+        let held = script.requests.count
+        await library.ensure(station: station, route: route)
+        precondition(script.requests.count == held, "redraw sent another request")
+
+        let keptScript = GalleryScript()
+        let kept = model(keptScript)
+        keptScript.replies = [
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "keep.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await kept.ensure(station: station, route: route)
+        precondition(kept.items.map(\.name) == ["keep.jpg"])
+        keptScript.replies = [.error(URLError(.timedOut))]
+        await kept.reload(station: station, route: route)
+        precondition(kept.items.map(\.name) == ["keep.jpg"], "failed refresh cleared the grid")
+        precondition(kept.failure.contains("超时") && kept.failureAction == .retryPage)
+        clean(kept.failure, "kept timeout")
+        keptScript.replies = [.data(Data(#"{"albums":[{"id":"all","name":"全部","count":0,"bytes":0}],"truncated":false}"#.utf8))]
+        await kept.reload(station: station, route: route)
+        precondition(kept.items.isEmpty && kept.groups.isEmpty && kept.failure.isEmpty, "empty library did not clear")
+
+        let deniedScript = GalleryScript()
+        let denied = model(deniedScript)
+        deniedScript.replies = [
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "secret.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await denied.ensure(station: station, route: route)
+        deniedScript.replies = [.error(tool("PERMISSION_DENIED", "PERMISSION_DENIED"))]
+        await denied.reload(station: station, route: route)
+        precondition(denied.items.isEmpty && denied.groups.isEmpty, "permission left the old grid")
+        precondition(denied.failure == "没有读取照片和视频的权限。" && denied.failureAction == .permissions)
+        clean(denied.failure, "permission")
+
+        let cache = LibraryCache()
+        let phoneA = LibraryCacheKey(endpoint: route.endpoint, device: "phone-a")
+        let phoneB = LibraryCacheKey(endpoint: route.endpoint, device: "phone-b")
+        let owned = cache.photos(for: phoneA)
+        owned.items = [PhotoTile(["path": photo("DCIM/Camera", "old.jpg"), "name": "old.jpg", "modified": 1, "bytes": 1])!]
+        let other = cache.photos(for: phoneB)
+        precondition(other !== owned && other.items.isEmpty, "new phone showed the previous library")
+        precondition(cache.photos(for: phoneB) === other)
+        let sameCache = LibraryCache()
+        let stable = sameCache.photos(for: phoneA)
+        precondition(sameCache.photos(for: phoneA) === stable, "same phone created a second model")
+
+        let lateScript = GalleryScript()
+        let late = model(lateScript)
+        lateScript.replies = [.hang, .hang, .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "good.jpg"), "DCIM/Camera", 5)]))]
+        let lateSummary = Data(#"{"albums":[{"id":"Download/Album","name":"其他","count":1,"bytes":1,"path":"/storage/emulated/0/Download/Album"}],"truncated":false}"#.utf8)
+        let goodSummary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        let firstRead = Task { await late.ensure(station: station, route: route) }
+        await until("first hang") { lateScript.parkedCount == 1 }
+        let refreshed = Task { await late.reload(station: station, route: route) }
+        await until("refresh hang") { lateScript.parkedCount == 2 }
+        lateScript.finishOldest(lateSummary)
+        for _ in 0..<30 { await Task.yield() }
+        precondition(lateScript.requests.count == 2, "late summary continued \(lateScript.requests.map(GalleryScript.describe))")
+        precondition(!late.items.contains { $0.name == "late.jpg" })
+        lateScript.finishOldest(goodSummary)
+        await until("refresh page") { late.items.contains { $0.name == "good.jpg" } }
+        precondition(!late.items.contains { $0.name == "late.jpg" })
+        await firstRead.value
+        await refreshed.value
+
+        let accessScript = GalleryScript()
+        let accessModel = model(accessScript)
+        accessScript.replies = [.hang]
+        let token1 = accessModel.openAccess()
+        let visit = Task { await accessModel.ensure(station: station, route: route) }
+        await until("access hang") { accessScript.parkedCount == 1 }
+        let token2 = accessModel.openAccess()
+        accessModel.closeAccess(token1)
+        precondition(accessScript.parkedCount == 1, "old access cancelled the current read")
+        accessModel.closeAccess(token2)
+        accessScript.failOldest(CancellationError())
+        await visit.value
+        precondition(accessModel.items.isEmpty && accessScript.requests.count == 1)
+
+        let downScript = GalleryScript()
+        let down = model(downScript, preference: .preferV2)
+        downScript.replies = [
+            .error(tool("UNSUPPORTED_GALLERY_VERSION", "UNSUPPORTED_GALLERY_VERSION")),
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "down.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await down.ensure(station: station, route: route)
+        precondition(down.items.contains { $0.name == "down.jpg" })
+        let albumCalls = downScript.requests.filter { if case .albums = $0 { return true }; return false }
+        precondition(albumCalls.count == 2, "downgrade calls \(albumCalls.map(GalleryScript.describe))")
+        precondition(integer(albumCalls[0], "galleryVersion") == 2)
+        precondition(albumCalls[1].arguments["galleryVersion"] == nil)
+        clean(down.failure, "downgrade")
+
+        let rpcScript = GalleryScript()
+        let rpc = model(rpcScript, preference: .preferV2)
+        rpcScript.replies = [.error(ClipboardRPC.Failure(message: "UNSUPPORTED_GALLERY_VERSION", code: "UNSUPPORTED_GALLERY_VERSION", layer: .rpc, rawCode: "UNSUPPORTED_GALLERY_VERSION", fromTool: false))]
+        await rpc.ensure(station: station, route: route)
+        precondition(rpcScript.requests.count == 1, "json-rpc version code downgraded")
+        precondition(rpc.items.isEmpty)
+        clean(rpc.failure, "json-rpc")
+
+        let expiredScript = GalleryScript()
+        let expired = model(expiredScript)
+        let oneSummary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        expiredScript.replies = [
+            .data(oneSummary),
+            .error(tool("SNAPSHOT_EXPIRED", "SNAPSHOT_EXPIRED")),
+            .data(oneSummary),
+            .error(tool("SNAPSHOT_EXPIRED", "SNAPSHOT_EXPIRED")),
+        ]
+        await expired.ensure(station: station, route: route)
+        let expiredAlbums = expiredScript.requests.filter { if case .albums = $0 { return true }; return false }
+        precondition(expiredAlbums.count == 2 && expiredScript.requests.count == 4, "expiry \(expiredScript.requests.map(GalleryScript.describe))")
+        precondition(expired.failure == "图库已变化，请重新读取。" && expired.failureAction == .reread)
+        clean(expired.failure, "expired")
+
+        let cursorScript = GalleryScript()
+        let cursor = model(cursorScript)
+        cursorScript.replies = [
+            .data(oneSummary),
+            .error(tool("INVALID_CURSOR", "INVALID_CURSOR")),
+        ]
+        await cursor.ensure(station: station, route: route)
+        precondition(cursorScript.requests.count == 2, "invalid cursor reopened \(cursorScript.requests.map(GalleryScript.describe))")
+        precondition(cursor.failure == "读取位置无效，请重新读取。" && cursor.failureAction == .reread)
+        clean(cursor.failure, "cursor")
+
+        let brokenScript = GalleryScript()
+        let broken = model(brokenScript)
+        brokenScript.replies = [
+            .data(oneSummary),
+            .data(Data(#"{"album":"DCIM/Camera","count":1,"hasMore":false,"truncated":false,"items":[]}"#.utf8)),
+        ]
+        await broken.ensure(station: station, route: route)
+        precondition(broken.items.isEmpty && broken.failure == "读取照片和视频没有完成。")
+        clean(broken.failure, "malformed")
+        precondition(brokenScript.requests.count == 2)
+
+        let duplicateScript = GalleryScript()
+        let duplicate = model(duplicateScript, preference: .preferV2)
+        let snap = "0123456789abcdef0123456789abcdef"
+        duplicateScript.replies = [
+            .data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":2},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":2,"path":"/storage/emulated/0/DCIM/Camera"}]}"#.utf8)),
+            .data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","album":"dir/DCIM/Camera","start":0,"count":2,"hasMore":true,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1,"modified":1700000000000,"album":"dir/DCIM/Camera"}],"nextCursor":"\#(snap).1.1"}"#.utf8)),
+        ]
+        await duplicate.ensure(station: station, route: route)
+        precondition(duplicate.items.map(\.name) == ["a.jpg"])
+        duplicateScript.replies = [.data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","album":"dir/DCIM/Camera","start":1,"count":2,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1,"modified":1700000000000,"album":"dir/DCIM/Camera"}],"nextCursor":null}"#.utf8))]
+        duplicate.noteScrolled(station: station, route: route)
+        await duplicate.loadPage("camera", station: station, route: route)
+        precondition(duplicate.items.map(\.name) == ["a.jpg"] && !duplicate.partial, "duplicate page committed")
+        precondition(duplicate.failure == "读取照片和视频没有完成。" && duplicate.failureAction == .reread)
+        clean(duplicate.failure, "duplicate")
+
+        let legacyScript = GalleryScript()
+        let legacy = model(legacyScript)
+        legacyScript.replies = [
+            .data(Data(#"{"albums":[{"id":"","name":"全部","count":2,"bytes":2}],"truncated":false}"#.utf8)),
+            .data(v1Page("", 0, 2, true, [
+                item(photo("DCIM/Camera", "a.jpg"), "DCIM/Camera", 8),
+                item(photo("Pictures/Screenshots", "s.jpg"), "Pictures/Screenshots", 7),
+            ])),
+        ]
+        await legacy.ensure(station: station, route: route)
+        precondition(legacy.groups.map(\.id) == ["camera", "screenshots"], "\(legacy.groups.map(\.id))")
+        precondition(legacy.groups.allSatisfy { !$0.hasMore } && legacy.hasLaterGroups, "legacy tail")
+        precondition(legacyScript.requests.compactMap(itemAlbum) == [""])
+        legacyScript.replies = [.data(v1Page("", 2, 2, false, []))]
+        legacy.noteScrolled(station: station, route: route)
+        await until("legacy tail") { legacyScript.requests.compactMap(itemAlbum).count == 2 }
+        precondition(legacyScript.requests.compactMap(itemAlbum) == ["", ""])
+        precondition(integer(legacyScript.requests.last!, "offset") == 2)
+        precondition(legacy.groups.map(\.id) == ["camera", "screenshots"])
+        precondition(!legacy.hasLaterGroups)
+        precondition(!legacyScript.requests.contains { itemAlbum($0) == "DCIM/Camera" })
+
+        func echoVirtual(_ preference: GalleryPreference) async {
+            let script = GalleryScript()
+            let library = model(script, preference: preference)
+            let summary = Data(#"{"albums":[{"id":".","name":"手机存储","count":2,"bytes":2},{"id":"./all","name":"全部照片","count":1,"bytes":1,"path":"/storage/emulated/0/all"}],"truncated":false}"#.utf8)
+            script.replies = [
+                .data(summary),
+                .data(v1Page(".", 0, 2, false, [
+                    item("/storage/emulated/0/root.jpg", ".", 5),
+                    item("/storage/emulated/0/also.jpg", ".", 4),
+                ])),
+                .data(v1Page("./all", 0, 1, false, [item("/storage/emulated/0/all/x.jpg", "./all", 3)])),
+            ]
+            await library.ensure(station: station, route: route)
+            let sent = script.requests.compactMap(itemAlbum)
+            precondition(sent == [".", "./all"], "virtual ids \(preference) \(script.requests.map(GalleryScript.describe))")
+            precondition(!sent.contains("dir/") && !sent.contains("dir/all") && !sent.contains("dir/all"))
+            for request in script.requests {
+                if case .items = request {
+                    precondition(request.arguments["galleryVersion"] == nil, "virtual page sent a version")
+                }
+            }
+            if preference == .legacy {
+                precondition(script.requests.first?.arguments.isEmpty == true, "legacy summary adds fields")
+            } else {
+                precondition(integer(script.requests[0], "galleryVersion") == 2, "preferV2 summary")
+                precondition(script.requests.dropFirst().allSatisfy { $0.arguments["galleryVersion"] == nil }, "a v1 summary stays on v1")
+            }
+            let names = Set(library.items.map(\.name))
+            precondition(names.isSuperset(of: ["root.jpg", "also.jpg", "x.jpg"]), "virtual rows \(names)")
+        }
+        await echoVirtual(.legacy)
+        await echoVirtual(.preferV2)
+
+        let catalogURL = URL(fileURLWithPath: "app/i18n/en.json")
+        let catalog = try! JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as! [String: String]
+        for key in ["重试本页", "重新读取", "查看连接与权限", "没有读取照片和视频的权限。", "图库已变化，请重新读取。", "读取位置无效，请重新读取。", "图库正忙，请稍后再试。", "读取照片和视频没有完成。", "系统图库暂时读不出来。", "读取超时，可以再试。", "读取超时，已保留刚才的照片和视频。"] {
+            let english = catalog[key] ?? ""
+            precondition(!english.isEmpty, "missing english \(key)")
+            clean(english, key)
+            clean(key, key)
+        }
+        print("Gallery read binding ok")
+    }
+
+    /// G01. Old JSON is not V2. The 73-versus-36 function is the isolated host algorithm.
+    /// galleryReadBinding checks the live model. This freeze keeps the old payloads and the known page cut.
+    /// That is not a live window run.
+    private static func legacyGalleryFreeze() {
+        let summary = #"{"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#
+        let page = #"{"album":"DCIM/Camera","items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"},{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"DCIM/Camera","duration":7500}],"count":2,"offset":0,"hasMore":false,"truncated":false}"#
+        let sampleSummary = #"{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}]}"#
+        let samplePage = #"{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","start":0,"count":2,"hasMore":true,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"dir/DCIM/Camera","duration":7500}],"nextCursor":"0123456789abcdef0123456789abcdef.1.1"}"#
+        let v1Page = #"{"album":"DCIM/Camera","offset":1,"count":2,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"}]}"#
+        precondition(Data(summary.utf8).count == 183 && Data(page.utf8).count == 382, "old payload bytes")
+        let summaryObject = try! JSONSerialization.jsonObject(with: Data(summary.utf8)) as! [String: Any]
+        let pageObject = try! JSONSerialization.jsonObject(with: Data(page.utf8)) as! [String: Any]
+        precondition(!legacyGalleryV2(summaryObject) && !legacyGalleryV2(pageObject) && !legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(v1Page.utf8)) as! [String: Any]), "old payloads are not v2")
+        precondition(legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(sampleSummary.utf8)) as! [String: Any]), "sample summary is v2")
+        precondition(legacyGalleryV2(try! JSONSerialization.jsonObject(with: Data(samplePage.utf8)) as! [String: Any]), "sample page is v2")
+        precondition(summaryObject["galleryVersion"] == nil && summaryObject["snapshot"] == nil, "old summary has no new fields")
+        precondition(pageObject["galleryVersion"] == nil && pageObject["snapshot"] == nil && pageObject["nextCursor"] == nil && pageObject["start"] == nil, "old page has no new fields")
+        let albums = summaryObject["albums"] as! [[String: Any]]
+        precondition(albums.map { $0["id"] as! String } == ["all", "DCIM/Camera"], "album order")
+        precondition((albums[0]["count"] as! NSNumber).intValue == 2 && albums[0]["bytes"] is NSNumber && albums[0]["name"] is String, "album types")
+        precondition((summaryObject["truncated"] as! NSNumber).boolValue == false, "truncated type")
+        let refs = legacyAlbums(summaryObject)!
+        let plans = PhotoGroups.plan(refs)
+        precondition(plans.count == 1 && plans[0].id == "camera" && plans[0].title == "相机" && plans[0].count == 2, "old camera group \(plans)")
+        let rows = pageObject["items"] as! [[String: Any]]
+        let tiles = rows.compactMap { PhotoTile($0) }
+        precondition(tiles.map(\.name) == ["a.jpg", "b.mp4"], "old path order \(tiles.map(\.name))")
+        precondition(tiles[0].kind == "photo" && tiles[1].kind == "video" && tiles[1].duration == 7500 && tiles[0].bytes == 1048, "old item fields")
+        precondition((pageObject["offset"] as! NSNumber).intValue == 0 && (pageObject["hasMore"] as! NSNumber).boolValue == false, "old page position")
+        let envelope = #"{"content":[{"type":"text","text":"{\"error\":\"没有这个文件\"}"}],"isError":true}"#
+        let plain = #"{"content":[{"type":"text","text":"没有这个方法"}],"isError":true}"#
+        precondition(Data(envelope.utf8).count == 88 && Data(plain.utf8).count == 72, "error envelope bytes")
+        let structured = ClipboardRPC.failure(fromToolText: #"{"error":"没有这个文件"}"#)
+        precondition(structured.message == "没有这个文件" && structured.fromTool && structured.layer == .tool, "structured error")
+        let plainFailure = ClipboardRPC.failure(fromToolText: "没有这个方法")
+        precondition(plainFailure.message == "没有这个方法" && plainFailure.code == nil, "plain error stays text")
+        precondition(legacyAlbums(["error": "系统图库暂时读不出来。"]) == nil, "no source does not invent an empty library")
+        precondition(legacyAlbums([:]) == nil, "missing albums is not an empty library")
+
+        let kept = legacyTakeThenFilter(excludedAt: 36)
+        precondition(kept.numbers == [Int]((39...74).reversed()) && !kept.hasMore, "old algorithm keeps the first 36 \(kept.numbers)")
+        let filtered = legacyFilterThenTake(start: 0, limit: 73)
+        precondition(filtered.count == 73 && filtered[0] == 74 && filtered[35] == 39 && filtered[36] == 37 && filtered[72] == 1, "73 valid rows")
+        precondition(legacyFilterThenTake(start: 0, limit: 36).count == 36 && legacyHasMore(start: 0, limit: 36), "filtered first page continues")
+        precondition(legacyFilterThenTake(start: 36, limit: 36) == [Int]((2...37).reversed()) && legacyHasMore(start: 36, limit: 36), "filtered second page")
+        precondition(legacyFilterThenTake(start: 72, limit: 36) == [1] && !legacyHasMore(start: 72, limit: 36), "filtered last page")
+        let movedFirst = legacyTakeThenFilter(excludedAt: 0)
+        let movedLast = legacyTakeThenFilter(excludedAt: 73)
+        precondition(movedFirst.numbers.count == 36 && !movedFirst.hasMore, "invalid first row stops the old window")
+        precondition(movedLast.numbers.first == 74 && movedLast.hasMore, "invalid last row leaves a full probe")
+
+        let first = tiles
+        let second = ClipboardRPC.failure(fromToolText: #"{"error":"系统图库暂时读不出来。"}"#)
+        precondition(first.count == 2 && second.message.contains("系统图库"), "second group failure leaves the first page")
+        let renewed = pageObject
+        precondition(renewed["snapshot"] == nil && (renewed["offset"] as! NSNumber).intValue == 0, "old renewal repeats offset and has no snapshot")
+        print("Legacy gallery freeze ok")
+    }
+
+    private static func legacyGalleryV2(_ payload: [String: Any]) -> Bool {
+        guard let version = payload["galleryVersion"] as? NSNumber, version.intValue == 2, !CFNumberIsFloatType(version),
+              let snapshot = payload["snapshot"] as? String else { return false }
+        return snapshot.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil
+    }
+
+    private static func legacyAlbums(_ page: [String: Any]) -> [PhotoAlbumRef]? {
+        guard let raw = page["albums"] as? [[String: Any]] else { return nil }
+        return raw.compactMap { row in
+            guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
+            return PhotoAlbumRef(id: id, name: name, count: (row["count"] as? NSNumber)?.intValue ?? 0)
+        }
+    }
+
+    private static func legacyFilterThenTake(start: Int, limit: Int) -> [Int] {
+        let valid = Array((1...74).reversed().filter { $0 != 38 })
+        guard start < valid.count else { return [] }
+        return Array(valid[start..<min(valid.count, start + limit)])
+    }
+
+    private static func legacyHasMore(start: Int, limit: Int) -> Bool {
+        start + legacyFilterThenTake(start: start, limit: limit).count < 73
+    }
+
+    private static func legacyTakeThenFilter(excludedAt: Int) -> (numbers: [Int], hasMore: Bool) {
+        let valid = legacyFilterThenTake(start: 0, limit: 73)
+        var raw: [Int?] = []
+        var cursor = 0
+        for index in 0...valid.count {
+            if index == excludedAt {
+                raw.append(nil)
+            } else {
+                raw.append(valid[cursor])
+                cursor += 1
+            }
+        }
+        var page: [Int] = []
+        var hasMore = false
+        for number in raw.prefix(37) {
+            guard let number else { continue }
+            if page.count == 36 {
+                hasMore = true
+                break
+            }
+            page.append(number)
+        }
+        return (page, hasMore)
+    }
+
+    @MainActor
+    private static func operationBindingTest() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("station-operations-\(UUID().uuidString)", isDirectory: true)
+        let station = Station(operationFolder: folder)
+        let initial = station.operations.generation
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        let first = station.operations.currentOwner!
+        precondition(first.deviceID == "phone-a" && first.generation != initial)
+        station.applyOperationSignal(deviceID: "phone-b", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner?.deviceID == "phone-a")
+        precondition(station.operations.currentOwner?.generation != first.generation, "A→B→A invalidates the first generation")
+        let stale = OperationTicket(key: OperationKey(owner: first, taskID: UUID()),
+                                    deadline: ContinuousClock().now.advanced(by: .seconds(30)))
+        var sends = 0
+        if station.operations.authorizeSend(stale) { sends += 1 }
+        precondition(sends == 0, "fake network does not send for the old generation")
+        var updates = 0
+        if station.operations.currentOwner == stale.key.owner { updates += 1 }
+        precondition(updates == 0, "an old callback does not update the current device")
+        let live = station.operations.generation
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.generation != live, "the same address reconnects under a new generation")
+        let resumedOwner = station.operations.currentOwner!
+        let openTicket = OperationTicket(key: OperationKey(owner: resumedOwner, taskID: UUID()),
+                                         deadline: ContinuousClock().now.advanced(by: .seconds(30)))
+        station.applyOperationSignal(deviceID: "phone-a", connected: true, paused: true, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner == nil, "a paused phone accepts no mutation")
+        precondition(!station.operations.authorizeSend(openTicket), "pausing sends the open ticket 0 times")
+        station.applyOperationSignal(deviceID: nil, connected: false, paused: false, endpoint: "http://127.0.0.1:18765", channel: "local")
+        precondition(station.operations.currentOwner == nil)
+        precondition(station.operations.confirmMessage == "请先确认目标手机")
+        precondition(station.operations.allowsLocalBrowsing)
+        station.requestTargetConfirmation()
+        precondition(station.settingsOpen && station.settingsPage == .connection, "missing identity opens the confirmation page")
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    @MainActor
+    static func rpcDeadlineTest() async throws {
+        let queue = StationRPCQueue()
+        final class Gate: @unchecked Sendable {
+            var release: CheckedContinuation<Data, Error>?
+            var sent = 0
+        }
+        let gate = Gate()
+        let holder = Task {
+            try await queue.run(priority: 0) {
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                    gate.release = cont
+                }
+            }
+        }
+        var spins = 0
+        while gate.release == nil {
+            await Task.yield()
+            spins += 1
+            precondition(spins < 10_000, "holder did not start")
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let expired = Task {
+            try await queue.run(priority: 0, deadline: clock.now.advanced(by: .milliseconds(30))) {
+                gate.sent += 1
+                return Data()
+            }
+        }
+        do {
+            _ = try await expired.value
+            preconditionFailure("deadline returned success")
+        } catch {
+            precondition(error.localizedDescription == ClipboardRPC.notSentMessage, "deadline error lost: \(error.localizedDescription)")
+        }
+        precondition(clock.now - started < .milliseconds(800), "deadline waited for the holder")
+        precondition(gate.sent == 0, "expired request was sent")
+        let cancelled = Task {
+            try await queue.run(priority: 1) {
+                gate.sent += 1
+                return Data()
+            }
+        }
+        spins = 0
+        while await queue.waitingCount != 1 {
+            await Task.yield()
+            spins += 1
+            precondition(spins < 10_000, "cancel target was not queued")
+        }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            preconditionFailure("cancel must throw")
+        } catch is CancellationError {
+        } catch { preconditionFailure("cancel resumed as \(error)") }
+        let waiting = await queue.waitingCount
+        precondition(gate.sent == 0 && waiting == 0, "cancelled request stayed queued or ran")
+        let followed = Task {
+            try await queue.run(priority: 0, deadline: clock.now.advanced(by: .seconds(2))) {
+                gate.sent += 1
+                return Data("ok".utf8)
+            }
+        }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        precondition(gate.sent == 0, "next request started before release")
+        gate.release?.resume(returning: Data())
+        _ = try await holder.value
+        let body = try await followed.value
+        precondition(body == Data("ok".utf8) && gate.sent == 1, "remaining budget did not run after release")
+        do {
+            _ = try await ClipboardRPC.callDetached(endpoint: "http://127.0.0.1/mcp", token: "fixture",
+                                                     name: "station_test_detached", arguments: [:], timeout: 0)
+            preconditionFailure("detached request without budget was sent")
+        } catch {
+            precondition(error.localizedDescription == ClipboardRPC.notSentMessage, "detached budget error lost: \(error.localizedDescription)")
+        }
     }
 
     private static func enclosingButton(_ view: NSView) -> NSButton? {

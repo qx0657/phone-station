@@ -228,6 +228,48 @@ func TestRelay6LoopbackRefusesOtherAddresses(t *testing.T) {
 	}
 }
 
+func TestRelay6RestartKeepsEnrollment(t *testing.T) {
+	dir := t.TempDir()
+	loop, err := ServeLoopback(dir, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := loop.Server.IssueEnroll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hex.DecodeString(code)
+	if err != nil || len(raw) != 16 {
+		t.Fatal("code")
+	}
+	mac := newIdentity(t)
+	session, err := link.DialRelayEnroll(loop.Addr, loop.Pin, linkIdentity(mac), raw, "办公室", "main")
+	if err != nil || !session.Ready() {
+		t.Fatal(err)
+	}
+	session.Close()
+	if err := loop.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := ServeLoopback(dir, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	host, _, err := net.SplitHostPort(again.Addr)
+	if err != nil || host != "127.0.0.1" {
+		t.Fatal(again.Addr)
+	}
+	opened, err := link.DialRelay(again.Addr, again.Pin, linkIdentity(mac), "main", "test")
+	if err != nil || !opened.Ready() {
+		t.Fatal(err)
+	}
+	opened.Close()
+	if _, err := link.DialRelayEnroll(again.Addr, again.Pin, linkIdentity(newIdentity(t)), raw, "办公室", "main"); err == nil || err.Error() != "rejected" {
+		t.Fatal(err)
+	}
+}
+
 func TestRelay6Call(t *testing.T) {
 	loop, err := ServeLoopback(t.TempDir(), "127.0.0.1:0")
 	if err != nil {

@@ -371,6 +371,9 @@ final class LinkSession: ObservableObject {
         }
     }
 
+    /// Tests choose the device on the read route without starting adb.
+    func testingSerial(_ value: String?) { serial = value }
+
     func connect() {
         guard feedback.activity == nil else { return }
         connectGeneration += 1

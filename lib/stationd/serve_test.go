@@ -80,6 +80,51 @@ func TestServeFakeAdbAndPlist(t *testing.T) {
 	}
 }
 
+func TestServeStopDoesNotReplay(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go serveFakeAdb(t, ln, 3)
+	dir, err := os.MkdirTemp("/tmp", "stationd-stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		errc <- (Server{Socket: socket, Adb: ln.Addr().String()}).Serve(ctx)
+	}()
+	if devices := waitDevices(t, socket); !devices.OK {
+		t.Fatal(devices)
+	}
+	shell, err := Ask(context.Background(), socket, Request{Op: "shell", Serial: "emulator-5554", Command: "echo ok"})
+	if err != nil || !shell.OK || shell.Stdout != "ok" {
+		t.Fatal(shell, err)
+	}
+	cancel()
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve")
+	}
+	askCtx, cancelAsk := context.WithTimeout(context.Background(), time.Second)
+	defer cancelAsk()
+	late, err := Ask(askCtx, socket, Request{Op: "shell", Serial: "emulator-5554", Command: "echo ok"})
+	if err == nil {
+		t.Fatalf("stopped server answered %#v", late)
+	}
+	if late.Stdout == "ok" {
+		t.Fatal("stopped server replayed stdout")
+	}
+}
+
 func TestServeRejectsPeer(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "stationd")
 	if err != nil {

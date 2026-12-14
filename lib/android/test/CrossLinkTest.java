@@ -49,9 +49,13 @@ final class CrossLinkTest {
                 throw new AssertionError("listen");
             }
             int colon = lines[0].lastIndexOf(':');
+            String host = lines[0].substring(0, colon);
+            if (!"127.0.0.1".equals(host)) {
+                throw new AssertionError("listen");
+            }
             int port = Integer.parseInt(lines[0].substring(colon + 1));
             byte[] pin = unhex(lines[1].trim());
-            cross("127.0.0.1", port, pin, root, phoneKey, macKey);
+            cross(host, port, pin, root, phoneKey, macKey);
             Files.writeString(relayDir.resolve("done"), "ok\n");
             if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
                 drain.join(1000);
@@ -105,6 +109,7 @@ final class CrossLinkTest {
                     local.close();
                 }
                 expect(remoteMac.query(LOCAL_OP), "complete", "saved", 1, runs);
+                expect(remoteMac.query("abcdef0123456789abcdef0123456789"), "not_found", null, 1, runs);
 
                 Held again = hold(phone, macKey, phoneKey);
                 try {

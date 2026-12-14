@@ -21,6 +21,14 @@ class CheckScopeTest(unittest.TestCase):
         self.assertEqual(check.scopes_for_paths(["app/i18n/en.json"]), {"python", "java", "mac"})
         self.assertEqual(check.scopes_for_paths(["scripts/mcp.sh"]), {"docs", "python"})
         self.assertEqual(check.scopes_for_paths(["scripts/build-mac-app.sh"]), {"docs", "python", "mac"})
+        self.assertEqual(
+            check.scopes_for_paths(["lib/android/testdata/operation-contract.json"]),
+            {"python", "java", "go", "mac"},
+        )
+        self.assertEqual(
+            check.scopes_for_paths(["lib/test_operation_contract.py"]),
+            {"python", "java", "go", "mac"},
+        )
         self.assertEqual(check.scopes_for_paths(["lib/check.py"]), set(check.ALL_SCOPES))
         self.assertEqual(check.scopes_for_paths(["unknown-root-file.txt"]), set(check.ALL_SCOPES))
 
@@ -43,6 +51,18 @@ class CheckScopeTest(unittest.TestCase):
         with patch.object(check.subprocess, "run", return_value=fake):
             paths = check.git_changed_paths()
         self.assertEqual(paths, ["docs/validation.md", "app/mac/New.swift", "app/mac/Old.swift", "lib/测试.py"])
+
+    def test_mac_inventory_is_stable_and_keeps_the_full_source_test_separate(self):
+        first = check.mac_test_inventory()
+        second = check.mac_test_inventory()
+        self.assertEqual(first, second)
+        names = [row["test"] for row in first]
+        self.assertEqual(names, [name + "Test.swift" for name in check.MAC_TESTS])
+        self.assertNotIn("ConnectionStatusTest.swift", names)
+        present = set(names) | {"ConnectionStatusTest.swift"}
+        check.require_mac_inventory(first, present)
+        with self.assertRaises(ValueError):
+            check.require_mac_inventory(first[:-1], present)
 
 
 if __name__ == "__main__":

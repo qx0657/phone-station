@@ -129,6 +129,8 @@ public final class MainActivity extends StationActivity {
                 view -> startActivity(new Intent(this, NotificationActivity.class)));
         desk.bindHome(overview, collaboration);
         ui.enableTabs(new String[] {"首页", "能力", "活动"}, desk::show);
+        if (saved != null) { desk.restore(saved); }
+        releaseOnDestroy(desk::close);
 
         render();
         openRequestedPage();
@@ -189,6 +191,10 @@ public final class MainActivity extends StationActivity {
     @Override protected void onPause() {
         active = false; StationConnectionEvents.remove(connectionChanged);
         super.onPause();
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if (desk != null) { desk.save(state); }
+        super.onSaveInstanceState(state);
     }
     @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 
