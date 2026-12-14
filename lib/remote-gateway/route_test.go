@@ -279,5 +279,8 @@ func shareGET(t *testing.T, g *gateway, path string) []byte {
 	if response.Code != http.StatusOK {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
+	if response.Header().Get("Content-Type") != "application/octet-stream" || response.Header().Get("Content-Length") != strconv.Itoa(response.Body.Len()) {
+		t.Fatalf("headers %v", response.Header())
+	}
 	return response.Body.Bytes()
 }

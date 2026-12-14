@@ -298,6 +298,17 @@ func TestBusyLocalLinkProbeDoesNotChangeHealth(t *testing.T) {
 	}
 }
 
+func TestToolCallDoesNotUseShareHTTPStatus(t *testing.T) {
+	g := testGateway("", nil)
+	g.linkCall = func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", []byte(`{"size":1}`), nil
+	}
+	body, status := g.oneLink(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"station_file_stat","arguments":{"path":"/storage/emulated/0/DCIM/a.jpg"}}}`))
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"jsonrpc"`)) {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
 func TestLocalLinkProbeAllowsSlowReplyAndStillDetectsTimeout(t *testing.T) {
 	g := testGateway("", nil)
 	g.linkLocal = true

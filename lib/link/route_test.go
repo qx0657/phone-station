@@ -1,6 +1,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -98,6 +99,30 @@ func TestFetchFileDoesNotWalkAfterDenied(t *testing.T) {
 	})
 	if !errors.Is(err, ErrFileDenied) || route != FileDirect || next != 0 {
 		t.Fatalf("route %s err %v next %d", route, err, next)
+	}
+}
+
+func TestFetchOriginalRefusesTheByteAdapterOverEightMiB(t *testing.T) {
+	relayed := false
+	body, via, err := FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return bytes.Repeat([]byte{1}, legacyByteLimit+1), nil
+		},
+		Relay: func(context.Context) ([]byte, error) {
+			relayed = true
+			return []byte("no"), nil
+		},
+	})
+	if body != nil || via != "peer" || !errors.Is(err, ErrFileLimit) || relayed {
+		t.Fatalf("over %s %v relayed %v len %d", via, err, relayed, len(body))
+	}
+	body, via, err = FetchOriginal(context.Background(), OriginalPlan{
+		Dial: func(context.Context) ([]byte, error) {
+			return []byte("ok"), nil
+		},
+	})
+	if err != nil || via != "peer" || string(body) != "ok" {
+		t.Fatalf("small %s %q %v", via, body, err)
 	}
 }
 

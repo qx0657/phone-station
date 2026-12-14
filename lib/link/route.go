@@ -34,7 +34,8 @@ type OriginalPlan struct {
 	Listen func(string) error
 }
 
-// FetchOriginal tries an outbound peer dial, then the existing relay.
+// FetchOriginal is the legacy byte adapter. A body above legacyByteLimit is
+// refused instead of returned. Production downloads use FetchFile.
 // A Listen hook is rejected so this path cannot bind a public address.
 func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, error) {
 	if plan.Listen != nil {
@@ -42,7 +43,7 @@ func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, erro
 	}
 	if plan.Dial != nil {
 		if body, err := plan.Dial(ctx); err == nil {
-			return body, "peer", nil
+			return limitLegacyBody(body, "peer")
 		}
 	}
 	if plan.Relay == nil {
@@ -52,7 +53,14 @@ func FetchOriginal(ctx context.Context, plan OriginalPlan) ([]byte, string, erro
 	if err != nil {
 		return nil, "relay", err
 	}
-	return body, "relay", nil
+	return limitLegacyBody(body, "relay")
+}
+
+func limitLegacyBody(body []byte, via string) ([]byte, string, error) {
+	if int64(len(body)) > legacyByteLimit {
+		return nil, via, ErrFileLimit
+	}
+	return body, via, nil
 }
 
 // DialPeer opens an outbound connection. It never listens.

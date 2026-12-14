@@ -108,6 +108,13 @@ func (g *gateway) oneCaller(ctx context.Context, body []byte, call func(context.
 	return completeCall(ctx, request.ID, linkOperation(request.Method, request.Params), method, params, call)
 }
 
+const (
+	maxInFlightDownloads = 2
+	shareCopyBytes       = 256 << 10
+)
+
+var errDownloadBusy = errors.New("download busy")
+
 func (g *gateway) shareDownload(w http.ResponseWriter, r *http.Request, value config) {
 	if !authorized(r, value.GatewayToken) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -118,15 +125,58 @@ func (g *gateway) shareDownload(w http.ResponseWriter, r *http.Request, value co
 		http.Error(w, "share", http.StatusBadRequest)
 		return
 	}
-	body, err := g.originalBytes(r.Context(), phonePath)
+	if err := g.beginDownload(); err != nil {
+		http.Error(w, "share", shareFailureStatus(err))
+		return
+	}
+	defer g.endDownload()
+	file, err := g.originalFile(r.Context(), phonePath)
 	if err != nil {
-		http.Error(w, "share", http.StatusBadGateway)
+		http.Error(w, "share", shareFailureStatus(err))
+		return
+	}
+	defer file.Close()
+	if err := r.Context().Err(); err != nil {
+		http.Error(w, "share", http.StatusGatewayTimeout)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", file.Size()))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = io.CopyBuffer(w, file, make([]byte, shareCopyBytes))
+}
+
+func (g *gateway) beginDownload() error {
+	g.downloadMu.Lock()
+	defer g.downloadMu.Unlock()
+	if g.downloads >= maxInFlightDownloads {
+		return errDownloadBusy
+	}
+	g.downloads++
+	return nil
+}
+
+func (g *gateway) endDownload() {
+	g.downloadMu.Lock()
+	defer g.downloadMu.Unlock()
+	if g.downloads > 0 {
+		g.downloads--
+	}
+}
+
+func shareFailureStatus(err error) int {
+	switch {
+	case errors.Is(err, errDownloadBusy):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, link.ErrFileLimit):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, link.ErrFileSpace):
+		return http.StatusInsufficientStorage
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return http.StatusGatewayTimeout
+	default:
+		return http.StatusBadGateway
+	}
 }
 
 // decodeSharePath accepts the ASCII percent-encoding the Mac sends. URLSession
@@ -143,84 +193,130 @@ func decodeSharePath(header string) (string, error) {
 	return decoded, nil
 }
 
-// originalBytes prefers the LAN direct share stream. A direct failure falls
-// through to the peer dial and then the relay, because a stale direct session
-// would otherwise hide a phone that is still reachable. A direct success does
-// not open the relay.
-func (g *gateway) originalBytes(ctx context.Context, phonePath string) ([]byte, error) {
-	if body, ok := g.pullDirect(ctx, phonePath); ok {
-		return body, nil
+// originalFile walks direct, then peer, then relay. A stale direct session
+// falls through only on a recoverable connection error. A direct success does
+// not open the relay. The caller owns the returned file.
+func (g *gateway) originalFile(ctx context.Context, phonePath string) (link.OriginalFile, error) {
+	plan := link.FilePlan{Peer: g.fetchPeer, Relay: g.fetchRelay}
+	if g.directOnline() {
+		plan.Direct = g.fetchDirect
 	}
-	body, _, err := link.FetchOriginal(ctx, link.OriginalPlan{
-		Dial: func(ctx context.Context) ([]byte, error) {
-			if g.peerDial != nil {
-				return g.peerDial(ctx, phonePath)
-			}
-			return g.pullPeer(ctx, phonePath)
-		},
-		Relay: func(ctx context.Context) ([]byte, error) {
-			if g.relayShare != nil {
-				return g.relayShare(ctx, phonePath)
-			}
-			session := g.shareSession()
-			if session == nil {
-				return nil, errors.New("relay")
-			}
-			return session.Pull(ctx, phonePath)
-		},
-	})
-	return body, err
+	file, _, err := link.FetchFile(ctx, phonePath, plan)
+	return file, err
 }
 
-// pullDirect returns the LAN body only when that attempt succeeded. An error or
-// a missing session returns ok=false so originalBytes can use the other paths.
-func (g *gateway) pullDirect(ctx context.Context, phonePath string) ([]byte, bool) {
-	if !g.directOnline() {
-		return nil, false
-	}
+func (g *gateway) fetchDirect(ctx context.Context, phonePath string) (link.OriginalFile, error) {
 	if g.directShare != nil {
 		body, err := g.directShare(ctx, phonePath)
 		if err != nil {
-			return nil, false
+			return nil, g.routeError(ctx, err, false)
 		}
-		return body, true
+		return memoryOriginal(body), nil
 	}
 	g.directMu.Lock()
 	session := g.directSession
 	g.directMu.Unlock()
 	if session == nil || session.Ended() {
-		return nil, false
+		return nil, io.ErrClosedPipe
 	}
-	body, err := session.Pull(ctx, phonePath)
+	file, err := session.PullFile(ctx, phonePath)
 	if err != nil {
-		return nil, false
+		return nil, g.routeError(ctx, err, false)
 	}
-	return body, true
+	return file, nil
 }
 
-// pullPeer signals on the existing session, then dials outward and reads share frames.
-// An empty address or a refused dial returns an error so the caller uses the relay.
-func (g *gateway) pullPeer(ctx context.Context, phonePath string) ([]byte, error) {
+// fetchPeer signals on the existing session, then dials outward and reads one file.
+// An empty address or a refused dial is recoverable so the caller can use the relay.
+func (g *gateway) fetchPeer(ctx context.Context, phonePath string) (link.OriginalFile, error) {
+	if g.peerDial != nil {
+		body, err := g.peerDial(ctx, phonePath)
+		if err != nil {
+			return nil, g.routeError(ctx, err, false)
+		}
+		return memoryOriginal(body), nil
+	}
 	session := g.shareSession()
 	if session == nil {
-		return nil, errors.New("peer")
+		return nil, io.ErrClosedPipe
 	}
 	local, err := link.PeerCandidate()
 	if err != nil {
-		return nil, err
+		return nil, g.routeError(ctx, err, false)
 	}
 	defer local.Close()
 	address, err := session.PeerAddress(ctx, phonePath, local.Address)
 	if err != nil {
-		return nil, err
+		return nil, g.routeError(ctx, err, false)
 	}
 	conn, err := link.DialPeer(ctx, address, g.peerDialer)
 	if err != nil {
-		return nil, err
+		return nil, g.routeError(ctx, err, false)
 	}
 	defer conn.Close()
-	return link.ReadShareFrames(conn)
+	file, err := link.ReadShareFile(conn)
+	if err != nil {
+		return nil, g.routeError(ctx, err, false)
+	}
+	return file, nil
 }
+
+func (g *gateway) fetchRelay(ctx context.Context, phonePath string) (link.OriginalFile, error) {
+	if g.relayShare != nil {
+		body, err := g.relayShare(ctx, phonePath)
+		if err != nil {
+			return nil, g.routeError(ctx, err, true)
+		}
+		return memoryOriginal(body), nil
+	}
+	session := g.shareSession()
+	if session == nil {
+		return nil, errors.New("relay")
+	}
+	file, err := session.PullFile(ctx, phonePath)
+	if err != nil {
+		return nil, g.routeError(ctx, err, true)
+	}
+	return file, nil
+}
+
+// routeError keeps a stopping failure. A dial-local deadline while the request
+// is still live becomes a recoverable connection error so the next route can run.
+func (g *gateway) routeError(ctx context.Context, err error, last bool) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, link.ErrFileDenied) || errors.Is(err, link.ErrFileLimit) || errors.Is(err, link.ErrFileSpace) || errors.Is(err, link.ErrFileIncomplete) {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if last {
+			return err
+		}
+		return io.ErrClosedPipe
+	}
+	if last {
+		return err
+	}
+	return io.ErrClosedPipe
+}
+
+type memoryOriginalFile struct {
+	r    *bytes.Reader
+	size int64
+}
+
+func memoryOriginal(body []byte) link.OriginalFile {
+	copied := append([]byte(nil), body...)
+	return &memoryOriginalFile{r: bytes.NewReader(copied), size: int64(len(copied))}
+}
+
+func (m *memoryOriginalFile) Read(p []byte) (int, error) { return m.r.Read(p) }
+func (m *memoryOriginalFile) Size() int64                { return m.size }
+func (m *memoryOriginalFile) Close() error               { return nil }
 
 func (g *gateway) shareSession() *link.LocalSession {
 	g.relayMu.Lock()

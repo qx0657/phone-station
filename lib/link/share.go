@@ -55,6 +55,10 @@ func ResumeOffset(toPhone bool, have, size int) (int, error) {
 // MaxShareBytes is the largest file a share header can name. The size field is a signed 32-bit length.
 const MaxShareBytes = 1<<31 - 1
 
+// legacyByteLimit is the largest body the old []byte adapters may allocate.
+// A larger original stays on OriginalFile and is never copied into a slice.
+const legacyByteLimit = 8 << 20
+
 // DataFrames splits a payload into KindData frames. The last frame ends the stream.
 func DataFrames(channel uint32, payload []byte, limit int) ([]Frame, error) {
 	return dataFrames(channel, payload, limit, true)
@@ -270,13 +274,17 @@ func (s *LocalSession) SetPeerDialer(dial func(context.Context, string) (net.Con
 
 var pullTempRoot = func() string { return "" }
 
-// Pull is the byte adapter over PullFile. Task 12 caps this path at 8 MiB.
+// Pull is the byte adapter over PullFile. It refuses before allocating when
+// the verified file is larger than 8 MiB. Larger originals use PullFile.
 func (s *LocalSession) Pull(ctx context.Context, phonePath string) ([]byte, error) {
 	file, err := s.PullFile(ctx, phonePath)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	if file.Size() > legacyByteLimit {
+		return nil, ErrFileLimit
+	}
 	if file.Size() == 0 {
 		return []byte{}, nil
 	}
@@ -528,12 +536,16 @@ func WriteShareFrames(w io.Writer, name string, r io.Reader, size int) error {
 }
 
 // ReadShareFrames is the byte adapter over ReadShareFile.
+// It refuses before allocating when the verified file is larger than 8 MiB.
 func ReadShareFrames(r io.Reader) ([]byte, error) {
 	file, err := ReadShareFile(r)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	if file.Size() > legacyByteLimit {
+		return nil, ErrFileLimit
+	}
 	if file.Size() == 0 {
 		return []byte{}, nil
 	}

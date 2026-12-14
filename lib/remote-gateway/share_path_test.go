@@ -53,9 +53,17 @@ func TestSharePathUnescapeAndDirectFallback(t *testing.T) {
 		return []byte("direct-ok"), nil
 	}
 	relayCalls.Store(0)
-	body = shareGET(t, g, encoded)
-	if string(body) != "direct-ok" || relayCalls.Load() != 0 {
-		t.Fatalf("success fell through %q relay %d", body, relayCalls.Load())
+	request := httptest.NewRequest(http.MethodGet, "/v2/share", nil)
+	request.Host = "127.0.0.1:18765"
+	request.Header.Set("Authorization", "Bearer test")
+	request.Header.Set("Phone-Station-Path", encoded)
+	response := httptest.NewRecorder()
+	g.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != "direct-ok" || relayCalls.Load() != 0 {
+		t.Fatalf("success fell through %q relay %d code %d", response.Body.String(), relayCalls.Load(), response.Code)
+	}
+	if response.Header().Get("Content-Type") != "application/octet-stream" || response.Header().Get("Content-Length") != "9" {
+		t.Fatalf("headers %v", response.Header())
 	}
 
 	denied := httptest.NewRequest(http.MethodGet, "/v2/share", nil)

@@ -116,6 +116,8 @@ type gateway struct {
 	directRunning              bool
 	directSession              *link.LocalSession
 	directCall                 func(context.Context, string, string, []byte) (string, []byte, error)
+	downloadMu                 sync.Mutex
+	downloads                  int
 	micMu                      sync.Mutex
 	micSubs                    []chan []byte
 	lanAddresses               func() []net.IP

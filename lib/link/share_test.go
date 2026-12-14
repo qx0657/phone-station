@@ -271,22 +271,44 @@ func TestPullOriginalLargerThanEightMiB(t *testing.T) {
 	remote := awaitSession(t, accepted)
 	defer remote.Close()
 	opens := 0
+	smallPath := "/storage/emulated/0/DCIM/small.jpg"
+	widePath := "/storage/emulated/0/DCIM/wide.jpg"
+	small := []byte{0xff, 0x10}
 	remote.SetShareSource(func(path string) (io.ReadCloser, int, error) {
-		if path != "/storage/emulated/0/DCIM/wide.jpg" {
+		switch path {
+		case smallPath:
+			opens++
+			return io.NopCloser(bytes.NewReader(small)), len(small), nil
+		case widePath:
+			opens++
+			return io.NopCloser(bytes.NewReader(payload)), len(payload), nil
+		default:
 			t.Errorf("path %s", path)
 			return nil, 0, os.ErrNotExist
 		}
-		opens++
-		return io.NopCloser(bytes.NewReader(payload)), len(payload), nil
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	got, err := session.Pull(ctx, "/storage/emulated/0/DCIM/wide.jpg")
-	if err != nil || opens != 1 || !bytes.Equal(got, payload) {
-		t.Fatalf("pull opens=%d err=%v got=%d", opens, err, len(got))
+	got, err := session.Pull(ctx, smallPath)
+	if err != nil || opens != 1 || !bytes.Equal(got, small) {
+		t.Fatalf("small opens=%d err=%v got=%d", opens, err, len(got))
 	}
-	if _, err := session.Pull(ctx, "/storage/emulated/0/Android/data/secret"); err == nil {
-		t.Fatal("android path")
+	if _, err := session.Pull(ctx, widePath); !errors.Is(err, ErrFileLimit) || opens != 2 {
+		t.Fatalf("byte adapter opens=%d err=%v", opens, err)
+	}
+	file, err := session.PullFile(ctx, widePath)
+	if err != nil || opens != 3 {
+		t.Fatalf("file opens=%d err=%v", opens, err)
+	}
+	got, err = io.ReadAll(file)
+	if err != nil || file.Size() != int64(len(payload)) || !bytes.Equal(got, payload) {
+		t.Fatalf("file err=%v size=%d got=%d", err, file.Size(), len(got))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Pull(ctx, "/storage/emulated/0/Android/data/secret"); err == nil || opens != 3 {
+		t.Fatal("android path", err, opens)
 	}
 }
 
@@ -370,19 +392,46 @@ func TestPeerCandidateRefusesWithoutListening(t *testing.T) {
 	}
 }
 
-func TestOutboundDialCarriesShareFrames(t *testing.T) {
-	payload := bytes.Repeat([]byte{0x11}, (8<<20)+1)
-	payload[0] = 0xff
+func pipeShare(t *testing.T, payload []byte) (io.Reader, <-chan error) {
+	t.Helper()
 	left, right := net.Pipe()
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- WriteShareFrames(left, pullShareName, bytes.NewReader(payload), len(payload))
 		left.Close()
 	}()
+	return right, errCh
+}
+
+func TestOutboundDialCarriesShareFrames(t *testing.T) {
+	small := []byte{0xff, 0x11}
+	right, errCh := pipeShare(t, small)
 	got, err := ReadShareFrames(right)
 	writeErr := <-errCh
-	if writeErr != nil || err != nil || !bytes.Equal(got, payload) {
-		t.Fatalf("frames write=%v read=%v len=%d", writeErr, err, len(got))
+	if writeErr != nil || err != nil || !bytes.Equal(got, small) {
+		t.Fatalf("small write=%v read=%v len=%d", writeErr, err, len(got))
+	}
+	payload := bytes.Repeat([]byte{0x11}, (8<<20)+1)
+	payload[0] = 0xff
+	right, errCh = pipeShare(t, payload)
+	file, err := ReadShareFile(right)
+	writeErr = <-errCh
+	if writeErr != nil || err != nil {
+		t.Fatalf("file write=%v read=%v", writeErr, err)
+	}
+	got, err = io.ReadAll(file)
+	if err != nil || file.Size() != int64(len(payload)) || !bytes.Equal(got, payload) {
+		t.Fatalf("file err=%v size=%d got=%d", err, file.Size(), len(got))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	right, errCh = pipeShare(t, payload)
+	if _, err := ReadShareFrames(right); !errors.Is(err, ErrFileLimit) {
+		t.Fatal(err)
+	}
+	if writeErr = <-errCh; writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	conn, err := DialPeer(context.Background(), "203.0.113.9:9", func(ctx context.Context, address string) (net.Conn, error) {
 		if address != "203.0.113.9:9" {
