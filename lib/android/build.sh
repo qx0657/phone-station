@@ -93,6 +93,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/HealthStatus.java" \
   "$here/src/dev/phonestation/DeviceKeyReport.java" \
   "$here/src/dev/phonestation/NotificationSyncState.java" \
+  "$here/src/dev/phonestation/NotificationAppPage.java" \
   "$here/src/dev/phonestation/MicrophoneLease.java" \
   "$here/src/dev/phonestation/ClipboardMethods.java" \
   "$here/src/dev/phonestation/ShellRequest.java" \
@@ -213,6 +214,7 @@ javac --release 17 -classpath "$websocket_cp" -d "$work/policy" \
   "$here/test/HealthStatusTest.java" \
   "$here/test/DeviceKeyReportTest.java" \
   "$here/test/NotificationSyncStateTest.java" \
+  "$here/test/NotificationAppPageTest.java" \
   "$here/test/MicrophoneLeaseTest.java"
 java -cp "$work/policy" dev.phonestation.KeeperPolicyTest
 java -cp "$work/policy" dev.phonestation.WirelessBeaconTest
@@ -283,6 +285,7 @@ java -cp "$work/policy" dev.phonestation.ClipboardStateTest
 java -cp "$work/policy" dev.phonestation.HealthStatusTest
 java -cp "$work/policy" dev.phonestation.DeviceKeyReportTest
 java -cp "$work/policy" dev.phonestation.NotificationSyncStateTest
+java -cp "$work/policy" dev.phonestation.NotificationAppPageTest
 java -cp "$work/policy" dev.phonestation.MicrophoneLeaseTest
 
 print -r -- "打包资源…"
