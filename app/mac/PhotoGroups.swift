@@ -206,3 +206,17 @@ enum PhotoRead {
         return lower.contains("timed out") || lower.contains("timeout")
     }
 }
+
+enum PhotoScreen {
+    struct Outcome: Equatable {
+        var message: String
+        var replacesPage: Bool
+    }
+
+    /// A later album failure keeps items already shown. The message stays Chinese.
+    static func failure<T>(_ items: [T], error: Error) -> (items: [T], outcome: Outcome) {
+        let kept = PhotoRead.retain(items, error: error)
+        let replaces = items.isEmpty && kept.decision.replacesPage
+        return (kept.items, Outcome(message: kept.decision.message, replacesPage: replaces))
+    }
+}

@@ -89,6 +89,14 @@ enum PhotoGroupsTest {
         precondition(PhotoRead.permissionAction == "查看连接与权限")
         precondition(PhotoRead.emptyTitle(searching: false) == "没有照片或视频")
         precondition(PhotoRead.emptyTitle(searching: true) == "没有匹配的照片或视频")
+        let later = PhotoScreen.failure(existing, error: SampleError(message: "failed"))
+        precondition(later.items == existing && !later.outcome.replacesPage, "a later album failure keeps the first page")
+        precondition(later.outcome.message == "读取照片和视频没有完成。")
+        precondition(!later.outcome.message.lowercased().contains("failed"), "later failure stays Chinese")
+        let first = PhotoScreen.failure([PhotoSourceItem](), error: SampleError(message: "failed"))
+        precondition(first.items.isEmpty && first.outcome.replacesPage, "an empty first failure replaces the page")
+        precondition(first.outcome.message == "读取照片和视频没有完成。")
+        precondition(!first.outcome.message.lowercased().contains("failed"), "empty failure stays Chinese")
         print("PhotoGroupsTest ok")
     }
 }

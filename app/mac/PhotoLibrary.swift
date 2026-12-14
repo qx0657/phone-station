@@ -261,6 +261,7 @@ final class PhotoLibraryModel: ObservableObject {
             if readID == id {
                 loading = false
                 refreshing = false
+                loadingMore = false
                 busy = false
             }
         }
@@ -278,23 +279,57 @@ final class PhotoLibraryModel: ObservableObject {
                 return PhotoAlbumRef(id: albumID, name: name, count: (row["count"] as? NSNumber)?.intValue ?? 0)
             }
             let plans = PhotoGroups.plan(albums)
-            var built: [PhotoGroup] = []
-            var builtCursors: [String: [AlbumCursor]] = [:]
-            var sawPartial = albumPage["truncated"] as? Bool == true
-            for plan in plans.prefix(Self.firstGroupCount) {
-                let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: id)
-                guard readID == id else { return }
-                if loaded.partial { sawPartial = true }
-                if loaded.group.items.isEmpty && !loaded.group.hasMore { continue }
-                built.append(loaded.group)
-                builtCursors[plan.id] = loaded.cursors
+            let albumTruncated = albumPage["truncated"] as? Bool == true
+            let opened = OpenFlag()
+            for (index, plan) in plans.prefix(Self.firstGroupCount).enumerated() {
+                do {
+                    let loaded = try await oneGroup(plan, existing: [], cursors: cursors(for: plan), station: station, route: route, generation: id) { snapshot in
+                        guard self.readID == id else { return }
+                        if !opened.value {
+                            self.groups = []
+                            self.cursors = [:]
+                            self.partial = albumTruncated
+                            opened.value = true
+                            if self.items.isEmpty {
+                                self.loading = false
+                                self.loadingMore = true
+                            }
+                        }
+                        self.show(plan, snapshot)
+                    }
+                    guard readID == id else { return }
+                    if loaded.partial { partial = true }
+                    if !loaded.group.items.isEmpty || loaded.group.hasMore {
+                        if !opened.value {
+                            groups = []
+                            cursors = [:]
+                            partial = albumTruncated
+                            opened.value = true
+                        }
+                        show(plan, loaded)
+                    }
+                } catch {
+                    guard readID == id else { return }
+                    if error is CancellationError || Task.isCancelled { return }
+                    if opened.value && !items.isEmpty {
+                        keepShown(error)
+                        pendingPlans = Array(plans.dropFirst(index + 1))
+                        hasLaterGroups = !pendingPlans.isEmpty
+                        settled = true
+                        stale = false
+                        return
+                    }
+                    throw error
+                }
             }
             guard readID == id else { return }
+            if !opened.value {
+                groups = []
+                cursors = [:]
+                partial = albumTruncated
+            }
             pendingPlans = Array(plans.dropFirst(Self.firstGroupCount))
             hasLaterGroups = !pendingPlans.isEmpty
-            groups = built
-            cursors = builtCursors
-            partial = sawPartial
             settled = true
             stale = false
             failure = ""
@@ -303,10 +338,10 @@ final class PhotoLibraryModel: ObservableObject {
         } catch {
             guard readID == id else { return }
             if error is CancellationError || Task.isCancelled { return }
-            let kept = PhotoRead.retain(items, error: error)
+            let kept = PhotoScreen.failure(items, error: error)
             items = kept.items
-            failure = kept.decision.message
-            replacesPage = kept.decision.replacesPage
+            failure = kept.outcome.message
+            replacesPage = kept.outcome.replacesPage
         }
     }
 
@@ -320,8 +355,12 @@ final class PhotoLibraryModel: ObservableObject {
         var partial: Bool
     }
 
-    /// One page from each album that still has more, merged newest first. Nothing is published here.
-    private func oneGroup(_ plan: PhotoGroupPlan, existing: [PhotoTile], cursors: [AlbumCursor], station: Station, route: WorkstationReadRoute, generation: Int) async throws -> GroupLoad {
+    private final class OpenFlag {
+        var value = false
+    }
+
+    /// One page from each album that still has more, merged newest first. The first page can publish before the next album.
+    private func oneGroup(_ plan: PhotoGroupPlan, existing: [PhotoTile], cursors: [AlbumCursor], station: Station, route: WorkstationReadRoute, generation: Int, afterAlbum: ((GroupLoad) -> Void)? = nil) async throws -> GroupLoad {
         var tiles = existing
         var known = Set(tiles.map(\.id))
         var next = cursors
@@ -347,10 +386,29 @@ final class PhotoLibraryModel: ObservableObject {
             next[index].hasMore = page["hasMore"] as? Bool == true && !rows.isEmpty
             if page["truncated"] as? Bool == true { partial = true }
             PhotoThumbCache.absorb(rows, directory: thumbnailDirectory)
+            let snapshot = assembled(plan, tiles: tiles, cursors: next, partial: partial)
+            if !snapshot.group.items.isEmpty || snapshot.group.hasMore {
+                afterAlbum?(snapshot)
+            }
         }
-        tiles.sort { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
-        let group = PhotoGroup(id: plan.id, title: plan.title, count: plan.count, items: tiles, hasMore: next.contains(where: \.hasMore), loaded: true)
-        return GroupLoad(group: group, cursors: next, partial: partial)
+        return assembled(plan, tiles: tiles, cursors: next, partial: partial)
+    }
+
+    private func assembled(_ plan: PhotoGroupPlan, tiles: [PhotoTile], cursors: [AlbumCursor], partial: Bool) -> GroupLoad {
+        let sorted = tiles.sorted { PhotoGroups.newer($0.modified, $0.path, than: $1.modified, $1.path) }
+        let group = PhotoGroup(id: plan.id, title: plan.title, count: plan.count, items: sorted, hasMore: cursors.contains(where: \.hasMore), loaded: true)
+        return GroupLoad(group: group, cursors: cursors, partial: partial)
+    }
+
+    private func show(_ plan: PhotoGroupPlan, _ loaded: GroupLoad) {
+        if loaded.partial { partial = true }
+        if let index = groups.firstIndex(where: { $0.id == plan.id }) {
+            groups[index] = loaded.group
+        } else {
+            groups.append(loaded.group)
+        }
+        cursors[plan.id] = loaded.cursors
+        publishItems(keepingPreviews: true)
     }
 
     private func publishItems(keepingPreviews: Bool) {
@@ -377,9 +435,9 @@ final class PhotoLibraryModel: ObservableObject {
 
     private func keepShown(_ error: Error) {
         if error is CancellationError || Task.isCancelled { return }
-        let kept = PhotoRead.retain(items, error: error)
+        let kept = PhotoScreen.failure(items, error: error)
         items = kept.items
-        failure = kept.decision.message
+        failure = kept.outcome.message
         replacesPage = false
     }
 

@@ -747,10 +747,13 @@ final class McpProtocol {
                 "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
                 true, false, schema(new String[0], Json.obj().put("fresh", bool("为 true 时放弃图库快照再读。")))));
         tools.add(tool("station_media_items",
-                "只读按时间列出一个相册里的照片和视频。album 省略时是全部。这一页的缩略图只用系统缓存，不解码原文件。fresh 为 true 时先放弃图库快照。不需要 Shizuku，标准模式和增强模式都能用。",
+                "只读按时间列出一个相册里的照片和视频，返回路径、名称和时间等元数据，不在列表里嵌缩略图。缩略图用 station_media_thumbnail 一张一张取。album 省略时是全部。offset 和 limit 分页，limit 最大 200。includeAlbums 为 true 时附上相册摘要。fresh 为 true 时先放弃图库快照。不需要 Shizuku，标准模式和增强模式都能用。",
                 true, false, schema(new String[0], Json.obj()
                         .put("album", text("相册 id，all 或相对目录。"))
-                        .put("fresh", bool("为 true 时先放弃图库快照。")))));
+                        .put("fresh", bool("为 true 时先放弃图库快照。"))
+                        .put("offset", integer("跳过的条数，默认 0。", 0, Long.MAX_VALUE))
+                        .put("limit", integer("这一页最多多少条，默认并最大 200。", 1, MediaLibrary.MAX_ITEMS))
+                        .put("includeAlbums", bool("为 true 时附上相册摘要。")))));
         tools.add(tool("station_media_thumbnail",
                 "由手机生成缩略图。format 为 jpeg 时返回 base64，默认 PNG 返回 png。解不了原图时返回占位，decoded 为 false。不读取 Android/data。不需要 Shizuku。",
                 true, false, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
