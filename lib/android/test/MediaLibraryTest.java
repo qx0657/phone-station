@@ -1,14 +1,11 @@
 package dev.phonestation;
 
+import dev.phonestation.link.LinkFlow;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Base64;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -100,7 +97,9 @@ final class MediaLibraryTest {
             MediaLibrary.clockMillis = 8_000;
             Json cold = ops.mediaItems("all", 0, 1, false);
             expect(cold.get("items").array().size() == 1, "page item");
-            expect(cold.get("items").array().get(0).get("thumbnail") != null, "page carries its thumbnail");
+            expect(cold.get("items").array().get(0).get("thumbnail") == null, "list page has no thumbnail");
+            expect(!cold.emit().contains("base64"), "list page has no embedded image");
+            expect(MediaLibrary.framedResultBytes(cold.emit().getBytes(StandardCharsets.UTF_8)) < LinkFlow.MAX_MESSAGE, "first page fits one message");
             int walked = MediaLibrary.scans;
             expect(walked == 1, "cold page scans once");
             Json next = ops.mediaItems("all", 1, 1, false);
@@ -109,7 +108,7 @@ final class MediaLibraryTest {
             Json reread = MediaLibrary.albums(home, true);
             expect(MediaLibrary.scans == warm + 1, "fresh album read scans again");
             expect(reread.get("albums") != null, "fresh albums");
-            expect(next.get("items").array().get(0).get("thumbnail") != null, "later page thumbnail");
+            expect(next.get("items").array().get(0).get("thumbnail") == null, "later page has no thumbnail");
 
             Path many = home.resolve("Pictures/Many");
             Files.createDirectories(many);
@@ -132,53 +131,58 @@ final class MediaLibraryTest {
             expect(whole.get("entries").array().size() == FileOps.DIR_PAGE + 3 && !whole.get("hasMore").boolValue(), "browser page fits");
             expect(ops.childStatCount() == statsOnce + 3, "cached rows are not restated");
 
-            CountDownLatch inside = new CountDownLatch(1);
-            CountDownLatch release = new CountDownLatch(1);
             AtomicBoolean held = new AtomicBoolean(true);
             AtomicReference<String> worker = new AtomicReference<>("");
             AtomicBoolean decodedOriginal = new AtomicBoolean(false);
+            MediaLibrary.Index savedIndex = MediaLibrary.index;
             MediaLibrary.installPageSources(path -> {
-                held.set(Thread.holdsLock(FileOps.TRANSACTIONS));
-                worker.set(Thread.currentThread().getName());
-                inside.countDown();
-                try {
-                    if (!release.await(5, TimeUnit.SECONDS)) { throw new java.io.IOException("slow"); }
-                } catch (InterruptedException error) {
-                    throw new java.io.IOException("slow");
-                }
+                decodedOriginal.set(true);
                 return new byte[] {(byte) 0xff, (byte) 0xd8, 1};
             }, path -> {
                 decodedOriginal.set(true);
-                throw new java.io.IOException("original");
+                return new byte[] {1};
             });
-            MediaLibrary.jpegThumbnailer = path -> {
-                decodedOriginal.set(true);
-                throw new java.io.IOException("original");
+            MediaLibrary.index = ignored -> {
+                held.set(Thread.holdsLock(FileOps.TRANSACTIONS));
+                worker.set(Thread.currentThread().getName());
+                return null;
             };
-            ExecutorService side = Executors.newSingleThreadExecutor();
             try {
-                Future<Json> pending = side.submit(() -> ops.mediaItems("all", 0, 1, false));
-                expect(inside.await(5, TimeUnit.SECONDS), "generation started");
-                AtomicReference<Json> small = new AtomicReference<>();
-                AtomicReference<Exception> smallError = new AtomicReference<>();
-                Thread reader = new Thread(() -> {
-                    try { small.set(ops.stat(home.resolve("notes.txt").toString())); }
-                    catch (Exception error) { smallError.set(error); }
-                });
-                reader.start();
-                reader.join(1_000);
-                expect(!reader.isAlive(), "small read finished while generation was still running");
-                expect(small.get() != null && smallError.get() == null, "small read result");
-                release.countDown();
-                Json generated = pending.get(5, TimeUnit.SECONDS);
-                expect(!held.get(), "generation does not hold the file lock");
-                expect("media-page".equals(worker.get()), "generation is off the caller");
-                expect(!decodedOriginal.get(), "system thumbnail skips the original decoder");
-                Json pageThumb = generated.get("items").array().get(0).get("thumbnail");
-                expect(pageThumb.get("decoded").boolValue() && "system".equals(pageThumb.get("source").string()), "system thumbnail bytes");
+                MediaLibrary.dropSnapshot();
+                Json generated = ops.mediaItems("all", 0, 36, false);
+                expect(!held.get(), "page read does not hold the file lock");
+                expect("media-page".equals(worker.get()), "page read is off the caller");
+                expect(!decodedOriginal.get(), "list page does not decode a thumbnail");
+                expect(generated.get("items").array().get(0).get("thumbnail") == null, "list row has no thumbnail");
+                String emitted = generated.emit();
+                expect(!emitted.contains("base64"), "list body has no base64");
+                byte[] body = emitted.getBytes(StandardCharsets.UTF_8);
+                expect(body.length < LinkFlow.MAX_MESSAGE, "list json is under the link limit");
+                expect(MediaLibrary.framedResultBytes(body) < LinkFlow.MAX_MESSAGE, "framed list fits one message");
+                byte[] sample = "{\"a\":1}".getBytes(StandardCharsets.UTF_8);
+                String op = "0123456789abcdef0123456789abcdef";
+                String framed = "{\"type\":\"result\",\"op\":\"" + op + "\",\"state\":\"complete\",\"result\":\""
+                        + Base64.getEncoder().encodeToString(sample) + "\"}";
+                expect(MediaLibrary.framedResultBytes(sample) == framed.length(), "framed size matches the link envelope");
+                int expanded = ((36 * 40 * 1024 + 2) / 3) * 4;
+                expect(expanded > LinkFlow.MAX_MESSAGE, "a page of thumbnails cannot fit");
+                Json huge = Json.obj().put("album", "DCIM/Camera").put("items", Json.arr());
+                String blob = "A".repeat(40 * 1024);
+                for (int i = 0; i < 36; i++) {
+                    huge.get("items").array().add(Json.obj()
+                            .put("path", "/storage/emulated/0/DCIM/Camera/" + i + ".jpg")
+                            .put("name", i + ".jpg")
+                            .put("thumbnail", Json.obj().put("mime", "image/jpeg").put("base64", blob)));
+                }
+                try {
+                    MediaLibrary.bound(huge);
+                    throw new AssertionError("expected over limit");
+                } catch (FileFailure error) {
+                    String message = error.getMessage();
+                    expect(message.contains("这一页太大") && !message.toLowerCase(java.util.Locale.ROOT).contains("failed"), "over limit is Chinese");
+                }
             } finally {
-                release.countDown();
-                side.shutdownNow();
+                MediaLibrary.index = savedIndex;
                 MediaLibrary.installPageSources(null, null);
                 MediaLibrary.jpegThumbnailer = previousJpeg;
                 MediaLibrary.clockMillis = -1;
@@ -300,7 +304,11 @@ final class MediaLibraryTest {
                     }
                     @Override public Json items(Path ignored, String album, int offset, int limit) {
                         itemCalls[0]++;
-                        return MediaCatalog.select(home, rows, album, offset, limit);
+                        Json page = MediaCatalog.select(home, rows, album, offset, limit);
+                        for (Json row : page.get("items").array()) {
+                            row.put("thumbnail", Json.obj().put("mime", "image/jpeg").put("base64", "AAAA"));
+                        }
+                        return page;
                     }
                 };
                 MediaLibrary.dropSnapshot();
@@ -320,8 +328,12 @@ final class MediaLibraryTest {
                 Json videoRow = camera.get("items").array().get(0);
                 expect("clip.mp4".equals(videoRow.get("name").string()) && "video".equals(videoRow.get("kind").string()), "video is in the camera group");
                 expect(videoRow.get("duration").longValue() == 15_500, "video duration");
-                expect(videoRow.get("thumbnail") != null && !videoRow.get("thumbnail").get("decoded").boolValue(), "page thumbnail does not decode");
+                expect(videoRow.get("thumbnail") == null, "library list has no thumbnail");
+                String cameraText = camera.emit();
+                expect(!cameraText.contains("base64"), "library list has no embedded image");
+                expect(MediaLibrary.framedResultBytes(cameraText.getBytes(StandardCharsets.UTF_8)) < LinkFlow.MAX_MESSAGE, "library page fits one message");
                 expect(!decodedCatalog.get(), "library page does not decode the original");
+                expect(!cameraText.contains("thumbnail"), "an embedded list thumbnail is dropped");
                 Json again = MediaLibrary.albums(home, false);
                 expect(albumCalls[0] == 1 && again.get("albums") != null, "second open reuses the summary");
                 Json refreshed = MediaLibrary.albums(home, true);

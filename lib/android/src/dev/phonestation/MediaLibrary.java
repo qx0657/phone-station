@@ -1,7 +1,9 @@
 package dev.phonestation;
 
+import dev.phonestation.link.LinkFlow;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -54,7 +56,7 @@ final class MediaLibrary {
     static volatile boolean directoryWalk = true;
     static volatile Thumbnailer thumbnailer;
     static volatile Thumbnailer jpegThumbnailer;
-    /** Platform thumbnail cache. A non-empty result is the page thumbnail. */
+    /** Platform thumbnail cache. A list page does not embed it; one thumbnail is read on its own. */
     static volatile ThumbSource systemThumbnails;
     /** Original-file decoder. The page grid does not call it. */
     static volatile ThumbSource originalDecoder;
@@ -70,7 +72,7 @@ final class MediaLibrary {
     private static long libraryAt = Long.MIN_VALUE;
     private static final Map<String, Json> libraryPages = new LinkedHashMap<>();
 
-    /** Page thumbnails run here, not on the link read loop and not under the file lock. */
+    /** Album pages run here, not on the link read loop and not under the file lock. */
     static final ExecutorService pageExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "media-page");
         thread.setDaemon(true);
@@ -155,15 +157,13 @@ final class MediaLibrary {
             if (matched <= offset || rows.array().size() >= limit) {
                 continue;
             }
-            Json row = item.json();
-            row.put("thumbnail", pageThumbnail(item.path));
-            rows.add(row);
+            rows.add(item.json());
         }
         Json result = Json.obj().put("album", selected).put("items", rows).put("count", matched)
                 .put("offset", offset).put("hasMore", (long) offset + rows.array().size() < matched)
                 .put("truncated", scan.truncated || matched > (long) offset + limit);
         if (includeAlbums) { result.put("albums", albumResult(home, scan).get("albums")); }
-        return result;
+        return bound(result);
     }
 
     /** System cache only. A missing thumbnail stays empty so the page does not decode the original. */
@@ -221,12 +221,11 @@ final class MediaLibrary {
             String key = home + "\0" + album + "\0" + offset + "\0" + limit;
             Json page = libraryFresh(home, at) ? libraryPages.get(key) : null;
             if (page == null) {
-                page = askLibrary(home, album, offset, limit, false);
-                stampThumbnails(page);
+                page = bound(withoutThumbnails(askLibrary(home, album, offset, limit, false)));
                 rememberLibrary(home, at);
                 libraryPages.put(key, page);
             }
-            return present(page, home, includeAlbums);
+            return bound(present(page, home, includeAlbums));
         }
     }
 
@@ -262,21 +261,65 @@ final class MediaLibrary {
         libraryAt = at;
     }
 
-    private static void stampThumbnails(Json page) {
+    /** A list row is metadata. A thumbnail that rode along is dropped before the page is cached. */
+    private static Json withoutThumbnails(Json page) {
+        if (page == null || !page.isObject()) {
+            return page;
+        }
         Json items = page.get("items");
         if (items == null || !items.isArray()) {
-            return;
+            return page;
         }
+        boolean embedded = false;
         for (Json row : items.array()) {
-            if (!row.isObject() || row.get("thumbnail") != null) {
-                continue;
+            if (row.isObject() && row.get("thumbnail") != null) {
+                embedded = true;
+                break;
             }
-            Json path = row.get("path");
-            if (path == null || !path.isString()) {
-                continue;
-            }
-            row.put("thumbnail", pageThumbnail(Path.of(path.string())));
         }
+        if (!embedded) {
+            return page;
+        }
+        Json rows = Json.arr();
+        for (Json row : items.array()) {
+            rows.add(copyWithout(row, "thumbnail"));
+        }
+        Json copy = Json.obj();
+        for (String key : page.keys()) {
+            copy.put(key, "items".equals(key) ? rows : page.get(key));
+        }
+        return copy;
+    }
+
+    private static Json copyWithout(Json row, String drop) {
+        if (!row.isObject() || row.get(drop) == null) {
+            return row;
+        }
+        Json copy = Json.obj();
+        for (String key : row.keys()) {
+            if (!drop.equals(key)) {
+                copy.put(key, row.get(key));
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * The link wraps this JSON as base64 inside one result message.
+     * A page that would exceed that frame is refused here, as Chinese, before it is written.
+     */
+    static Json bound(Json page) {
+        byte[] body = page.emit().getBytes(StandardCharsets.UTF_8);
+        if (framedResultBytes(body) > LinkFlow.MAX_MESSAGE) {
+            throw new FileFailure("这一页太大，读不出来。");
+        }
+        return page;
+    }
+
+    /** Bytes of {@code {"type":"result","op":"<32 hex>","state":"complete","result":"<base64>"}}. */
+    static int framedResultBytes(byte[] body) {
+        int base64 = ((body.length + 2) / 3) * 4;
+        return 88 + base64;
     }
 
     private static Json present(Json page, Path home, boolean includeAlbums) {

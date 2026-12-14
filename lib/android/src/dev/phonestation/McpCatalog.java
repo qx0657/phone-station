@@ -38,8 +38,13 @@ final class McpCatalog {
                 schema(new String[] {}, props().put("action", text("preview, execute, or status.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true for execute.")).put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")).put("id", text("Receipt id for status.")))));
         tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data.", true, false,
                 schema(new String[] {}, props().put("fresh", bool("True drops the saved snapshot and reads again.")))));
-        tools.add(tool("media_items", "List photos and videos in one album, newest first.", true, false,
-                schema(new String[] {}, props().put("album", text("Album id, or all.")).put("fresh", bool("True drops the saved snapshot before this read.")))));
+        tools.add(tool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails.", true, false,
+                schema(new String[] {}, props()
+                        .put("album", text("Album id, or all."))
+                        .put("fresh", bool("True drops the saved snapshot before this read."))
+                        .put("offset", integer("First item to skip. Defaults to 0."))
+                        .put("limit", integer("Page size, at most 200. Defaults to 200."))
+                        .put("includeAlbums", bool("True attaches the album summary.")))));
         tools.add(tool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
         tools.add(tool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
         tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. Critical packages include guardReason.", true, false, schema(new String[] {}, props())));
@@ -249,4 +254,5 @@ final class McpCatalog {
     private static Json props() { return Json.obj(); }
     private static Json text(String description) { return Json.obj().put("type", "string").put("description", description); }
     private static Json bool(String description) { return Json.obj().put("type", "boolean").put("description", description); }
+    private static Json integer(String description) { return Json.obj().put("type", "integer").put("description", description); }
 }

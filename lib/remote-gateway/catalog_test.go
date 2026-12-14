@@ -148,6 +148,7 @@ func TestRewriteAICallMapsLinkMethods(t *testing.T) {
 		{"media_albums", `{}`, "media.albums", ""},
 		{"media_albums", `{"fresh":true}`, "media.albums", `"fresh":true`},
 		{"media_items", `{"album":"all"}`, "media.items", `"album":"all"`},
+		{"media_items", `{"album":"DCIM/Camera","offset":0,"limit":36,"includeAlbums":false}`, "media.items", `"limit":36`},
 		{"media_thumbnail", `{"path":"/storage/emulated/0/a.jpg"}`, "media.thumbnail", `"path"`},
 		{"media_delete", `{"path":"/storage/emulated/0/a.jpg"}`, "media.delete", `"path"`},
 		{"apps_pin_group", `{"title":"Work","packages":["com.example"]}`, "apps.pingroup", `"Work"`},
