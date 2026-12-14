@@ -39,6 +39,33 @@ extension Station {
         }
         return (version, size.int64Value, time.int64Value)
     }
+
+    /// Copy one original onto the Mac. Production never calls trash_put from this path.
+    func deliverFile(path: String, version: String, size: Int64, route: WorkstationReadRoute,
+                     to destination: URL, move: Bool, collision: NameCollision = .unique) async -> DeliveryOutcome {
+        guard route.available, let owner = operations.currentOwner else { return .notSaved(.targetChanged) }
+        let ticket = OperationTicket(key: OperationKey(owner: owner, taskID: UUID()),
+                                     deadline: ContinuousClock().now.advanced(by: .seconds(60)))
+        let source = OriginalSource(path: path, version: version, size: size)
+        let courier = FileCourier(
+            contract: .production,
+            downloader: ShareOriginalDownload(endpoint: route.endpoint, token: route.token),
+            collision: collision,
+            currentOwner: { [weak self] in self?.operations.currentOwner },
+            stat: { [weak self] source, _ in
+                guard let self else {
+                    throw OperationFault(layer: .local, code: .cancelled, rawCode: nil, phase: .replied, message: "已取消")
+                }
+                let fresh = try await self.libraryStat(route, path: source.path)
+                guard let live = self.operations.currentOwner else {
+                    throw OperationFault(layer: .local, code: .targetChanged, rawCode: nil, phase: .replied, message: "文件已变化，请刷新后再试。")
+                }
+                return DeliveryStat(path: source.path, version: fresh.version, size: fresh.size, deviceID: live.deviceID)
+            },
+            trash: { _, _ in .lost }
+        )
+        return await courier.receive(source, ticket: ticket, destination: destination, move: move)
+    }
 }
 
 struct LibrarySearch: View {

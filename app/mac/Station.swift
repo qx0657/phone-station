@@ -498,14 +498,16 @@ final class Station: ObservableObject {
         let route = workstationReadRoute
         guard route.available, !item.directory else { throw FileTransfer.Failure.refused }
         let stat = try await libraryStat(route, path: item.path)
-        guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-        let data = try await FileTransfer.pull(path: item.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
+        guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("phonestation-drag-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent(item.name)
-        try data.write(to: file, options: .atomic)
-        return file
+        let outcome = await deliverFile(path: item.path, version: stat.version, size: stat.size, route: route,
+                                         to: file, move: false, collision: .conflict)
+        if case .saved(let url, _) = outcome { return url }
+        try? FileManager.default.removeItem(at: dir)
+        if case .notSaved(let code) = outcome { throw DeliveryFailure(code: code) }
+        throw FileTransfer.Failure.incomplete
     }
 
     private func discardInbox(_ path: String, route: WorkstationReadRoute) async {

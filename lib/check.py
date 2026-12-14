@@ -58,6 +58,7 @@ MAC_TESTS = {
     "PhotoGroups": ["PhotoGroups"],
     "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
+    "FileDelivery": ["OperationContract", "FileShare", "FileTransfer", "FileDelivery"],
     "FolderOpen": ["LibraryStore", "FolderOpen"],
     "FolderCache": ["FolderCache"],
     "FileDrop": ["FileShare", "FileDrop"],
@@ -603,7 +604,7 @@ def main():
                     "-target", platform.machine() + "-apple-macosx14.0", "-sdk", sdk,
                 ]
                 small_frameworks = [
-                    "-framework", "AppKit", "-framework", "CoreServices", "-framework", "CoreAudio", "-framework", "UserNotifications",
+                    "-framework", "AppKit", "-framework", "ImageIO", "-framework", "CoreServices", "-framework", "CoreAudio", "-framework", "UserNotifications",
                     "-framework", "Security", "-framework", "CryptoKit",
                 ]
 

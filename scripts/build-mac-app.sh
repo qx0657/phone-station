@@ -237,6 +237,11 @@ spawn_job run_swift_test "$ROOT/build/.phone-station/operation-contract-test" \
   "$ROOT/app/mac/OperationContractTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/pairing-prompt-test" \
   "$ROOT/app/mac/PairingPrompt.swift" "$ROOT/app/mac/PairingPromptTest.swift"
+spawn_job run_swift_test "$ROOT/build/.phone-station/file-delivery-test" \
+  -framework AppKit -framework ImageIO \
+  "$ROOT/app/mac/StationLocalization.swift" "$ROOT/app/mac/OperationContract.swift" \
+  "$ROOT/app/mac/FileShare.swift" "$ROOT/app/mac/FileTransfer.swift" \
+  "$ROOT/app/mac/FileDelivery.swift" "$ROOT/app/mac/FileDeliveryTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/usage-counters-test" \
   "$ROOT/app/mac/OperationContract.swift" "$ROOT/app/mac/ClipboardProtocol.swift" "$ROOT/app/mac/UsageCounters.swift" "$ROOT/app/mac/UsageCountersTest.swift"
 spawn_job run_swift_test "$ROOT/build/.phone-station/microphone-phone-test" \

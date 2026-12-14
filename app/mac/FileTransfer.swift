@@ -1,7 +1,9 @@
 import Foundation
 
-/// Phone-to-Mac file body. One GET on the existing share stream, including files larger than 8 MiB.
+/// Phone-to-Mac file body. Files over 8 MiB stay on the file handle in FileDelivery.
 enum FileTransfer {
+    static let legacyByteLimit: Int64 = 8 << 20
+
     enum Failure: Error, Equatable, LocalizedError {
         case refused
         case incomplete
@@ -14,6 +16,7 @@ enum FileTransfer {
     }
 
     static func pull(path: String, size: Int64, endpoint: String, token: String, session: URLSession = .shared) async throws -> Data {
+        guard size >= 0, size <= legacyByteLimit else { throw Failure.refused }
         guard let request = FileShare.pullRequest(path: path, size: size, endpoint: endpoint, token: token) else {
             throw Failure.refused
         }

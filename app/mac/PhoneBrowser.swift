@@ -922,6 +922,7 @@ struct PhoneBrowser: View {
         defer { claimed.subtract(fresh) }
         guard !fresh.isEmpty else { return [] }
         var failed: [String] = []
+        var keptCopy = false
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for path in fresh {
             if Task.isCancelled { break }
@@ -939,18 +940,19 @@ struct PhoneBrowser: View {
                 dragNote = name
                 dragTotal = size
                 dragSent = 0
-                let data = try await FileTransfer.pull(path: path, size: size, endpoint: route.endpoint, token: route.token)
-                guard Int64(data.count) == size else { failed.append(name); continue }
-                try data.write(to: dest, options: .withoutOverwriting)
+                let outcome = await station.deliverFile(path: path, version: version, size: size, route: route,
+                                                         to: dest, move: false, collision: .conflict)
+                guard case .saved = outcome else { failed.append(name); continue }
                 dragSent = size
-                if effect == .move {
-                    _ = try await station.libraryCall(route, "trash_put", ["path": path, "targetVersion": version], timeout: FolderOpen.mutationTimeout)
-                }
+                if effect == .move { keptCopy = true }
             } catch {
                 failed.append(name)
             }
         }
         changedFiles()
+        if keptCopy && failed.isEmpty {
+            notice = StationL10n.text("已保存副本，手机上的文件还在。")
+        }
         return failed
     }
 
@@ -991,9 +993,14 @@ struct PhoneBrowser: View {
     private func previewImage(_ entry: PhoneEntry) {
         perform {
             let stat = try await station.libraryStat(route, path: entry.path)
-            guard stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-            let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-            guard Int64(data.count) == stat.size, let image = NSImage(data: data), image.isValid else {
+            guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phonestation-preview-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let outcome = await station.deliverFile(path: entry.path, version: stat.version, size: stat.size, route: route,
+                                                     to: folder.appendingPathComponent("preview"), move: false, collision: .conflict)
+            guard case .saved(let url, _) = outcome, let image = PreviewFit.image(at: url), image.isValid else {
+                if case .notSaved(let code) = outcome { throw DeliveryFailure(code: code) }
                 throw FileTransfer.Failure.incomplete
             }
             preview = PreviewImage(name: entry.name, image: image)
@@ -1106,9 +1113,9 @@ struct PhoneBrowser: View {
             }
             let dest = destination
             perform {
-                try await save(entry, to: dest)
-                if openAfter { NSWorkspace.shared.open(dest) }
-                else { notice = StationL10n.format("已保存到 {0}", dest.path) }
+                let saved = try await save(entry, to: dest)
+                if openAfter { NSWorkspace.shared.open(saved) }
+                else { notice = StationL10n.format("已保存到 {0}", saved.path) }
             }
             return
         }
@@ -1124,13 +1131,17 @@ struct PhoneBrowser: View {
         }
     }
 
-    private func save(_ entry: PhoneEntry, to dest: URL) async throws {
+    private func save(_ entry: PhoneEntry, to dest: URL) async throws -> URL {
         let stat = try await station.libraryStat(route, path: entry.path)
         guard stat.size >= 0, stat.size <= FileShare.maxShareBytes else { throw FileTransfer.Failure.refused }
-        let data = try await FileTransfer.pull(path: entry.path, size: stat.size, endpoint: route.endpoint, token: route.token)
-        guard Int64(data.count) == stat.size else { throw FileTransfer.Failure.incomplete }
-        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: dest, options: .withoutOverwriting)
+        let outcome = await station.deliverFile(path: entry.path, version: stat.version, size: stat.size, route: route,
+                                                 to: dest, move: false, collision: .conflict)
+        switch outcome {
+        case .saved(let url, _):
+            return url
+        case .notSaved(let code):
+            throw DeliveryFailure(code: code)
+        }
     }
 
     static func uniqueReceived(_ name: String) -> URL {

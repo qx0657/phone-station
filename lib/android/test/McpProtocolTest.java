@@ -94,6 +94,8 @@ final class McpProtocolTest {
         byte[] tooLarge = MediaPages.resultTooLarge();
         expect(tooLarge.length < 512 && new String(tooLarge, java.nio.charset.StandardCharsets.UTF_8).contains("RESULT_TOO_LARGE"), "result too large stays small");
         Files.deleteIfExists(home.resolve("g07.txt"));
+        trashVersionSplit(files);
+        deleteTree(files.home().resolve(".phonestation-trash"));
         Files.delete(home);
         System.out.println("McpProtocolTest ok");
     }
@@ -420,6 +422,36 @@ final class McpProtocolTest {
         holder.join(5000);
         expect(wrote[0], "file write finishes after the lock");
         expect(Files.exists(files.home().resolve("g07.txt")), "write landed");
+    }
+
+    /** trash_put checks a version only when one was sent, then moves in a separate call. */
+    private static void trashVersionSplit(FileOps files) throws Exception {
+        files.writeText("omit.txt", "body", null);
+        String omitted = reply(files, call("trash_put", Json.obj().put("path", "omit.txt"))).body;
+        expect(!omitted.contains("\"isError\":true"), "omitted version still trashes");
+        Json omittedPayload = Json.parse(Json.parse(omitted).get("result").get("content").array().get(0).get("text").string());
+        expect(!omittedPayload.get("id").string().isEmpty(), "omitted version returns an id");
+        expect(!Files.exists(files.home().resolve("omit.txt")), "omitted version removed the file");
+
+        files.writeText("stay.txt", "body", null);
+        String statBody = reply(files, call("files_stat", Json.obj().put("path", "stay.txt"))).body;
+        Json stat = Json.parse(Json.parse(statBody).get("result").get("content").array().get(0).get("text").string());
+        String rejected = reply(files, call("trash_put", Json.obj().put("path", "stay.txt").put("targetVersion", stat.get("targetVersion").string() + "-stale"))).body;
+        expect(rejected.contains("\"isError\":true") && rejected.contains("文件已变化"), "stale version rejected");
+        expect(Files.exists(files.home().resolve("stay.txt")), "stale version keeps the file");
+
+        Json direct = files.trashPut("stay.txt");
+        expect(!direct.get("id").string().isEmpty(), "trashPut itself has no version parameter");
+        expect(!Files.exists(files.home().resolve("stay.txt")), "direct trash removed the file");
+    }
+
+    private static void deleteTree(Path root) throws Exception {
+        if (!Files.exists(root)) { return; }
+        try (java.util.stream.Stream<Path> walk = Files.walk(root)) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try { Files.deleteIfExists(path); } catch (Exception ignored) {}
+            });
+        }
     }
 
     private static String call(String name, Json arguments) {

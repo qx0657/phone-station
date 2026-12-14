@@ -1227,24 +1227,21 @@ private struct PhotoInspector: View {
         busy = true
         notice = ""
         let target = tile
-        let endpoint = route.endpoint
-        let token = route.token
         Task {
             defer { busy = false }
             do {
                 let stat = try await station.libraryStat(route, path: target.path)
                 guard stat.size == target.bytes else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
-                let data = try await PhotoOriginal.pull(path: target.path, size: stat.size, endpoint: endpoint, token: token)
                 let folder = PhoneBrowser.receivedFolder
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var dest = folder.appendingPathComponent(target.name)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    let ext = dest.pathExtension
-                    let base = dest.deletingPathExtension().lastPathComponent
-                    dest = folder.appendingPathComponent(base + "-2" + (ext.isEmpty ? "" : "." + ext))
+                let outcome = await station.deliverFile(path: target.path, version: stat.version, size: stat.size, route: route,
+                                                         to: folder.appendingPathComponent(target.name), move: false, collision: .unique)
+                switch outcome {
+                case .saved(let url, _):
+                    notice = StationL10n.format("已保存到 {0}", url.path)
+                case .notSaved(let code):
+                    throw DeliveryFailure(code: code)
                 }
-                try data.write(to: dest, options: .withoutOverwriting)
-                notice = StationL10n.format("已保存到 {0}", dest.path)
             } catch {
                 if !Task.isCancelled { notice = StationL10n.text(error.localizedDescription) }
             }
