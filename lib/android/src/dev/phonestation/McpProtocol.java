@@ -760,7 +760,7 @@ final class McpProtocol {
                 schema(new String[] {"title", "packages"}, Json.obj().put("title", text("分组名称"))
                         .put("packages", Json.obj().put("type", "array").put("items", text("应用包名"))))));
         tools.add(tool("station_apps_uninstall",
-                "卸载一个普通应用，或在 updates 为 true 时卸载系统应用的更新。confirm 必须为 true。标准模式只打开系统确认。增强模式才静默。不能整包卸载系统应用。关键包拒绝。返回回执 id。action 为 status 时按 id 查询，不卸载。",
+                "卸载一个普通应用，或在 updates 为 true 时卸载系统应用的更新。confirm 必须为 true。没有 Shizuku 时只打开系统确认。Shizuku 已授权时执行 pm uninstall --user 0，不保留数据；没卸掉且系统确认还在时点一次。点不到就停，并说明手机还在等确认。不能整包卸载系统应用。关键包拒绝。返回回执 id。action 为 status 时按 id 查询，不卸载。",
                 false, true, schema(new String[] {"package", "confirm"}, Json.obj()
                         .put("package", text("应用包名。"))
                         .put("mode", text("standard 或 enhanced。"))

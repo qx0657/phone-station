@@ -53,6 +53,41 @@ final class ShizukuShell {
         return execute(context, request, () -> {});
     }
 
+    /** 先 {@code pm uninstall --user 0}。没卸掉且系统确认还在时，由 shell 进程点一次确认。 */
+    static Json uninstall(Context context, String packageName) {
+        synchronized (EXECUTION) {
+            requireAvailable(context);
+            IBinder binder = PrivilegedHelper.acquire(context, HelperPins.SHELL);
+            try {
+                requireAvailable(context);
+                Parcel input = Parcel.obtain();
+                Parcel output = Parcel.obtain();
+                try {
+                    input.writeInterfaceToken(ShellUserService.DESCRIPTOR);
+                    input.writeString(packageName);
+                    if (!binder.transact(ShellUserService.UNINSTALL, input, output, 0)) {
+                        throw new FileFailure("Shizuku 执行服务不支持直接卸载");
+                    }
+                    output.readException();
+                    Json result = Json.parse(output.readString());
+                    if (result.get("error") != null && !result.get("error").isNull()) {
+                        throw new FileFailure(result.get("error").string());
+                    }
+                    return result;
+                } finally {
+                    output.recycle();
+                    input.recycle();
+                }
+            } catch (RemoteException | SecurityException stopped) {
+                throw new FileFailure("Shizuku 连接中断或授权已撤销；请核实结果，不要自动重做");
+            } catch (IllegalStateException stopped) {
+                throw new FileFailure("Shizuku 服务已停止，请在手机上重新启动");
+            } finally {
+                PrivilegedHelper.shellFinished();
+            }
+        }
+    }
+
     static Json execute(Context context, ShellRequest request, Runnable authorize) {
         synchronized (EXECUTION) {
             authorize.run();

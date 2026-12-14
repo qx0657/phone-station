@@ -22,6 +22,7 @@ final class AppCatalogTest {
             List<String> updates = new ArrayList<>();
             List<String> stopped = new ArrayList<>();
             List<String> cleared = new ArrayList<>();
+            boolean[] hold = { false };
             AppCatalog.source = new AppCatalog.Source() {
                 public List<AppCatalog.Row> list(boolean icons, List<String> packages) {
                     return List.of(
@@ -41,7 +42,13 @@ final class AppCatalogTest {
                 }
                 public void open(String packageName) { opened.add(packageName); }
                 public void requestUninstall(String packageName) { requested.add(packageName); }
-                public void uninstall(String packageName) { removed.add(packageName); }
+                public Json uninstall(String packageName) {
+                    removed.add(packageName);
+                    if (hold[0]) {
+                        return Json.obj().put("state", "waiting").put("removed", false).put("impact", "手机还在等确认。");
+                    }
+                    return Json.obj().put("state", "removed").put("removed", true).put("impact", "已卸载。");
+                }
                 public void uninstallUpdates(String packageName) { updates.add(packageName); }
                 public void setEnabled(String packageName, boolean on) { enabled.add(packageName + ":" + on); }
                 public void forceStop(String packageName) { stopped.add(packageName); }
@@ -62,14 +69,23 @@ final class AppCatalogTest {
             mustThrow(() -> AppCatalog.uninstall("com.example.app", "standard", false), "再次确认");
             expect(requested.isEmpty() && removed.isEmpty(), "confirm before any uninstall");
             mustThrow(() -> AppCatalog.uninstall("android", "enhanced", true), "系统核心");
-            expect(removed.isEmpty(), "system stays");
+            mustThrow(() -> AppCatalog.uninstall("dev.phonestation", "enhanced", true), "手机工位");
+            mustThrow(() -> AppCatalog.uninstall("com.hihonor.android.launcher", "enhanced", true), "启动器");
+            mustThrow(() -> AppCatalog.uninstall("com.fake.home", "enhanced", true), "启动器");
+            expect(removed.isEmpty() && requested.isEmpty(), "critical stays");
             AppCatalog.receiptDir = root.resolve("receipts");
             Json standard = AppCatalog.uninstall("com.example.app", "standard", true);
-            expect(requested.size() == 1 && removed.isEmpty() && !standard.get("silent").boolValue(), "system dialog");
+            expect(requested.size() == 1 && removed.isEmpty() && !standard.get("silent").boolValue() && !standard.get("removed").boolValue(), "system dialog");
             expect(standard.get("id").string().matches("[0-9a-f]{32}"), "receipt");
             expect(AppCatalog.status(standard.get("id").string()).get("id").string().equals(standard.get("id").string()), "status");
             Json silent = AppCatalog.uninstall("com.example.app", "enhanced", true);
-            expect(removed.size() == 1 && silent.get("silent").boolValue() && !silent.get("undoable").boolValue(), "silent");
+            expect(removed.size() == 1 && silent.get("silent").boolValue() && silent.get("removed").boolValue()
+                    && "已卸载。".equals(silent.get("impact").string()) && !silent.get("undoable").boolValue(), "silent");
+            hold[0] = true;
+            Json waiting = AppCatalog.uninstall("com.example.app", "enhanced", true);
+            expect(removed.size() == 2 && requested.size() == 1 && !waiting.get("removed").boolValue()
+                    && !waiting.get("silent").boolValue() && waiting.get("impact").string().contains("手机还在等确认"), "still waiting");
+            hold[0] = false;
             mustThrow(() -> AppCatalog.setEnabled("com.example.app", false, "standard", true), "标准模式不能停用");
             expect(enabled.isEmpty(), "standard does not disable");
             Json disabled = AppCatalog.setEnabled("com.example.app", false, "enhanced", true);
@@ -97,7 +113,7 @@ final class AppCatalogTest {
             Json thawCore = AppCatalog.setEnabled("android", true, "enhanced", true);
             expect(thawCore.get("impact").string().contains("已解冻") && enabled.get(enabled.size() - 1).equals("android:true"), "critical unfreeze");
             mustThrow(() -> AppCatalog.uninstall("com.vendor.plain", "enhanced", true, false), "系统应用不能整包卸载");
-            expect(removed.size() == 1, "system package stays installed");
+            expect(removed.size() == 2, "system package stays installed");
             mustThrow(() -> AppCatalog.uninstall("com.example.app", "enhanced", true, true), "这不是系统应用的更新");
             mustThrow(() -> AppCatalog.uninstall("com.vendor.plain", "enhanced", true, true), "没有可卸载的更新");
             Json updated = AppCatalog.uninstall("com.vendor.widget", "enhanced", true, true);

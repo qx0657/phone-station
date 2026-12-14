@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** 应用列表。用量拿不到就留空。关键包拒绝冻结和卸载。标准模式卸载只打开系统确认。 */
+/** 应用列表。用量拿不到就留空。关键包拒绝冻结和卸载。没有 Shizuku 时卸载只打开系统确认。 */
 final class AppCatalog {
     private static final Pattern PACKAGE = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*");
 
@@ -61,7 +61,7 @@ final class AppCatalog {
 
         void requestUninstall(String packageName);
 
-        void uninstall(String packageName);
+        Json uninstall(String packageName);
 
         default void uninstallUpdates(String packageName) { throw new FileFailure("卸载更新失败"); }
 
@@ -120,7 +120,7 @@ final class AppCatalog {
                 .put("listed", current != null)
                 .put("usageKnown", current != null && usageKnown)
                 .put("usageNote", "用量统计需要在系统里授予使用情况访问。拿不到时留空。")
-                .put("systemNote", "普通应用可以打开、冻结、强行停止、清除数据和卸载。系统应用不能整包卸载，有更新的才可以卸载更新。关键包会拒绝并说明原因。标准模式卸载打开系统确认。冻结、强行停止和清除数据需要已授权的 Shizuku。");
+                .put("systemNote", "普通应用可以打开、冻结、强行停止、清除数据和卸载。系统应用不能整包卸载，有更新的才可以卸载更新。关键包会拒绝并说明原因。没有 Shizuku 时卸载打开系统确认。Shizuku 已授权时直接卸载，系统确认还在时会点掉，点不到就停。冻结、强行停止和清除数据需要已授权的 Shizuku。");
     }
 
     static Json pin(String title, List<String> packages) {
@@ -191,18 +191,22 @@ final class AppCatalog {
                 current.requestUninstall(packageName);
             }
             return receipt("uninstall-updates", packageName, selected, silent, false,
-                    silent ? "增强模式已卸载更新。" : "已打开系统确认，还没有卸载更新。");
+                    silent ? "增强模式已卸载更新。" : "已打开系统确认，还没有卸载更新。").put("removed", false);
         }
         if (row.systemApp) {
             throw new FileFailure("系统应用不能整包卸载");
         }
         if (silent) {
-            current.uninstall(packageName);
-        } else {
-            current.requestUninstall(packageName);
+            Json direct = current.uninstall(packageName);
+            boolean removed = gone(direct);
+            String impact = text(direct, "impact");
+            if (impact.isEmpty()) {
+                impact = removed ? "已卸载。" : "没有卸掉。";
+            }
+            return receipt("uninstall", packageName, selected, removed, false, impact).put("removed", removed);
         }
-        return receipt("uninstall", packageName, selected, silent, false,
-                silent ? "增强模式已卸载。" : "已打开系统确认，还没有卸载。");
+        current.requestUninstall(packageName);
+        return receipt("uninstall", packageName, selected, false, false, "已打开系统确认，还没有卸载。").put("removed", false);
     }
 
     static Json setEnabled(String packageName, boolean enabled, String mode, boolean confirm) {
@@ -279,6 +283,25 @@ final class AppCatalog {
         } catch (IOException error) {
             throw new FileFailure("没有这张回执");
         }
+    }
+
+    private static boolean gone(Json direct) {
+        if (direct == null) {
+            return false;
+        }
+        Json removed = direct.get("removed");
+        if (removed != null && !removed.isNull() && removed.boolValue()) {
+            return true;
+        }
+        Json state = direct.get("state");
+        return state != null && state.isString() && "removed".equals(state.string());
+    }
+
+    private static String text(Json object, String key) {
+        if (object == null || object.get(key) == null || object.get(key).isNull() || !object.get(key).isString()) {
+            return "";
+        }
+        return object.get(key).string();
     }
 
     private static String guard(Source current, Row row) {
