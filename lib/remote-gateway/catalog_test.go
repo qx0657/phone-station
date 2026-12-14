@@ -404,7 +404,7 @@ func TestLegacyGalleryFreeze(t *testing.T) {
 			Name        string `json:"name"`
 			InputSchema struct {
 				Properties map[string]json.RawMessage `json:"properties"`
-				Required   []string                  `json:"required"`
+				Required   []string                   `json:"required"`
 			} `json:"inputSchema"`
 		} `json:"tools"`
 	}
@@ -433,15 +433,15 @@ func TestLegacyGalleryFreeze(t *testing.T) {
 	if albums == nil || items == nil {
 		t.Fatal("missing media tools")
 	}
-	if len(albums.Required) != 0 || len(albums.Properties) != 1 || albums.Properties["fresh"] == nil || albums.Properties["galleryVersion"] != nil || albums.Properties["snapshot"] != nil {
+	if len(albums.Required) != 0 || len(albums.Properties) != 2 || albums.Properties["fresh"] == nil || albums.Properties["galleryVersion"] == nil || albums.Properties["snapshot"] != nil {
 		t.Fatal("albums schema", albums.Properties)
 	}
-	for _, key := range []string{"album", "fresh", "offset", "limit", "includeAlbums"} {
+	for _, key := range []string{"album", "fresh", "offset", "limit", "includeAlbums", "galleryVersion", "snapshot", "cursor"} {
 		if items.Properties[key] == nil {
 			t.Fatal("items missing", key)
 		}
 	}
-	if len(items.Required) != 0 || len(items.Properties) != 5 || items.Properties["galleryVersion"] != nil || items.Properties["snapshot"] != nil || items.Properties["cursor"] != nil {
+	if len(items.Required) != 0 || len(items.Properties) != 8 {
 		t.Fatal("items schema", items.Properties)
 	}
 
@@ -640,4 +640,150 @@ func toolText(payload string) []byte {
 		panic(err)
 	}
 	return raw
+}
+
+func TestGalleryGatewayForwardsRaw(t *testing.T) {
+	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
+	ctx := context.Background()
+	listed, status := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"list","method":"tools/list"}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		t.Fatal("catalog called the phone")
+		return "", nil, errors.New("phone")
+	})
+	if status != http.StatusOK || !bytes.Contains(listed, []byte("Version 1")) || !bytes.Contains(listed, []byte("Version 2")) {
+		t.Fatal(status, string(listed))
+	}
+	var catalog struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				InputSchema struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+					Required []string `json:"required"`
+				} `json:"inputSchema"`
+				Annotations struct {
+					ReadOnly    bool `json:"readOnlyHint"`
+					Destructive bool `json:"destructiveHint"`
+				} `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(listed, &catalog) != nil {
+		t.Fatal("list")
+	}
+	var albums, items bool
+	for _, tool := range catalog.Result.Tools {
+		if tool.Name != "media_albums" && tool.Name != "media_items" {
+			continue
+		}
+		if !tool.Annotations.ReadOnly || tool.Annotations.Destructive || len(tool.InputSchema.Required) != 0 {
+			t.Fatal(tool.Name, "flags")
+		}
+		if tool.Name == "media_albums" {
+			albums = true
+			if tool.InputSchema.Properties["fresh"].Type != "boolean" || tool.InputSchema.Properties["galleryVersion"].Type != "integer" || len(tool.InputSchema.Properties) != 2 {
+				t.Fatal("album fields")
+			}
+		}
+		if tool.Name == "media_items" {
+			items = true
+			want := map[string]string{
+				"album": "string", "fresh": "boolean", "offset": "integer", "limit": "integer",
+				"includeAlbums": "boolean", "galleryVersion": "integer", "snapshot": "string", "cursor": "string",
+			}
+			if len(tool.InputSchema.Properties) != len(want) {
+				t.Fatal("item fields", len(tool.InputSchema.Properties))
+			}
+			for key, kind := range want {
+				if tool.InputSchema.Properties[key].Type != kind {
+					t.Fatal(key, tool.InputSchema.Properties[key].Type)
+				}
+			}
+		}
+	}
+	if !albums || !items {
+		t.Fatal("tools")
+	}
+
+	const cursor = "0123456789abcdef0123456789abcdef.1.1"
+	page := `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","start":0,"count":1,"items":[],"hasMore":true,"nextCursor":"` + cursor + `","truncated":false}`
+	cases := []struct {
+		name string
+		args string
+		keep map[string]string
+		drop []string
+	}{
+		{"media_albums", `{}`, map[string]string{}, []string{"galleryVersion", "snapshot", "cursor", "fresh"}},
+		{"media_albums", `{"fresh":true}`, map[string]string{"fresh": "true"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_albums", `{"galleryVersion":2,"fresh":true}`, map[string]string{"galleryVersion": "2", "fresh": "true"}, []string{"snapshot", "cursor"}},
+		{"media_items", `{"album":"all","offset":0,"limit":200,"includeAlbums":false,"fresh":false}`, map[string]string{"album": `"all"`, "offset": "0", "limit": "200", "includeAlbums": "false", "fresh": "false"}, []string{"galleryVersion", "snapshot", "cursor"}},
+		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","album":"dir/DCIM/Camera","limit":1}`, map[string]string{"galleryVersion": "2", "snapshot": `"0123456789abcdef0123456789abcdef"`, "album": `"dir/DCIM/Camera"`, "limit": "1"}, []string{"cursor", "fresh", "offset", "includeAlbums"}},
+		{"media_items", `{"galleryVersion":2,"snapshot":"0123456789abcdef0123456789abcdef","cursor":"` + cursor + `","limit":1}`, map[string]string{"cursor": `"` + cursor + `"`, "galleryVersion": "2", "limit": "1"}, []string{"fresh", "offset"}},
+		{"media_items", `{"cursor":null,"limit":9007199254740993}`, map[string]string{"cursor": "null", "limit": "9007199254740993"}, []string{"galleryVersion"}},
+	}
+	for _, item := range cases {
+		var got []byte
+		body, code := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"g09","method":"tools/call","params":{"name":"`+item.name+`","arguments":`+item.args+`}}`), func(_ context.Context, op, method string, args []byte) (string, []byte, error) {
+			wantMethod := "media.albums"
+			if item.name == "media_items" {
+				wantMethod = "media.items"
+			}
+			if got != nil || op == "" || method != wantMethod {
+				t.Fatal("call", method, op)
+			}
+			got = append([]byte(nil), args...)
+			if item.name == "media_items" && strings.Contains(item.args, cursor) {
+				return "complete", []byte(page), nil
+			}
+			return "complete", []byte(`{"albums":[{"id":"all","name":"全部","count":0,"bytes":0}],"truncated":false}`), nil
+		})
+		if code != http.StatusOK || got == nil {
+			t.Fatal(item.name, code, string(body))
+		}
+		fields := map[string]json.RawMessage{}
+		if json.Unmarshal(got, &fields) != nil {
+			t.Fatal(string(got))
+		}
+		for key, raw := range item.keep {
+			if string(fields[key]) != raw {
+				t.Fatal(item.name, key, string(fields[key]), raw)
+			}
+		}
+		for _, key := range item.drop {
+			if _, ok := fields[key]; ok {
+				t.Fatal(item.name, "added", key, string(got))
+			}
+		}
+		if item.args == `{}` && !bytes.Contains(body, []byte("全部")) {
+			t.Fatal("chinese name", string(body))
+		}
+	}
+
+	denied := []byte(`{"content":[{"type":"text","text":"{\"error\":\"当前手机暂不支持这个图库版本。\",\"code\":\"UNSUPPORTED_GALLERY_VERSION\"}"}],"isError":true}`)
+	body, code := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"err","method":"tools/call","params":{"name":"media_albums","arguments":{"galleryVersion":2,"fresh":true}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", denied, nil
+	})
+	if code != http.StatusOK || !bytes.Contains(body, []byte(`"isError":true`)) || !bytes.Contains(body, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(body, []byte("当前手机暂不支持这个图库版本。")) {
+		t.Fatal(code, string(body))
+	}
+	down, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"down","method":"tools/call","params":{"name":"media_items","arguments":{"galleryVersion":2}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "", nil, errors.New("down")
+	})
+	if bytes.Contains(down, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(down, []byte("无法连接手机")) {
+		t.Fatal(string(down))
+	}
+	failed, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"fail","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "failed", []byte(`{"error":"系统图库暂时读不出来。"}`), nil
+	})
+	if bytes.Contains(failed, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(failed, []byte("系统图库暂时读不出来。")) {
+		t.Fatal(string(failed))
+	}
+	broken, _ := g.oneCaller(ctx, []byte(`{"jsonrpc":"2.0","id":"bad","method":"tools/call","params":{"name":"media_items","arguments":{}}}`), func(context.Context, string, string, []byte) (string, []byte, error) {
+		return "complete", []byte("not-json"), nil
+	})
+	if bytes.Contains(broken, []byte("UNSUPPORTED_GALLERY_VERSION")) || !bytes.Contains(broken, []byte("badReply")) {
+		t.Fatal(string(broken))
+	}
 }
