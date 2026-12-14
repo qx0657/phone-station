@@ -268,21 +268,48 @@ func (s *LocalSession) SetPeerDialer(dial func(context.Context, string) (net.Con
 	s.startInbox()
 }
 
-// Pull asks the phone to send one file on the existing share stream and returns those bytes.
+var pullTempRoot = func() string { return "" }
+
+// Pull is the byte adapter over PullFile. Task 12 caps this path at 8 MiB.
 func (s *LocalSession) Pull(ctx context.Context, phonePath string) ([]byte, error) {
-	if _, err := phoneFile(phonePath); err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp("", "ps-pull-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	file, err := os.Create(filepath.Join(dir, pullShareName))
+	file, err := s.PullFile(ctx, phonePath)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	if file.Size() == 0 {
+		return []byte{}, nil
+	}
+	buf := make([]byte, file.Size())
+	if _, err := io.ReadFull(file, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// PullFile asks the phone for one file. On success the caller owns the temp
+// file and must Close it. On failure every temp made for this attempt is gone,
+// and the session can pull again.
+func (s *LocalSession) PullFile(ctx context.Context, phonePath string) (OriginalFile, error) {
+	if _, err := phoneFile(phonePath); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(pullTempRoot(), "ps-pull-")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.OpenFile(filepath.Join(dir, pullShareName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	owned := &ownedFile{file: raw, dir: dir}
+	delivered := false
+	defer func() {
+		if !delivered {
+			_ = owned.Close()
+		}
+	}()
 	s.startInbox()
 	s.inbox.mu.Lock()
 	if s.inbox.pullName != "" {
@@ -290,7 +317,7 @@ func (s *LocalSession) Pull(ctx context.Context, phonePath string) ([]byte, erro
 		return nil, errors.New("share")
 	}
 	s.inbox.pullName = pullShareName
-	s.inbox.pullFile = file
+	s.inbox.pullFile = raw
 	s.inbox.mu.Unlock()
 	defer func() {
 		s.inbox.mu.Lock()
@@ -304,17 +331,32 @@ func (s *LocalSession) Pull(ctx context.Context, phonePath string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	state, _, err := s.Call(ctx, newShareOp(), "file.pull", params)
+	state, body, err := s.Call(ctx, newShareOp(), "file.pull", params)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if state != "complete" {
 		return nil, errors.New("share")
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	info, err := raw.Stat()
+	if err != nil {
 		return nil, err
 	}
-	return io.ReadAll(file)
+	var reply struct {
+		Size int64 `json:"size"`
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.Size < 0 || reply.Size != info.Size() || reply.Size > MaxShareBytes {
+		return nil, ErrFileIncomplete
+	}
+	if err := shareSeek(raw); err != nil {
+		return nil, err
+	}
+	owned.size = reply.Size
+	delivered = true
+	return owned, nil
 }
 
 // PeerAddress tells the phone which address to dial and returns the phone's candidate.
@@ -485,44 +527,21 @@ func WriteShareFrames(w io.Writer, name string, r io.Reader, size int) error {
 	return nil
 }
 
-// ReadShareFrames reads the frames WriteShareFrames wrote and returns the file bytes.
+// ReadShareFrames is the byte adapter over ReadShareFile.
 func ReadShareFrames(r io.Reader) ([]byte, error) {
-	headerFrame, err := readStreamFrame(r)
+	file, err := ReadShareFile(r)
 	if err != nil {
 		return nil, err
 	}
-	if headerFrame.Kind != KindMessage {
-		return nil, errors.New("share")
+	defer file.Close()
+	if file.Size() == 0 {
+		return []byte{}, nil
 	}
-	var header struct {
-		Type string `json:"type"`
-		Name string `json:"name"`
-		Size int    `json:"size"`
+	buf := make([]byte, file.Size())
+	if _, err := io.ReadFull(file, buf); err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(headerFrame.Payload, &header) != nil || header.Type != "share" || header.Name == "" || header.Size < 0 {
-		return nil, errors.New("share")
-	}
-	var body []byte
-	for {
-		frame, err := readStreamFrame(r)
-		if err != nil {
-			return nil, err
-		}
-		if frame.Kind != KindData || frame.Channel != 7 {
-			return nil, errors.New("share")
-		}
-		body = append(body, frame.Payload...)
-		if frame.Flags&FlagEnd != 0 {
-			break
-		}
-		if len(body) > header.Size {
-			return nil, errors.New("share")
-		}
-	}
-	if len(body) != header.Size {
-		return nil, errors.New("share")
-	}
-	return body, nil
+	return buf, nil
 }
 
 func writeStreamFrame(w io.Writer, frame Frame) error {

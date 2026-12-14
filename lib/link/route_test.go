@@ -81,6 +81,26 @@ func TestFetchOriginalFallsBackWithoutListening(t *testing.T) {
 	}
 }
 
+func TestFetchFileDoesNotWalkAfterDenied(t *testing.T) {
+	next := 0
+	_, route, err := FetchFile(context.Background(), "/storage/emulated/0/DCIM/a.jpg", FilePlan{
+		Direct: func(context.Context, string) (OriginalFile, error) {
+			return nil, ErrFileDenied
+		},
+		Peer: func(context.Context, string) (OriginalFile, error) {
+			next++
+			return nil, nil
+		},
+		Relay: func(context.Context, string) (OriginalFile, error) {
+			next++
+			return nil, nil
+		},
+	})
+	if !errors.Is(err, ErrFileDenied) || route != FileDirect || next != 0 {
+		t.Fatalf("route %s err %v next %d", route, err, next)
+	}
+}
+
 func TestDialPeerOnlyDials(t *testing.T) {
 	conn, err := DialPeer(context.Background(), "203.0.113.5:9", func(ctx context.Context, address string) (net.Conn, error) {
 		if address != "203.0.113.5:9" {

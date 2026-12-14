@@ -290,6 +290,60 @@ func TestPullOriginalLargerThanEightMiB(t *testing.T) {
 	}
 }
 
+func TestPullFileReclaimsFailureAndRetries(t *testing.T) {
+	root := t.TempDir()
+	prev := pullTempRoot
+	pullTempRoot = func() string { return root }
+	defer func() { pullTempRoot = prev }()
+	phone, mac := newPair(t)
+	listener := listenPair(t, phone, mac)
+	defer listener.Close()
+	accepted := acceptAsync(listener)
+	session, err := DialLocal(listener.Addr(), mac.identity, phone.peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	remote := awaitSession(t, accepted)
+	defer remote.Close()
+	remote.SetShareSource(func(string) (io.ReadCloser, int, error) {
+		return nil, 0, os.ErrNotExist
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := session.PullFile(ctx, "/storage/emulated/0/DCIM/wide.jpg"); err == nil {
+		t.Fatal("cancelled pull delivered a file")
+	}
+	if leftover(t, root) {
+		t.Fatal("cancelled pull left a temp file")
+	}
+	remote.SetShareSource(func(path string) (io.ReadCloser, int, error) {
+		if path != "/storage/emulated/0/DCIM/wide.jpg" {
+			return nil, 0, os.ErrNotExist
+		}
+		return io.NopCloser(bytes.NewReader([]byte{9})), 1, nil
+	})
+	ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	file, err := session.PullFile(ctx, "/storage/emulated/0/DCIM/wide.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(file)
+	if err != nil || !bytes.Equal(got, []byte{9}) || file.Size() != 1 {
+		t.Fatalf("retry %v %v size %d", got, err, file.Size())
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if leftover(t, root) {
+		t.Fatal("closed pull left a temp file")
+	}
+}
+
 func TestPeerCandidateRefusesWithoutListening(t *testing.T) {
 	local, err := PeerCandidate()
 	if err != nil {
