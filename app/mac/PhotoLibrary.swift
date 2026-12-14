@@ -104,7 +104,7 @@ final class PhotoLibraryModel: ObservableObject {
     @Published var failureAction: PhotoFailureAction?
     @Published private(set) var userScrolled = false
     private let thumbnailDirectory: URL
-    init(thumbnailDirectory: URL, preference: GalleryPreference = .legacy, transport: (any GalleryTransport)? = nil, newID: @escaping () -> UUID = { UUID() }) {
+    init(thumbnailDirectory: URL, preference: GalleryPreference = .preferV2, transport: (any GalleryTransport)? = nil, newID: @escaping () -> UUID = { UUID() }) {
         self.thumbnailDirectory = thumbnailDirectory
         self.preference = preference
         self.injected = transport

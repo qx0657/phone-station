@@ -83,12 +83,11 @@ final class StorageScanTest {
             Json enhanced = ops.storageClean("preview", "enhanced", false, List.of(), null);
             expect(enhanced.get("packages").array().size() == 2, "enhanced lists other");
             mustThrow(() -> ops.storageClean("execute", "standard", true, List.of("com.example.app"), null), "不在这次预览里");
+            expect(StorageClean.writesEnabled, "writes default on");
+            StorageClean.writesEnabled = false;
             mustThrow(() -> ops.storageClean("execute", "standard", true, List.of(StorageClean.OWN), null), "这次没有执行");
-            expect(Files.exists(cache.resolve("temp.bin")), "switch off leaves the cache");
-            StorageClean.configureWrites("yes");
-            expect(!StorageClean.writesEnabled, "unknown switch stays off");
-            StorageClean.configureWrites("true");
-            expect(StorageClean.writesEnabled, "explicit true enables writes");
+            expect(Files.exists(cache.resolve("temp.bin")), "explicit off leaves the cache");
+            StorageClean.writesEnabled = true;
             Json done = ops.storageClean("execute", "standard", true, List.of(StorageClean.OWN), null);
             expect(!Files.exists(cache.resolve("temp.bin")), "cache cleared");
             expect(Files.exists(keep), "symlink target remains");

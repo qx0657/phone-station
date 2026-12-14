@@ -49,17 +49,12 @@ final class CleanSession: ObservableObject, CleanServing {
     private let folder: URL
     private let file: URL
 
-    init(folder: URL, enabled: Bool? = nil, defaults: UserDefaults = .standard, plan: CleanBatchPlan = .requireFreshPreview) {
+    init(folder: URL, enabled: Bool? = nil, plan: CleanBatchPlan = .requireFreshPreview) {
         self.folder = folder
         self.file = folder.appendingPathComponent("clean.json")
-        if let enabled {
-            batchEnabled = enabled
-        } else if let raw = defaults.object(forKey: "cleanBatchEnabled") as? String {
-            batchEnabled = raw == "true"
-        } else {
-            batchEnabled = false
-        }
-        self.plan = self.batchEnabled ? plan : .legacy
+        let batch = enabled ?? true
+        batchEnabled = batch
+        self.plan = batch ? plan : .legacy
         restore()
     }
 

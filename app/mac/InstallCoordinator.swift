@@ -45,16 +45,10 @@ final class InstallCoordinator: ObservableObject, InstallCoordinating {
     private let folder: URL
     private let file: URL
 
-    init(folder: URL, enabled: Bool? = nil, defaults: UserDefaults = .standard) {
+    init(folder: URL, enabled: Bool? = nil) {
         self.folder = folder
         self.file = folder.appendingPathComponent("installs.json")
-        if let enabled {
-            self.enabled = enabled
-        } else if let raw = defaults.object(forKey: "managedInstallEnabled") as? String {
-            self.enabled = raw == "true"
-        } else {
-            self.enabled = false
-        }
+        self.enabled = enabled ?? true
         restore()
     }
 
@@ -419,24 +413,17 @@ enum InstallRecoveryFixture {
         let reloaded = InstallCoordinator(folder: folder.appendingPathComponent("hang"), enabled: true)
         precondition(reloaded.installRuns == 0 && reloaded.phase(of: hangKey) == .unknown, "restart does not resume installing")
 
-        let offName = "phone-station-install-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: offName)!
-        defaults.removePersistentDomain(forName: offName)
-        defer { defaults.removePersistentDomain(forName: offName) }
-        let missing = InstallCoordinator(folder: folder.appendingPathComponent("off-missing"), defaults: defaults)
-        precondition(!missing.enabled)
+        let ready = InstallCoordinator(folder: folder.appendingPathComponent("default-on"))
+        precondition(ready.enabled, "install coordination defaults on")
+        try! ready.register(InstallRequest(key: OperationKey(owner: device, taskID: UUID()), transferID: UUID(), phonePath: pathA))
+        let off = InstallCoordinator(folder: folder.appendingPathComponent("explicit-off"), enabled: false)
+        precondition(!off.enabled)
         var thrown = false
         do {
-            try missing.register(InstallRequest(key: firstKey, transferID: UUID(), phonePath: pathA))
+            try off.register(InstallRequest(key: firstKey, transferID: UUID(), phonePath: pathA))
         } catch {
             thrown = true
         }
-        precondition(thrown && missing.installRuns == 0)
-        defaults.set("true", forKey: "managedInstallEnabled")
-        precondition(InstallCoordinator(folder: folder.appendingPathComponent("off-on"), defaults: defaults).enabled)
-        defaults.set("1", forKey: "managedInstallEnabled")
-        precondition(!InstallCoordinator(folder: folder.appendingPathComponent("off-one"), defaults: defaults).enabled)
-        defaults.set(true, forKey: "managedInstallEnabled")
-        precondition(!InstallCoordinator(folder: folder.appendingPathComponent("off-bool"), defaults: defaults).enabled)
+        precondition(thrown && off.installRuns == 0, "an explicit off coordinator does not install")
     }
 }

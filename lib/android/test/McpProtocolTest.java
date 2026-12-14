@@ -100,7 +100,7 @@ final class McpProtocolTest {
         System.out.println("McpProtocolTest ok");
     }
 
-    /** G01. Old catalog fields and the real tool envelope. No-source must not become an empty album list. */
+    /** G01. Old catalog fields and the real tool envelope. The old reader is selected explicitly. */
     private static void legacyGalleryFreeze(FileOps files, Json listResult) {
         Json albumsTool = null;
         Json itemsTool = null;
@@ -134,9 +134,11 @@ final class McpProtocolTest {
 
         MediaLibrary.Library previous = MediaLibrary.library;
         boolean previousWalk = MediaLibrary.directoryWalk;
+        GalleryContract.Mode previousMode = MediaLibrary.toolMode;
         long previousClock = MediaLibrary.clockMillis;
         try {
             MediaLibrary.dropSnapshot();
+            MediaLibrary.toolMode = GalleryContract.Mode.LEGACY_ONLY;
             MediaLibrary.clockMillis = 1_700_000_000_000L;
             MediaLibrary.directoryWalk = false;
             MediaLibrary.library = null;
@@ -179,6 +181,7 @@ final class McpProtocolTest {
         } finally {
             MediaLibrary.library = previous;
             MediaLibrary.directoryWalk = previousWalk;
+            MediaLibrary.toolMode = previousMode;
             MediaLibrary.clockMillis = previousClock;
             MediaLibrary.dropSnapshot();
         }
@@ -284,8 +287,8 @@ final class McpProtocolTest {
 
     /** G13. The public tool name follows the same mode switch as the internal reader. */
     private static void sharedChannels(FileOps files) throws Exception {
-        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
-        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.OPT_IN, "production wire stays opt-in");
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.SHARED, "tool default is shared");
+        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.SHARED, "production reads are shared");
         MediaLibrary.Library previousLibrary = MediaLibrary.library;
         boolean previousWalk = MediaLibrary.directoryWalk;
         GalleryContract.Reader previousSession = MediaLibrary.session;

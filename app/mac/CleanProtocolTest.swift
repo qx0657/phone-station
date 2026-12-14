@@ -5,7 +5,7 @@ enum CleanProtocolTest {
     @MainActor
     static func main() async {
         rejectAmbiguousPayloads()
-        switchStaysOffUnlessExact()
+        defaultBatchIsOn()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clean-protocol-\(UUID().uuidString)", isDirectory: true)
         await CleanRecoveryFixture.run(folder: folder)
         try? FileManager.default.removeItem(at: folder)
@@ -35,24 +35,11 @@ enum CleanProtocolTest {
     }
 
     @MainActor
-    private static func switchStaysOffUnlessExact() {
-        let name = "phone-station-clean-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        defer { defaults.removePersistentDomain(forName: name) }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
-        let missing = CleanSession(folder: root.appendingPathComponent("missing"), defaults: defaults)
-        precondition(!missing.batchEnabled && missing.plan == .legacy)
-        defaults.set("true", forKey: "cleanBatchEnabled")
-        let enabled = CleanSession(folder: root.appendingPathComponent("on"), defaults: defaults)
-        precondition(enabled.batchEnabled && enabled.plan == .requireFreshPreview)
-        for raw in ["1", "yes", "TRUE", "true "] {
-            defaults.set(raw, forKey: "cleanBatchEnabled")
-            let session = CleanSession(folder: root.appendingPathComponent(raw), defaults: defaults)
-            precondition(!session.batchEnabled && session.plan == .legacy, raw)
-        }
-        defaults.set(true, forKey: "cleanBatchEnabled")
-        let flagged = CleanSession(folder: root.appendingPathComponent("bool"), defaults: defaults)
-        precondition(!flagged.batchEnabled && flagged.plan == .legacy, "a non-string value stays off")
+    private static func defaultBatchIsOn() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clean-default-\(UUID().uuidString)", isDirectory: true)
+        let session = CleanSession(folder: root.appendingPathComponent("default"))
+        precondition(session.batchEnabled && session.plan == .requireFreshPreview, "the default batch is on")
+        let off = CleanSession(folder: root.appendingPathComponent("off"), enabled: false)
+        precondition(!off.batchEnabled && off.plan == .legacy, "an explicit false stays on the old batch")
     }
 }

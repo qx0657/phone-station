@@ -159,8 +159,7 @@ final class GalleryWireTest {
     }
 
     private static void modes() {
-        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.OPT_IN, "production stays opt-in");
-        expect(GalleryWire.PRODUCTION_MODE != GalleryContract.Mode.SHARED, "production does not enable shared");
+        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.SHARED, "production reads are shared");
         Library blocked = new Library(sampleRows());
         Harness legacy = new Harness(blocked, () -> SNAP);
         GalleryWire old = legacy.wire(GalleryContract.Mode.LEGACY_ONLY, GalleryWireTest::envelope);
@@ -169,7 +168,7 @@ final class GalleryWireTest {
 
         Library opted = new Library(sampleRows());
         Harness opt = new Harness(opted, () -> SNAP);
-        GalleryWire wire = opt.wire(GalleryWire.PRODUCTION_MODE, GalleryWireTest::envelope);
+        GalleryWire wire = opt.wire(GalleryContract.Mode.OPT_IN, GalleryWireTest::envelope);
         Json summary = wire.albums(HOME, Json.obj().put("galleryVersion", 2), opt.budget);
         expect(summary.get("galleryVersion").longValue() == 2L && opted.scans == 1, "opt-in serves v2");
         int scans = opted.scans;
@@ -407,11 +406,10 @@ final class GalleryWireTest {
         expect(freshRows.scans == afterFresh, "the expired v2 page does not scan");
     }
 
-    /** The tool entry selects the reader. Production defaults stay LEGACY_ONLY and OPT_IN. */
+    /** The tool entry selects the reader. Production defaults are SHARED. */
     private static void sharedTool() {
-        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
-        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.OPT_IN, "wire default stays opt-in");
-        expect(GalleryWire.PRODUCTION_MODE != GalleryContract.Mode.SHARED, "wire default is not shared");
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.SHARED, "tool default is shared");
+        expect(GalleryWire.PRODUCTION_MODE == GalleryContract.Mode.SHARED, "production reads are shared");
         GalleryContract.Reader previousSession = MediaLibrary.session;
         GalleryContract.Mode previousMode = MediaLibrary.toolMode;
         MediaLibrary.Library previousLibrary = MediaLibrary.library;
