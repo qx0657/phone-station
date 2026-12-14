@@ -7,13 +7,19 @@ extension Station {
                          timeout: TimeInterval = 45) async throws -> Data {
         let generation = operations.generation
         guard route.available, route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
-        let data = try await ClipboardRPC.call(endpoint: route.endpoint, token: route.token, name: name,
-                                                arguments: arguments, timeout: timeout) { @MainActor in
-            guard route == self.workstationReadRoute, self.operations.generation == generation else { throw CancellationError() }
+        do {
+            let data = try await ClipboardRPC.call(endpoint: route.endpoint, token: route.token, name: name,
+                                                    arguments: arguments, timeout: timeout) { @MainActor in
+                guard route == self.workstationReadRoute, self.operations.generation == generation else { throw CancellationError() }
+            }
+            try Task.checkCancellation()
+            guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+            return data
+        } catch {
+            try Task.checkCancellation()
+            guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
+            throw error
         }
-        try Task.checkCancellation()
-        guard route == workstationReadRoute, operations.generation == generation else { throw CancellationError() }
-        return data
     }
 
     func libraryCall(_ route: WorkstationReadRoute, _ name: String, _ arguments: [String: Any] = [:],
@@ -112,12 +118,15 @@ struct LibraryConnection: View {
 struct LibraryReadError: View {
     @ObservedObject var station: Station
     let message: String
+    var actionTitle = "重新读取"
     var retry: () -> Void
     var body: some View {
         VStack(spacing: 8) {
             LibraryMessage(symbol: "exclamationmark.circle", title: "暂时无法读取", detail: message,
-                           actionTitle: "重新读取", action: retry).fixedSize(horizontal: false, vertical: true)
-            Button(StationL10n.text(PhotoRead.permissionAction)) { station.showSettings(.connection) }.buttonStyle(.link)
+                           actionTitle: actionTitle, action: retry).fixedSize(horizontal: false, vertical: true)
+            if actionTitle != PhotoRead.permissionAction {
+                Button(StationL10n.text(PhotoRead.permissionAction)) { station.showSettings(.connection) }.buttonStyle(.link)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

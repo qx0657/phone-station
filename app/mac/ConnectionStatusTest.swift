@@ -25,6 +25,7 @@ struct ConnectionStatusTest {
     @MainActor
     static func main() async {
         legacyGalleryFreeze()
+        await galleryReadBinding()
         workstationPresentationTest()
         operationBindingTest()
         activityReceiptsTest()
@@ -1371,9 +1372,342 @@ struct ConnectionStatusTest {
                             debug: notes.joined(separator: " | "))
     }
 
+    /// G12. A fake transport drives the real photo model. Nothing here deletes a file on the phone.
+    @MainActor
+    private final class GalleryScript: GalleryTransport {
+        struct Reply {
+            var data: Data?
+            var error: Error?
+            var hang = false
+            static func data(_ data: Data) -> Reply { Reply(data: data) }
+            static func error(_ error: Error) -> Reply { Reply(error: error) }
+            static var hang: Reply { Reply(hang: true) }
+        }
+
+        var replies: [Reply] = []
+        private(set) var requests: [GalleryRequest] = []
+        private var parked: [CheckedContinuation<Data, Error>] = []
+        var parkedCount: Int { parked.count }
+
+        func send(_ request: GalleryRequest, timeout: TimeInterval) async throws -> Data {
+            precondition(timeout == 60, "gallery list timeout \(timeout)")
+            requests.append(request)
+            precondition(!replies.isEmpty, "no reply for \(Self.describe(request))")
+            let reply = replies.removeFirst()
+            if reply.hang {
+                return try await withCheckedThrowingContinuation { parked.append($0) }
+            }
+            if let error = reply.error { throw error }
+            return reply.data ?? Data()
+        }
+
+        func finishOldest(_ data: Data) {
+            precondition(!parked.isEmpty, "nothing parked")
+            parked.removeFirst().resume(returning: data)
+        }
+
+        func failOldest(_ error: Error) {
+            precondition(!parked.isEmpty, "nothing parked")
+            parked.removeFirst().resume(throwing: error)
+        }
+
+        static func describe(_ request: GalleryRequest) -> String {
+            switch request {
+            case .albums(let preference, let fresh):
+                return "albums \(preference) fresh=\(fresh)"
+            case .items(let page):
+                return "items \(page.album) \(page.position)"
+            }
+        }
+    }
+
+    @MainActor
+    private static func galleryReadBinding() async {
+        let station = Station()
+        let route = WorkstationReadRoute(available: true, endpoint: "http://gallery.test", token: "token-a",
+                                          device: "phone-a", channel: "local")
+        let home = "/storage/emulated/0"
+        func photo(_ folder: String, _ name: String) -> String { home + "/" + folder + "/" + name }
+        func item(_ path: String, _ album: String, _ modified: Int) -> String {
+            let name = (path as NSString).lastPathComponent
+            return #"{"path":"\#(path)","name":"\#(name)","kind":"photo","bytes":1,"modified":\#(modified),"album":"\#(album)"}"#
+        }
+        func v1Page(_ album: String, _ offset: Int, _ count: Int, _ hasMore: Bool, _ items: [String]) -> Data {
+            let more = hasMore ? "true" : "false"
+            let body = #"{"album":"\#(album)","offset":\#(offset),"count":\#(count),"hasMore":\#(more),"truncated":false,"items":[\#(items.joined(separator: ","))]}"#
+            return Data(body.utf8)
+        }
+        func tool(_ code: String, _ message: String) -> Error {
+            ClipboardRPC.Failure(message: message, code: code, layer: .tool, rawCode: code, fromTool: true)
+        }
+        func integer(_ request: GalleryRequest, _ key: String) -> Int? {
+            if let value = request.arguments[key] as? Int { return value }
+            return (request.arguments[key] as? NSNumber)?.intValue
+        }
+        func itemAlbum(_ request: GalleryRequest) -> String? {
+            if case .items(let page) = request { return page.album }
+            return nil
+        }
+        let banned = ["UNSUPPORTED_GALLERY_VERSION", "SNAPSHOT_EXPIRED", "Exception", "cursor", "snapshot", "timeout", "permission_denied"]
+        func clean(_ text: String, _ note: String) {
+            let lower = text.lowercased()
+            for word in banned {
+                precondition(!lower.contains(word.lowercased()), "\(note) contains \(word): \(text)")
+            }
+        }
+        func until(_ note: String, _ ready: () -> Bool) async {
+            for _ in 0..<80 where !ready() { await Task.yield() }
+            precondition(ready(), note)
+        }
+        func model(_ script: GalleryScript, preference: GalleryPreference = .legacy) -> PhotoLibraryModel {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gallery-g12-\(UUID().uuidString)", isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return PhotoLibraryModel(thumbnailDirectory: directory, preference: preference, transport: script)
+        }
+
+        let offlineScript = GalleryScript()
+        let offlineModel = model(offlineScript)
+        let offline = WorkstationReadRoute(available: false, endpoint: route.endpoint, token: route.token,
+                                            device: route.device, channel: route.channel)
+        await offlineModel.ensure(station: station, route: offline)
+        precondition(offlineScript.requests.isEmpty, "unavailable route sent \(offlineScript.requests.count)")
+
+        let script = GalleryScript()
+        let library = model(script)
+        let summary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":2,"bytes":2,"path":"/storage/emulated/0/DCIM/Camera"},{"id":"Vendor/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/Vendor/Camera"},{"id":"Pictures/Screenshots","name":"截图","count":1,"bytes":1,"path":"/storage/emulated/0/Pictures/Screenshots"},{"id":"Tencent/MicroMsg","name":"微信","count":1,"bytes":1,"path":"/storage/emulated/0/Tencent/MicroMsg"},{"id":"Download/Album","name":"其他","count":1,"bytes":1,"path":"/storage/emulated/0/Download/Album"}],"truncated":false}"#.utf8)
+        script.replies = [
+            .data(summary),
+            .data(v1Page("DCIM/Camera", 0, 2, true, [item(photo("DCIM/Camera", "a.jpg"), "DCIM/Camera", 50)])),
+            .error(URLError(.timedOut)),
+        ]
+        await library.ensure(station: station, route: route)
+        precondition(script.requests.first?.arguments.isEmpty == true, "legacy summary sent \(script.requests.first?.arguments ?? [:])")
+        precondition(script.requests.compactMap(itemAlbum) == ["DCIM/Camera", "Vendor/Camera"], "opened \(script.requests.map(GalleryScript.describe))")
+        precondition(integer(script.requests[1], "offset") == 0 && integer(script.requests[1], "limit") == 36)
+        precondition((script.requests[1].arguments["includeAlbums"] as? Bool) == false)
+        precondition(script.requests[1].arguments["galleryVersion"] == nil)
+        precondition(library.items.contains { $0.name == "a.jpg" } && !library.items.contains { $0.name == "b.jpg" })
+        precondition(library.failure.contains("超时") && library.failureAction == .retryPage)
+        clean(library.failure, "timeout")
+        precondition(script.requests.compactMap(itemAlbum).filter { $0 == "Download/Album" }.isEmpty, "fourth group before scroll")
+
+        script.replies = [
+            .data(v1Page("Vendor/Camera", 0, 1, false, [item(photo("Vendor/Camera", "b.jpg"), "Vendor/Camera", 40)])),
+            .data(v1Page("Pictures/Screenshots", 0, 1, false, [item(photo("Pictures/Screenshots", "c.jpg"), "Pictures/Screenshots", 30)])),
+            .data(v1Page("Tencent/MicroMsg", 0, 1, false, [item(photo("Tencent/MicroMsg", "d.jpg"), "Tencent/MicroMsg", 20)])),
+        ]
+        await library.performFailure(station: station, route: route)
+        precondition(library.failure.isEmpty && library.failureAction == nil)
+        precondition(library.groups.map(\.id) == ["camera", "screenshots", "wechat"], "\(library.groups.map(\.id))")
+        precondition(library.groups.first { $0.id == "camera" }?.hasMore == true)
+        precondition(library.hasLaterGroups)
+        precondition(!library.userScrolled)
+        precondition(script.requests.compactMap(itemAlbum).filter { $0 == "Download/Album" }.isEmpty, "fourth group still waiting")
+        let seen = Set(library.items.map(\.name))
+        precondition(seen.isSuperset(of: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]) && !seen.contains("e.jpg"))
+
+        script.replies = [.data(v1Page("Download/Album", 0, 1, false, [item(photo("Download/Album", "e.jpg"), "Download/Album", 10)]))]
+        library.noteScrolled(station: station, route: route)
+        await until("fourth group") { library.items.contains { $0.name == "e.jpg" } }
+        script.replies = [.data(v1Page("DCIM/Camera", 1, 2, false, [item(photo("DCIM/Camera", "a2.jpg"), "DCIM/Camera", 60)]))]
+        await library.loadPage("camera", station: station, route: route)
+        precondition(script.requests.compactMap(itemAlbum) == [
+            "DCIM/Camera", "Vendor/Camera", "Vendor/Camera", "Pictures/Screenshots", "Tencent/MicroMsg", "Download/Album", "DCIM/Camera",
+        ], "order \(script.requests.map(GalleryScript.describe))")
+        precondition(integer(script.requests.last!, "offset") == 1)
+        precondition(Set(library.items.map(\.name)).isSuperset(of: ["a.jpg", "a2.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]))
+        precondition(library.groups.map(\.id) == ["camera", "screenshots", "wechat", "other:其他"], "\(library.groups.map(\.id))")
+        let held = script.requests.count
+        await library.ensure(station: station, route: route)
+        precondition(script.requests.count == held, "redraw sent another request")
+
+        let keptScript = GalleryScript()
+        let kept = model(keptScript)
+        keptScript.replies = [
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "keep.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await kept.ensure(station: station, route: route)
+        precondition(kept.items.map(\.name) == ["keep.jpg"])
+        keptScript.replies = [.error(URLError(.timedOut))]
+        await kept.reload(station: station, route: route)
+        precondition(kept.items.map(\.name) == ["keep.jpg"], "failed refresh cleared the grid")
+        precondition(kept.failure.contains("超时") && kept.failureAction == .retryPage)
+        clean(kept.failure, "kept timeout")
+        keptScript.replies = [.data(Data(#"{"albums":[{"id":"all","name":"全部","count":0,"bytes":0}],"truncated":false}"#.utf8))]
+        await kept.reload(station: station, route: route)
+        precondition(kept.items.isEmpty && kept.groups.isEmpty && kept.failure.isEmpty, "empty library did not clear")
+
+        let deniedScript = GalleryScript()
+        let denied = model(deniedScript)
+        deniedScript.replies = [
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "secret.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await denied.ensure(station: station, route: route)
+        deniedScript.replies = [.error(tool("PERMISSION_DENIED", "PERMISSION_DENIED"))]
+        await denied.reload(station: station, route: route)
+        precondition(denied.items.isEmpty && denied.groups.isEmpty, "permission left the old grid")
+        precondition(denied.failure == "没有读取照片和视频的权限。" && denied.failureAction == .permissions)
+        clean(denied.failure, "permission")
+
+        let cache = LibraryCache()
+        let phoneA = LibraryCacheKey(endpoint: route.endpoint, device: "phone-a")
+        let phoneB = LibraryCacheKey(endpoint: route.endpoint, device: "phone-b")
+        let owned = cache.photos(for: phoneA)
+        owned.items = [PhotoTile(["path": photo("DCIM/Camera", "old.jpg"), "name": "old.jpg", "modified": 1, "bytes": 1])!]
+        let other = cache.photos(for: phoneB)
+        precondition(other !== owned && other.items.isEmpty, "new phone showed the previous library")
+        precondition(cache.photos(for: phoneB) === other)
+        let sameCache = LibraryCache()
+        let stable = sameCache.photos(for: phoneA)
+        precondition(sameCache.photos(for: phoneA) === stable, "same phone created a second model")
+
+        let lateScript = GalleryScript()
+        let late = model(lateScript)
+        lateScript.replies = [.hang, .hang, .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "good.jpg"), "DCIM/Camera", 5)]))]
+        let lateSummary = Data(#"{"albums":[{"id":"Download/Album","name":"其他","count":1,"bytes":1,"path":"/storage/emulated/0/Download/Album"}],"truncated":false}"#.utf8)
+        let goodSummary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        let firstRead = Task { await late.ensure(station: station, route: route) }
+        await until("first hang") { lateScript.parkedCount == 1 }
+        let refreshed = Task { await late.reload(station: station, route: route) }
+        await until("refresh hang") { lateScript.parkedCount == 2 }
+        lateScript.finishOldest(lateSummary)
+        for _ in 0..<30 { await Task.yield() }
+        precondition(lateScript.requests.count == 2, "late summary continued \(lateScript.requests.map(GalleryScript.describe))")
+        precondition(!late.items.contains { $0.name == "late.jpg" })
+        lateScript.finishOldest(goodSummary)
+        await until("refresh page") { late.items.contains { $0.name == "good.jpg" } }
+        precondition(!late.items.contains { $0.name == "late.jpg" })
+        await firstRead.value
+        await refreshed.value
+
+        let accessScript = GalleryScript()
+        let accessModel = model(accessScript)
+        accessScript.replies = [.hang]
+        let token1 = accessModel.openAccess()
+        let visit = Task { await accessModel.ensure(station: station, route: route) }
+        await until("access hang") { accessScript.parkedCount == 1 }
+        let token2 = accessModel.openAccess()
+        accessModel.closeAccess(token1)
+        precondition(accessScript.parkedCount == 1, "old access cancelled the current read")
+        accessModel.closeAccess(token2)
+        accessScript.failOldest(CancellationError())
+        await visit.value
+        precondition(accessModel.items.isEmpty && accessScript.requests.count == 1)
+
+        let downScript = GalleryScript()
+        let down = model(downScript, preference: .preferV2)
+        downScript.replies = [
+            .error(tool("UNSUPPORTED_GALLERY_VERSION", "UNSUPPORTED_GALLERY_VERSION")),
+            .data(Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)),
+            .data(v1Page("DCIM/Camera", 0, 1, false, [item(photo("DCIM/Camera", "down.jpg"), "DCIM/Camera", 5)])),
+        ]
+        await down.ensure(station: station, route: route)
+        precondition(down.items.contains { $0.name == "down.jpg" })
+        let albumCalls = downScript.requests.filter { if case .albums = $0 { return true }; return false }
+        precondition(albumCalls.count == 2, "downgrade calls \(albumCalls.map(GalleryScript.describe))")
+        precondition(integer(albumCalls[0], "galleryVersion") == 2)
+        precondition(albumCalls[1].arguments["galleryVersion"] == nil)
+        clean(down.failure, "downgrade")
+
+        let rpcScript = GalleryScript()
+        let rpc = model(rpcScript, preference: .preferV2)
+        rpcScript.replies = [.error(ClipboardRPC.Failure(message: "UNSUPPORTED_GALLERY_VERSION", code: "UNSUPPORTED_GALLERY_VERSION", layer: .rpc, rawCode: "UNSUPPORTED_GALLERY_VERSION", fromTool: false))]
+        await rpc.ensure(station: station, route: route)
+        precondition(rpcScript.requests.count == 1, "json-rpc version code downgraded")
+        precondition(rpc.items.isEmpty)
+        clean(rpc.failure, "json-rpc")
+
+        let expiredScript = GalleryScript()
+        let expired = model(expiredScript)
+        let oneSummary = Data(#"{"albums":[{"id":"DCIM/Camera","name":"相机","count":1,"bytes":1,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#.utf8)
+        expiredScript.replies = [
+            .data(oneSummary),
+            .error(tool("SNAPSHOT_EXPIRED", "SNAPSHOT_EXPIRED")),
+            .data(oneSummary),
+            .error(tool("SNAPSHOT_EXPIRED", "SNAPSHOT_EXPIRED")),
+        ]
+        await expired.ensure(station: station, route: route)
+        let expiredAlbums = expiredScript.requests.filter { if case .albums = $0 { return true }; return false }
+        precondition(expiredAlbums.count == 2 && expiredScript.requests.count == 4, "expiry \(expiredScript.requests.map(GalleryScript.describe))")
+        precondition(expired.failure == "图库已变化，请重新读取。" && expired.failureAction == .reread)
+        clean(expired.failure, "expired")
+
+        let cursorScript = GalleryScript()
+        let cursor = model(cursorScript)
+        cursorScript.replies = [
+            .data(oneSummary),
+            .error(tool("INVALID_CURSOR", "INVALID_CURSOR")),
+        ]
+        await cursor.ensure(station: station, route: route)
+        precondition(cursorScript.requests.count == 2, "invalid cursor reopened \(cursorScript.requests.map(GalleryScript.describe))")
+        precondition(cursor.failure == "读取位置无效，请重新读取。" && cursor.failureAction == .reread)
+        clean(cursor.failure, "cursor")
+
+        let brokenScript = GalleryScript()
+        let broken = model(brokenScript)
+        brokenScript.replies = [
+            .data(oneSummary),
+            .data(Data(#"{"album":"DCIM/Camera","count":1,"hasMore":false,"truncated":false,"items":[]}"#.utf8)),
+        ]
+        await broken.ensure(station: station, route: route)
+        precondition(broken.items.isEmpty && broken.failure == "读取照片和视频没有完成。")
+        clean(broken.failure, "malformed")
+        precondition(brokenScript.requests.count == 2)
+
+        let duplicateScript = GalleryScript()
+        let duplicate = model(duplicateScript, preference: .preferV2)
+        let snap = "0123456789abcdef0123456789abcdef"
+        duplicateScript.replies = [
+            .data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","truncated":false,"albums":[{"id":"all","name":"全部","count":2,"bytes":2},{"id":"dir/DCIM/Camera","name":"相机","count":2,"bytes":2,"path":"/storage/emulated/0/DCIM/Camera"}]}"#.utf8)),
+            .data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","album":"dir/DCIM/Camera","start":0,"count":2,"hasMore":true,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1,"modified":1700000000000,"album":"dir/DCIM/Camera"}],"nextCursor":"\#(snap).1.1"}"#.utf8)),
+        ]
+        await duplicate.ensure(station: station, route: route)
+        precondition(duplicate.items.map(\.name) == ["a.jpg"])
+        duplicateScript.replies = [.data(Data(#"{"galleryVersion":2,"snapshot":"\#(snap)","album":"dir/DCIM/Camera","start":1,"count":2,"hasMore":false,"truncated":false,"items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1,"modified":1700000000000,"album":"dir/DCIM/Camera"}],"nextCursor":null}"#.utf8))]
+        duplicate.noteScrolled(station: station, route: route)
+        await duplicate.loadPage("camera", station: station, route: route)
+        precondition(duplicate.items.map(\.name) == ["a.jpg"] && !duplicate.partial, "duplicate page committed")
+        precondition(duplicate.failure == "读取照片和视频没有完成。" && duplicate.failureAction == .reread)
+        clean(duplicate.failure, "duplicate")
+
+        let legacyScript = GalleryScript()
+        let legacy = model(legacyScript)
+        legacyScript.replies = [
+            .data(Data(#"{"albums":[{"id":"","name":"全部","count":2,"bytes":2}],"truncated":false}"#.utf8)),
+            .data(v1Page("", 0, 2, true, [
+                item(photo("DCIM/Camera", "a.jpg"), "DCIM/Camera", 8),
+                item(photo("Pictures/Screenshots", "s.jpg"), "Pictures/Screenshots", 7),
+            ])),
+        ]
+        await legacy.ensure(station: station, route: route)
+        precondition(legacy.groups.map(\.id) == ["camera", "screenshots"], "\(legacy.groups.map(\.id))")
+        precondition(legacy.groups.allSatisfy { !$0.hasMore } && legacy.hasLaterGroups, "legacy tail")
+        precondition(legacyScript.requests.compactMap(itemAlbum) == [""])
+        legacyScript.replies = [.data(v1Page("", 2, 2, false, []))]
+        legacy.noteScrolled(station: station, route: route)
+        await until("legacy tail") { legacyScript.requests.compactMap(itemAlbum).count == 2 }
+        precondition(legacyScript.requests.compactMap(itemAlbum) == ["", ""])
+        precondition(integer(legacyScript.requests.last!, "offset") == 2)
+        precondition(legacy.groups.map(\.id) == ["camera", "screenshots"])
+        precondition(!legacy.hasLaterGroups)
+        precondition(!legacyScript.requests.contains { itemAlbum($0) == "DCIM/Camera" })
+
+        let catalogURL = URL(fileURLWithPath: "app/i18n/en.json")
+        let catalog = try! JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as! [String: String]
+        for key in ["重试本页", "重新读取", "查看连接与权限", "没有读取照片和视频的权限。", "图库已变化，请重新读取。", "读取位置无效，请重新读取。", "图库正忙，请稍后再试。", "读取照片和视频没有完成。", "系统图库暂时读不出来。", "读取超时，可以再试。", "读取超时，已保留刚才的照片和视频。"] {
+            let english = catalog[key] ?? ""
+            precondition(!english.isEmpty, "missing english \(key)")
+            clean(english, key)
+            clean(key, key)
+        }
+        print("Gallery read binding ok")
+    }
+
     /// G01. Old JSON is not V2. The 73-versus-36 function is the isolated host algorithm.
-    /// PhotoLibrary.finishRead is private, so the second-group error is checked through ClipboardRPC
-    /// and the already decoded first page is left in place. That is not a live window run.
+    /// galleryReadBinding checks the live model. This freeze keeps the old payloads and the known page cut.
+    /// That is not a live window run.
     private static func legacyGalleryFreeze() {
         let summary = #"{"albums":[{"id":"all","name":"全部","count":2,"bytes":3096},{"id":"DCIM/Camera","name":"相机","count":2,"bytes":3096,"path":"/storage/emulated/0/DCIM/Camera"}],"truncated":false}"#
         let page = #"{"album":"DCIM/Camera","items":[{"path":"/storage/emulated/0/DCIM/Camera/a.jpg","name":"a.jpg","kind":"photo","bytes":1048,"modified":1700000000000,"album":"DCIM/Camera"},{"path":"/storage/emulated/0/DCIM/Camera/b.mp4","name":"b.mp4","kind":"video","bytes":2048,"modified":1700000000000,"album":"DCIM/Camera","duration":7500}],"count":2,"offset":0,"hasMore":false,"truncated":false}"#
