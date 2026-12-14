@@ -59,6 +59,7 @@ MAC_TESTS = {
     "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
     "FileDelivery": ["OperationContract", "FileShare", "FileTransfer", "FileDelivery"],
+    "InboxSnapshot": ["OperationContract", "InboxSnapshot"],
     "FolderOpen": ["LibraryStore", "FolderOpen"],
     "FolderCache": ["FolderCache"],
     "FileDrop": ["FileShare", "FileDrop"],

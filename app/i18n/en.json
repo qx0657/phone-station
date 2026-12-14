@@ -1608,6 +1608,8 @@
   "操作": "Actions",
   "操作已提交，回执 {0}": "Action submitted. Receipt {0}",
   "收件夹是空的": "Your inbox is empty",
+  "这个文件夹现在列不出来。": "This folder can't be listed.",
+  "刷新没有完成，仍显示上次的文件。": "Refresh did not finish. The previous files are still shown.",
   "整理照片": "Review photos",
   "文件位置": "Location",
   "新建分组": "New group",

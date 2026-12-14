@@ -31,6 +31,7 @@ struct ConnectionStatusTest {
         operationBindingTest()
         activityReceiptsTest()
         activityProjectionTest()
+        inboxSelectionTest()
         detailWindowShortcutTest()
         libraryWorkspaceTest()
         phoneStorageToolbarTest()
@@ -508,6 +509,22 @@ struct ConnectionStatusTest {
         precondition(shown.first { $0.id == "clean" }?.resultText == StationL10n.text("部分完成"))
         precondition(ActivityRow.present(items, id: "missing").isEmpty, "a missing id does not select the first row")
         precondition(ActivityRow.present(items, id: "a").map(\.id) == ["a"])
+    }
+
+    static func inboxSelectionTest() {
+        let folder = URL(fileURLWithPath: "/inbox", isDirectory: true)
+        let stay = InboxRow(id: folder.appendingPathComponent("stay.txt"), displayName: "stay.txt", modified: nil, size: 1)
+        let gone = InboxRow(id: folder.appendingPathComponent("gone.txt"), displayName: "gone.txt", modified: nil, size: 1)
+        precondition(InboxKeys.keeping([stay.id, gone.id], rows: [stay]) == [stay.id], "old selection intersects the new rows")
+        var board = InboxBoard()
+        board.rows = [stay, gone]
+        board.selected = [stay.id, gone.id]
+        board.noteRefreshFailure()
+        precondition(board.rows.map(\.id) == [stay.id, gone.id] && board.stale, "a failed refresh keeps the previous snapshot")
+        board.apply(.inaccessible(.denied))
+        precondition(board.rows.isEmpty && board.blocked?.rawValue == OperationCode.denied.rawValue)
+        let editing = InboxKeys.command(InboxChord(key: .refresh, shift: false), rows: [stay], selected: [], anchor: nil, cursor: nil, editing: true)
+        precondition(editing == nil, "text editing does not take the inbox shortcut")
     }
 
     /// Sidebar selection changes the content, and a second Escape stays on its root.
