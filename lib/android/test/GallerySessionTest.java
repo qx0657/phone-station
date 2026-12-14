@@ -20,6 +20,7 @@ final class GallerySessionTest {
         edges();
         samples();
         dropSnapshotClearsSession();
+        storeEdges();
         System.out.println("GallerySessionTest ok");
     }
 
@@ -372,6 +373,40 @@ final class GallerySessionTest {
             throw new AssertionError(error);
         }
         throw new AssertionError("expected " + code);
+    }
+
+    private static void storeEdges() {
+        Library library = new Library(List.of(photo(1, 5, "DCIM", "a.jpg")));
+        Harness harness = new Harness(library);
+        GalleryContract.Summary summary = harness.open(false);
+        String old = summary.snapshot();
+        int scans = library.scans;
+        GalleryContract.Reader previous = MediaLibrary.session;
+        try {
+            MediaLibrary.session = harness.session;
+            MediaLibrary.dropSnapshot();
+            expect(library.scans == scans, "a file change does not build a generation");
+            expect(!harness.session.published(), "a file change drops the old generation");
+            must(GalleryContract.Code.SNAPSHOT_EXPIRED, () -> harness.page(old, null));
+            GalleryContract.Summary renewed = harness.open(false);
+            expect(library.scans == scans + 1 && !old.equals(renewed.snapshot()), "the next summary is a new generation");
+            must(GalleryContract.Code.SNAPSHOT_EXPIRED, () -> harness.page(old, null));
+        } finally {
+            MediaLibrary.session = previous;
+        }
+
+        Library denied = new Library(List.of(photo(2, 5, "DCIM", "b.jpg")));
+        Harness held = new Harness(denied);
+        held.open(false);
+        denied.scopeFault = new GalleryContract.Fault(GalleryContract.Code.PERMISSION_DENIED);
+        must(GalleryContract.Code.PERMISSION_DENIED, () -> held.open(false));
+        expect(!held.session.published(), "lost permission is not an empty library");
+
+        Library missing = new Library(List.of(photo(3, 5, "DCIM", "c.jpg")));
+        missing.scanFault = new GalleryContract.Fault(GalleryContract.Code.SOURCE_UNAVAILABLE);
+        Harness absent = new Harness(missing);
+        must(GalleryContract.Code.SOURCE_UNAVAILABLE, () -> absent.open(false));
+        expect(!absent.session.published(), "a missing source is not an empty library");
     }
 
     private static void dropSnapshotClearsSession() {

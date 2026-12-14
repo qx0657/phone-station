@@ -366,12 +366,92 @@ final class MediaLibraryTest {
             }
             legacyGalleryFreeze();
             scheduler(home);
+            hostPolicy();
             System.out.println("MediaLibraryTest ok");
         } finally {
             MediaLibrary.thumbnailer = previous;
             MediaLibrary.jpegThumbnailer = previousJpeg;
             delete(root);
         }
+    }
+
+    private static void hostPolicy() {
+        expect(MediaLibrary.Access.classify(33, true, false, false, true) == MediaLibrary.Access.Kind.MANAGE_ALL, "all-files access stays distinct");
+        expect(MediaLibrary.Access.classify(33, false, true, true, false) == MediaLibrary.Access.Kind.MEDIA_READ, "both media permissions are a full read");
+        expect(MediaLibrary.Access.classify(32, false, false, false, true) == MediaLibrary.Access.Kind.LEGACY_STORAGE, "legacy storage stays distinct");
+        expect(MediaLibrary.Access.classify(33, false, true, false, true) == MediaLibrary.Access.Kind.DENIED, "a partial grant is not the whole library");
+        expect(MediaLibrary.Access.visibility(MediaLibrary.Access.Kind.DENIED) == null, "a denial has no visibility");
+        String older = MediaLibrary.Projection.selection(29);
+        String newer = MediaLibrary.Projection.selection(30);
+        expect(older.contains("is_pending=0") && !older.contains("is_trashed"), "API 29 excludes pending only");
+        expect(newer.contains("is_pending=0") && newer.contains("is_trashed=0"), "API 30 also excludes trash");
+        expect(!MediaLibrary.Projection.selection(28).contains("is_pending"), "older than 29 has no pending column");
+        String[] scan = MediaLibrary.Projection.columns(false, true, 30);
+        String[] refill = MediaLibrary.Projection.columns(true, true, 30);
+        expect(has(scan, "_id") && has(scan, "bucket_display_name") && has(scan, "is_trashed") && !has(scan, "duration"), "a scan has no duration");
+        expect(has(refill, "duration") && has(refill, "is_pending"), "a refill may ask for duration");
+
+        AtomicInteger created = new AtomicInteger();
+        MediaLibrary.Ports ports = new MediaLibrary.Ports();
+        GalleryContract.Reader first = new SilentReader();
+        GalleryContract.Reader bound = ports.bind("same-app", () -> {
+            created.incrementAndGet();
+            return first;
+        });
+        GalleryContract.Reader again = ports.bind("same-app", () -> {
+            created.incrementAndGet();
+            return new SilentReader();
+        });
+        expect(created.get() == 1 && bound == first && again == first, "the same install reuses the session");
+        GalleryContract.Reader other = ports.bind("other-app", () -> {
+            created.incrementAndGet();
+            return new SilentReader();
+        });
+        expect(created.get() == 2 && other != first, "a different app gets its own session");
+
+        AtomicInteger drops = new AtomicInteger();
+        AtomicInteger submits = new AtomicInteger();
+        MediaLibrary.Notices notices = new MediaLibrary.Notices();
+        notices.changed(java.util.List.of(), (paths, done) -> submits.incrementAndGet(), drops::incrementAndGet);
+        expect(submits.get() == 0 && drops.get() == 0, "an empty change does not scan");
+        notices.changed(java.util.List.of("/storage/emulated/0/a.jpg", "/storage/emulated/0/b.jpg"), (paths, done) -> {
+            submits.incrementAndGet();
+            done.settle(true);
+            done.settle(false);
+        }, drops::incrementAndGet);
+        expect(submits.get() == 1 && drops.get() == 2, "the batch invalidates before the scan and after the last path");
+        boolean threw = false;
+        try {
+            notices.changed(java.util.List.of("/storage/emulated/0/c.jpg"), (paths, done) -> {
+                throw new IllegalStateException("scan");
+            }, drops::incrementAndGet);
+        } catch (IllegalStateException error) {
+            threw = true;
+        }
+        expect(threw && drops.get() == 3, "a failed submit keeps the first invalidation");
+    }
+
+    private static boolean has(String[] names, String name) {
+        for (String item : names) {
+            if (name.equals(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class SilentReader implements GalleryContract.Reader {
+        public <R> R open(java.nio.file.Path home, GalleryContract.Open request, GalleryContract.Budget budget,
+                          GalleryContract.Encoder<GalleryContract.Summary, R> encoder) {
+            return null;
+        }
+
+        public <R> R read(java.nio.file.Path home, GalleryContract.Read request, GalleryContract.Budget budget,
+                          GalleryContract.Encoder<GalleryContract.Batch, R> encoder) {
+            return null;
+        }
+
+        public void invalidate(GalleryContract.Reason reason) {}
     }
 
     /** One running read, eight queued, and an immediate rejection for the tenth. */

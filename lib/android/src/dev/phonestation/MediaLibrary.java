@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -683,6 +684,136 @@ final class MediaLibrary {
                 row.put("path", home.resolve(relative).toString());
             }
             return row;
+        }
+    }
+
+    /** Permission signature shared by the old library and the gallery source. */
+    static final class Access {
+        enum Kind { MANAGE_ALL, MEDIA_READ, LEGACY_STORAGE, DENIED }
+
+        private Access() {}
+
+        static Kind classify(int sdk, boolean manageAll, boolean images, boolean video, boolean legacy) {
+            if (sdk >= 30 && manageAll) {
+                return Kind.MANAGE_ALL;
+            }
+            if (sdk >= 33 && images && video) {
+                return Kind.MEDIA_READ;
+            }
+            if (sdk >= 33) {
+                return Kind.DENIED;
+            }
+            if (legacy) {
+                return Kind.LEGACY_STORAGE;
+            }
+            return Kind.DENIED;
+        }
+
+        static boolean allows(Kind kind) {
+            return kind != null && kind != Kind.DENIED;
+        }
+
+        static String visibility(Kind kind) {
+            if (kind == Kind.MANAGE_ALL) {
+                return "manage";
+            }
+            if (kind == Kind.MEDIA_READ) {
+                return "media";
+            }
+            if (kind == Kind.LEGACY_STORAGE) {
+                return "legacy";
+            }
+            return null;
+        }
+    }
+
+    /** Columns and filters for one MediaStore generation. Duration is optional and refill-only. */
+    static final class Projection {
+        private Projection() {}
+
+        static String selection(int sdk) {
+            String media = "media_type IN (1,3)";
+            if (sdk >= 30) {
+                return media + " AND is_pending=0 AND is_trashed=0";
+            }
+            if (sdk >= 29) {
+                return media + " AND is_pending=0";
+            }
+            return media;
+        }
+
+        static String[] columns(boolean refill, boolean duration, int sdk) {
+            ArrayList<String> names = new ArrayList<>();
+            names.add("_id");
+            names.add("date_modified");
+            names.add("_size");
+            names.add("_data");
+            names.add("relative_path");
+            names.add("_display_name");
+            names.add("bucket_display_name");
+            names.add("media_type");
+            names.add("mime_type");
+            if (sdk >= 29) {
+                names.add("is_pending");
+            }
+            if (sdk >= 30) {
+                names.add("is_trashed");
+            }
+            if (refill && duration) {
+                names.add("duration");
+            }
+            return names.toArray(String[]::new);
+        }
+    }
+
+    /** Same application keeps the healthy session. A different one replaces it. */
+    static final class Ports {
+        private Object app;
+        private GalleryContract.Reader session;
+
+        GalleryContract.Reader bind(Object app, Supplier<GalleryContract.Reader> factory) {
+            if (app == null || factory == null) {
+                throw new GalleryContract.Fault(GalleryContract.Code.INVALID_REQUEST);
+            }
+            if (app == this.app && session != null) {
+                return session;
+            }
+            this.app = app;
+            session = factory.get();
+            return session;
+        }
+    }
+
+    /** Invalidate, submit the scan, then invalidate again when the last path settles. */
+    static final class Notices {
+        interface Done {
+            void settle(boolean ok);
+        }
+
+        interface Submit {
+            void submit(List<String> paths, Done done);
+        }
+
+        void changed(List<String> paths, Submit submit, Runnable invalidate) {
+            if (paths == null || paths.isEmpty()) {
+                return;
+            }
+            if (submit == null || invalidate == null) {
+                throw new GalleryContract.Fault(GalleryContract.Code.INVALID_REQUEST);
+            }
+            invalidate.run();
+            int total = paths.size();
+            int[] done = new int[1];
+            submit.submit(paths, ok -> {
+                boolean last;
+                synchronized (done) {
+                    done[0]++;
+                    last = done[0] == total;
+                }
+                if (last) {
+                    invalidate.run();
+                }
+            });
         }
     }
 }
