@@ -118,7 +118,10 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/ProjectionSessions.java" \
   "$here/src/dev/phonestation/DeskContract.java" \
   "$here/src/dev/phonestation/SendContract.java" \
+  "$here/src/dev/phonestation/RedesignContract.java" \
+  "$here/src/dev/phonestation/SharingStopContract.java" \
   "$here/src/dev/phonestation/DeskPolicy.java" \
+  "$here/src/dev/phonestation/VisualPolicy.java" \
   "$here/src/dev/phonestation/SendJournal.java" \
   "$here/src/dev/phonestation/SendCoordinator.java" \
   "$here/src/dev/phonestation/SettingCoordinator.java" \
@@ -251,7 +254,9 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/LinkSealPolicyTest.java" \
   "$here/test/PinConfirmTest.java" \
   "$here/test/SharePathsTest.java" \
-  "$here/test/SharePullTest.java"
+  "$here/test/SharePullTest.java" \
+  "$here/test/SharingStopBoundaryTest.java" \
+  "$here/test/VisualPolicyTest.java"
 java -cp "$work/policy" dev.phonestation.KeeperPolicyTest
 java -cp "$work/policy" dev.phonestation.WirelessBeaconTest
 java -cp "$work/policy" dev.phonestation.WirelessControlTest
@@ -338,6 +343,8 @@ java -cp "$work/policy" dev.phonestation.LinkSealPolicyTest
 java -cp "$work/policy" dev.phonestation.PinConfirmTest
 java -cp "$work/policy" dev.phonestation.SharePathsTest
 java -cp "$work/policy" dev.phonestation.SharePullTest
+java -cp "$work/policy" dev.phonestation.SharingStopBoundaryTest
+java -cp "$work/policy" dev.phonestation.VisualPolicyTest
 
 print -r -- "打包资源…"
 "$bt/aapt2" compile --dir "$here/res" -o "$work/compiled.zip"

@@ -28,11 +28,13 @@ import android.system.OsConstants;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /** The shell recorder must hold a phone-owned lease for the duration of capture. */
 public final class MicrophoneProvider extends ContentProvider {
     private static final Object LOCK = new Object();
+    private static volatile boolean preferenceSavePending;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final byte[] PULSE = {1};
     private static final String STATE = "phone_station_microphone";
@@ -299,6 +301,116 @@ public final class MicrophoneProvider extends ContentProvider {
             epoch = LEASE.epoch();
         }
         return stopOwned(context, id, token, epoch);
+    }
+
+    static Optional<RedesignContract.LeaseRef> sampleLease() {
+        synchronized (LOCK) {
+            LEASE.expireIfPending(SystemClock.elapsedRealtime());
+            if (LEASE.hasActive() && LEASE.activeId() != null && LEASE.instance() != null) {
+                return Optional.of(new RedesignContract.LeaseRef(
+                        DeskContract.Media.MICROPHONE, LEASE.activeId(), LEASE.instance(), LEASE.epoch()));
+            }
+            return Optional.empty();
+        }
+    }
+
+    static boolean isVerifyStop() {
+        synchronized (LOCK) {
+            return LEASE.verifyStop();
+        }
+    }
+
+    static boolean preferenceSavePending() {
+        return preferenceSavePending;
+    }
+
+    /** 按渲染期租约停止。身份不符时不写偏好，也不关掉新的采集。 */
+    static SharingStopContract.MicrophoneStopReport stopOwnedReport(Context context, RedesignContract.LeaseRef expected) {
+        if (expected == null || expected.media() != DeskContract.Media.MICROPHONE) {
+            return new SharingStopContract.MicrophoneStopReport(
+                    false, false, false, RedesignContract.StopFault.STALE, DeskContract.Use.IDLE);
+        }
+        synchronized (LOCK) {
+            LEASE.expireIfPending(SystemClock.elapsedRealtime());
+            MicrophoneLease.Stop claim = LEASE.claimStop(expected.id(), expected.instance(), expected.epoch());
+            if (claim.code == MicrophoneLease.StopCode.STALE) {
+                DeskContract.Use phase = LEASE.isRecording() ? DeskContract.Use.ACTIVE : DeskContract.Use.IDLE;
+                return new SharingStopContract.MicrophoneStopReport(
+                        false, false, false, RedesignContract.StopFault.STALE, phase);
+            }
+            if (claim.code == MicrophoneLease.StopCode.ALREADY_REQUESTED) {
+                return new SharingStopContract.MicrophoneStopReport(
+                        true, false, false, RedesignContract.StopFault.ALREADY_REQUESTED, DeskContract.Use.STOPPING);
+            }
+        }
+        boolean released;
+        synchronized (LOCK) {
+            try {
+                cleanupWriterLocked(context);
+                released = activeWriter == null;
+            } catch (RuntimeException error) {
+                released = false;
+            }
+        }
+        boolean saved = false;
+        if (context != null) {
+            try {
+                saved = StationFeatures.commitMicrophone(context, false);
+            } catch (RuntimeException error) {
+                saved = false;
+            }
+        }
+        synchronized (LOCK) {
+            if (!LEASE.same(expected.id(), expected.instance(), expected.epoch())) {
+                return new SharingStopContract.MicrophoneStopReport(
+                        false, false, false, RedesignContract.StopFault.STALE, DeskContract.Use.IDLE);
+            }
+            LEASE.finishStop(saved, released);
+            if (saved && released) {
+                preferenceSavePending = false;
+                StationConnectionEvents.changed();
+                return new SharingStopContract.MicrophoneStopReport(
+                        true, true, true, RedesignContract.StopFault.NONE, DeskContract.Use.STOPPED);
+            }
+            if (!saved && released) {
+                LEASE.clear();
+                preferenceSavePending = true;
+                return new SharingStopContract.MicrophoneStopReport(
+                        true, false, true, RedesignContract.StopFault.PREFERENCE_SAVE_FAILED, DeskContract.Use.STOPPED);
+            }
+            if (saved && !released) {
+                preferenceSavePending = false;
+                return new SharingStopContract.MicrophoneStopReport(
+                        true, true, false, RedesignContract.StopFault.RELEASE_UNVERIFIED, DeskContract.Use.VERIFY_STOP);
+            }
+            preferenceSavePending = true;
+            return new SharingStopContract.MicrophoneStopReport(
+                    true, false, false, RedesignContract.StopFault.PREFERENCE_SAVE_FAILED, DeskContract.Use.VERIFY_STOP);
+        }
+    }
+
+    /** 只补写共享开关。当前仍有租约时不动采集。 */
+    static SharingStopContract.MicrophoneStopReport retryPreferenceOff(Context context) {
+        synchronized (LOCK) {
+            if (LEASE.hasActive() || LEASE.isRecording()) {
+                DeskContract.Use phase = LEASE.isRecording() ? DeskContract.Use.ACTIVE : DeskContract.Use.STOPPING;
+                return new SharingStopContract.MicrophoneStopReport(
+                        true, false, false, RedesignContract.StopFault.PREFERENCE_SAVE_FAILED, phase);
+            }
+        }
+        boolean saved = false;
+        try {
+            saved = context != null && StationFeatures.commitMicrophone(context, false);
+        } catch (RuntimeException error) {
+            saved = false;
+        }
+        preferenceSavePending = !saved;
+        if (saved) {
+            return new SharingStopContract.MicrophoneStopReport(
+                    true, true, true, RedesignContract.StopFault.NONE, DeskContract.Use.STOPPED);
+        }
+        return new SharingStopContract.MicrophoneStopReport(
+                true, false, true, RedesignContract.StopFault.PREFERENCE_SAVE_FAILED, DeskContract.Use.STOPPED);
     }
 
     static void revoke() {

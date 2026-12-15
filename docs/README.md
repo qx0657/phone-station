@@ -17,6 +17,9 @@
 | [history/](history/README.md) | 历史证据 | 日期与版本限定的测试、界面、安装和部署记录 |
 | [validation.md](validation.md) | `scripts/check.sh`、CI | 统一本机回归、依赖、Android 打包与真机验证的区别，以及三端联合检查与剩余实机边界 |
 | [ui-acceptance.md](ui-acceptance.md) | 逐页界面验收 | 页面订阅清单上的表面、第 5 节场景、自动色对与文案检查，以及窗口、读屏和真机未测项 |
+| [phone-android-visual-redesign-execution.md](phone-android-visual-redesign-execution.md) | Android 留白版执行规范 | 版本 85 的任务顺序、契约和验收。视觉以留白版为准 |
+| [phone-android-visual-redesign-review.md](phone-android-visual-redesign-review.md) | Android 留白版设计评审 | 留白版与单卡版的取舍，以及这次采纳的交互 |
+| [phone-android-visual-redesign-verification.md](phone-android-visual-redesign-verification.md) | Android 留白版验证边界 | 自动检查能证明什么，真机、TalkBack 和 Mac 联调仍要另测 |
 | [mac-app.md](mac-app.md) | `scripts/build-mac-app.sh` | Mac 应用的构建、脚本打包、主窗口、设置窗口和菜单栏控制中心，以及录屏、跟随声音的结束方式。图标不在菜单栏上时，看 Hidden Bar 记下的位置，以及系统控制中心是否把它算进已禁用的 App |
 | [mcp.md](mcp.md) | `scripts/mcp.sh` | 当前入口：网关 `18765`、本地 `/v2/link`、令牌与 Shizuku 边界。2026-10-18 前的完整服务说明在 [history/mcp-service.md](history/mcp-service.md) |
 | [mcp-clients.md](mcp-clients.md) | `mcp.sh clients` | 独立令牌、文件读写与 shell 权限、撤销和隔离边界 |

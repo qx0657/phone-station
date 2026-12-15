@@ -212,6 +212,19 @@ final class ProjectionSessions implements DeskContract.Projection {
         return result;
     }
 
+    /** 按渲染期会话停止。空身份直接过期，不调用停止。 */
+    static SharingStopContract.ProjectionStopReport stopReport(DeskContract.SessionKey expected) {
+        if (expected == null) {
+            return new SharingStopContract.ProjectionStopReport(DeskContract.StopResult.STALE, usage().phase());
+        }
+        DeskContract.StopResult result = stop(expected);
+        DeskContract.Use phase;
+        synchronized (LOCK) {
+            phase = usage().phase();
+        }
+        return new SharingStopContract.ProjectionStopReport(result, phase);
+    }
+
     static void hook(Runnable value) {
         synchronized (LOCK) {
             if (slot != null && !terminal(slot.phase)) {

@@ -7,14 +7,15 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 活动页只查询。本机待核对和回执库用不同来源，读详情不会重做原操作。 */
+/** 留白版活动页。回执读失败不挡住本机待核对，页面上没有重发。 */
 final class HistoryPane {
     private final Activity activity;
     private final StationChrome ui;
@@ -25,15 +26,9 @@ final class HistoryPane {
         return thread;
     });
     private final AtomicLong generation = new AtomicLong();
-    private final LinearLayout card;
-    private final TextView summary;
-    private final LinearLayout list;
+    private final LinearLayout root;
+    private final LinearLayout detailBox;
     private final TextView detail;
-    private final View back;
-    private final View receipt;
-    private final View local;
-    private DeskContract.History last;
-    private String selected = "";
     private String selectedId = "";
     private boolean loading;
     private boolean again;
@@ -41,28 +36,31 @@ final class HistoryPane {
     HistoryPane(Activity activity, StationChrome ui) {
         this.activity = activity;
         this.ui = ui;
-        card = ui.card();
-        ui.groupTitle(card, "活动");
-        summary = ui.paragraph(card, "暂时没有可读取的记录");
-        list = new LinearLayout(activity);
-        list.setOrientation(LinearLayout.VERTICAL);
-        card.addView(list, new LinearLayout.LayoutParams(-1, -2));
-        detail = ui.paragraph(card, "");
-        detail.setVisibility(View.GONE);
-        back = ui.action(card, "返回活动列表", false, view -> showList());
-        receipt = ui.action(card, "核对结果", false, view -> reread());
-        local = ui.action(card, "我已核对，移除此提示", false, view -> openLocal());
-        back.setVisibility(View.GONE);
-        receipt.setVisibility(View.GONE);
-        local.setVisibility(View.GONE);
-        card.setVisibility(View.GONE);
+        root = ui.framelessContainer();
+        detailBox = new LinearLayout(activity);
+        detailBox.setOrientation(LinearLayout.VERTICAL);
+        detailBox.setVisibility(View.GONE);
+        detail = ui.text(14);
+        detail.setTextColor(ui.muted());
+        detailBox.addView(detail, matchWrap());
+        ui.column.addView(detailBox, matchWrap());
+        root.setVisibility(View.GONE);
     }
 
     void setVisible(boolean visible) {
-        card.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (visible) {
-            load();
+        if (!visible) {
+            root.setVisibility(View.GONE);
+            detailBox.setVisibility(View.GONE);
+            return;
         }
+        if (selectedId.isEmpty()) {
+            root.setVisibility(View.VISIBLE);
+            detailBox.setVisibility(View.GONE);
+        } else {
+            root.setVisibility(View.GONE);
+            detailBox.setVisibility(View.VISIBLE);
+        }
+        load();
     }
 
     void load() {
@@ -74,31 +72,41 @@ final class HistoryPane {
         long token = generation.incrementAndGet();
         reads.execute(() -> {
             DeskContract.History server;
-            List<DeskContract.Entry> local = new ArrayList<>();
             try {
                 server = ActivityLog.history(ActivityLog.receiptRoot, null, token);
             } catch (RuntimeException error) {
                 server = new DeskContract.History(token, DeskContract.Read.UNAVAILABLE, false,
-                        java.util.OptionalInt.empty(), List.of(), Optional.empty());
+                        OptionalIntEmpty(), List.of(), Optional.empty());
             }
+            SendContract.Recovery recovery;
             try {
-                SendContract.Recovery recovery = FileMcpService.sendJournal(activity).read();
-                if (recovery.status() == SendContract.StoreResult.OK) {
-                    for (SendContract.Pending pending : recovery.entries()) {
-                        local.add(new DeskContract.Entry(DeskContract.Origin.LOCAL_SEND, pending.id().toString(),
-                                pending.createdAtMillis(), "请在原电脑核对", Optional.empty(), DeskContract.Result.UNKNOWN));
-                    }
-                }
-            } catch (RuntimeException ignored) {
-                // 本机记录读失败不改回执库的结论。
+                recovery = FileMcpService.sendJournal(activity).read();
+            } catch (RuntimeException error) {
+                recovery = new SendContract.Recovery(SendContract.StoreResult.FAILED, List.of());
             }
-            DeskContract.History shown = server;
+            Optional<SendContract.State> inflight;
+            try {
+                inflight = ShareActivity.inflight(activity);
+            } catch (RuntimeException error) {
+                inflight = Optional.empty();
+            }
+            long today = startOfToday();
+            RedesignContract.ActivityViewModel model;
+            try {
+                model = VisualPolicy.INSTANCE.projectActivity(new RedesignContract.ActivityInput(
+                        server, recovery, inflight, System.currentTimeMillis(), today, today - 86_400_000L));
+            } catch (RuntimeException error) {
+                model = null;
+            }
+            RedesignContract.ActivityViewModel shown = model;
             handler.post(() -> {
                 loading = false;
                 if (activity.isDestroyed() || token != generation.get()) {
                     return;
                 }
-                paint(shown, local);
+                if (selectedId.isEmpty()) {
+                    paint(shown);
+                }
                 if (again) {
                     again = false;
                     load();
@@ -111,59 +119,106 @@ final class HistoryPane {
         reads.shutdownNow();
     }
 
-    private void paint(DeskContract.History server, List<DeskContract.Entry> local) {
-        if (server.read() == DeskContract.Read.UNAVAILABLE && last != null && last.read() == DeskContract.Read.OK) {
-            summary.setText(StationText.translate("暂时无法确认"));
+    boolean backToList() {
+        if (selectedId.isEmpty()) {
+            return false;
+        }
+        showList();
+        return true;
+    }
+
+    private void paint(RedesignContract.ActivityViewModel model) {
+        root.removeAllViews();
+        detailBox.setVisibility(View.GONE);
+        if (model == null) {
+            TextView body = ui.text(14);
+            body.setText(StationText.translate("暂时无法确认"));
+            body.setTextColor(ui.muted());
+            root.addView(body, matchWrap());
             return;
         }
-        last = server;
-        if (!selected.isEmpty()) {
+        if (model.showEmptyState()) {
+            TextView body = ui.text(15);
+            body.setText(StationText.translate("暂无活动。发送文件或使用手机能力后，可以在这里核对结果。"));
+            body.setTextColor(activity.getColor(R.color.note_text));
+            body.setLineSpacing(0f, 1.3f);
+            root.addView(body, matchWrap());
+            ui.actionPairBar(root);
+            ui.pillButton("回到首页", R.drawable.ic_tab_home, false, view -> {
+                if (activity instanceof MainActivity) {
+                    ((MainActivity) activity).showTab(StationDesk.HOME);
+                }
+            });
             return;
         }
-        list.removeAllViews();
-        if (server.read() == DeskContract.Read.NOT_READY) {
-            summary.setText(StationText.translate("暂时没有可读取的记录"));
-            return;
+        boolean attention = model.localJournalError().isPresent() || !model.needsAttention().isEmpty()
+                || model.currentSend().isPresent();
+        if (attention) {
+            ui.sectionLabel(root, "需要处理");
+            if (model.localJournalError().isPresent()) {
+                RedesignContract.NudgeBanner nudge = model.localJournalError().get();
+                ui.nudgeBanner(root, ui.iconRes(nudge.icon()), nudge.label(), view -> load());
+            }
+            addRows(model.needsAttention(), true);
+            if (model.currentSend().isPresent()) {
+                addRows(List.of(model.currentSend().get()), true);
+            }
         }
-        if (server.read() == DeskContract.Read.UNAVAILABLE || server.read() == DeskContract.Read.INVALID) {
-            summary.setText(StationText.translate("暂时无法确认"));
-            return;
-        }
-        if (server.rows().isEmpty() && local.isEmpty()) {
-            summary.setText(StationText.translate("暂无活动"));
-            return;
-        }
-        summary.setText(StationText.translate(server.truncated() ? "活动记录已截断" : "点开只查询原编号，不重新执行"));
-        for (DeskContract.Entry entry : local) {
-            addRow(entry);
-        }
-        for (DeskContract.Entry entry : server.rows()) {
-            addRow(entry);
+        boolean receipts = model.receiptError().isPresent() || !model.todayRows().isEmpty()
+                || !model.yesterdayRows().isEmpty() || !model.earlierRows().isEmpty();
+        if (receipts) {
+            if (model.receiptError().isPresent()) {
+                ui.sectionLabel(root, "操作回执");
+                RedesignContract.NudgeBanner nudge = model.receiptError().get();
+                ui.nudgeBanner(root, ui.iconRes(nudge.icon()), nudge.label(), view -> load());
+            } else {
+                addBucket("今天", model.todayRows());
+                addBucket("昨天", model.yesterdayRows());
+                addBucket("更早", model.earlierRows());
+            }
         }
     }
 
-    private void addRow(DeskContract.Entry entry) {
-        String label = entry.action() + " · " + resultLabel(entry.result());
-        ui.action(list, label, false, view -> open(entry));
+    private void addBucket(String title, List<RedesignContract.ActivityRowModel> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        ui.sectionLabel(root, title);
+        addRows(rows, false);
     }
 
-    private void open(DeskContract.Entry entry) {
-        selected = entry.origin().name() + "/" + entry.id();
-        selectedId = entry.id();
-        list.setVisibility(View.GONE);
-        detail.setVisibility(View.VISIBLE);
-        back.setVisibility(View.VISIBLE);
-        boolean receiptRow = entry.origin() == DeskContract.Origin.RECEIPT;
-        receipt.setVisibility(receiptRow ? View.VISIBLE : View.GONE);
-        local.setVisibility(receiptRow ? View.GONE : View.VISIBLE);
-        detail.setText(detailText(entry));
+    private void addRows(List<RedesignContract.ActivityRowModel> rows, boolean local) {
+        for (int i = 0; i < rows.size(); i++) {
+            RedesignContract.ActivityRowModel row = rows.get(i);
+            StationChrome.BorderlessRow line = ui.borderlessRow(root, ui.iconRes(row.icon()), row.title(),
+                    row.meta(), row.statusLabel(), ui.toneColor(row.statusTone()), i < rows.size() - 1,
+                    view -> open(row, local));
+            line.row.setMinimumHeight(ui.dp(68));
+        }
     }
 
-    /** 再读回执。只查询，不执行原来的操作。 */
+    private void open(RedesignContract.ActivityRowModel row, boolean local) {
+        if (local || row.origin() == DeskContract.Origin.LOCAL_SEND) {
+            try {
+                activity.startActivity(ShareActivity.pending(activity, UUID.fromString(row.id())));
+            } catch (RuntimeException error) {
+                detail.setText(StationText.translate("暂时无法确认"));
+            }
+            return;
+        }
+        selectedId = row.id();
+        root.setVisibility(View.GONE);
+        detailBox.setVisibility(View.VISIBLE);
+        detailBox.removeAllViews();
+        detail.setText(row.title() + "\n" + row.id() + "\n" + row.meta());
+        detailBox.addView(detail, matchWrap());
+        ui.action(detailBox, "返回活动列表", false, view -> showList());
+        ui.action(detailBox, "核对结果", false, view -> reread());
+    }
+
     private void reread() {
         String id = selectedId;
-        if (id.isEmpty() || id.startsWith("local:")) {
-            detail.setText(StationText.translate("没有这张回执"));
+        if (id.isEmpty()) {
             return;
         }
         long token = generation.get();
@@ -173,7 +228,7 @@ final class HistoryPane {
                 loaded = ActivityLog.history(ActivityLog.receiptRoot, id, token);
             } catch (RuntimeException error) {
                 loaded = new DeskContract.History(token, DeskContract.Read.UNAVAILABLE, false,
-                        java.util.OptionalInt.empty(), List.of(), Optional.empty());
+                        OptionalIntEmpty(), List.of(), Optional.empty());
             }
             DeskContract.History shown = loaded;
             handler.post(() -> {
@@ -185,54 +240,35 @@ final class HistoryPane {
                             ? "没有这张回执" : "暂时无法确认"));
                     return;
                 }
-                detail.setText(detailText(shown.rows().get(0)));
+                DeskContract.Entry entry = shown.rows().get(0);
+                String source = entry.source().isPresent() ? entry.source().get() : "回执";
+                detail.setText(entry.action() + "\n" + entry.id() + "\n" + source);
             });
         });
     }
 
-    private void openLocal() {
-        try {
-            activity.startActivity(ShareActivity.pending(activity, java.util.UUID.fromString(selectedId)));
-        } catch (RuntimeException ignored) {
-            detail.setText(StationText.translate("暂时无法确认"));
-        }
-    }
-
-    /** 有详情时回到列表。没有详情时返回 false，交给系统返回。 */
-    boolean backToList() {
-        if (selected.isEmpty()) {
-            return false;
-        }
-        showList();
-        return true;
-    }
-
     private void showList() {
-        selected = "";
         selectedId = "";
-        list.setVisibility(View.VISIBLE);
-        detail.setVisibility(View.GONE);
-        back.setVisibility(View.GONE);
-        receipt.setVisibility(View.GONE);
-        local.setVisibility(View.GONE);
+        detailBox.setVisibility(View.GONE);
+        root.setVisibility(View.VISIBLE);
         load();
     }
 
-    private static String detailText(DeskContract.Entry entry) {
-        String source = entry.origin() == DeskContract.Origin.LOCAL_SEND || entry.source().isEmpty()
-                ? StationText.translate("来源暂不可确认")
-                : entry.source().get();
-        return entry.action() + "\n" + entry.id() + "\n" + source;
+    private static java.util.OptionalInt OptionalIntEmpty() {
+        return java.util.OptionalInt.empty();
     }
 
-    private static String resultLabel(DeskContract.Result result) {
-        switch (result) {
-            case REQUESTED: return "已请求";
-            case RUNNING: return "进行中";
-            case COMPLETE: return "已完成";
-            case PARTIAL: return "部分完成";
-            case FAILED: return "失败";
-            default: return "结果未知";
-        }
+    private static long startOfToday() {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        return calendar.getTimeInMillis();
+    }
+
+    private static LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 }

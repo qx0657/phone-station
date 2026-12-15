@@ -130,7 +130,9 @@ public final class MainActivity extends StationActivity {
         notificationLink = ui.statusLinkRow(collaboration, R.drawable.ic_status_notify, "通知", "手机通知与电脑提醒",
                 view -> startActivity(new Intent(this, NotificationActivity.class)));
         desk.bindHome(overview, collaboration);
-        ui.enableTabs(new String[] {"首页", "能力", "活动"}, desk::show);
+        ui.enableIconTabs(new String[] {"首页", "能力", "活动"}, new int[] {
+                R.drawable.ic_tab_home, R.drawable.ic_tab_capability, R.drawable.ic_tab_activity
+        }, desk::show);
         if (saved != null) {
             desk.restore(saved);
             seenIntent = saved.getLong("seen_intent");
@@ -142,6 +144,8 @@ public final class MainActivity extends StationActivity {
                     picking = null;
                 }
             }
+        } else {
+            desk.show(StationDesk.HOME);
         }
         releaseOnDestroy(desk::close);
 
@@ -228,6 +232,12 @@ public final class MainActivity extends StationActivity {
             default:
                 if (desk != null) { desk.show(StationDesk.HOME); }
                 break;
+        }
+    }
+
+    void showTab(int page) {
+        if (desk != null) {
+            desk.show(page);
         }
     }
 

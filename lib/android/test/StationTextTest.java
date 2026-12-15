@@ -25,6 +25,9 @@ final class StationTextTest {
         check("Sync notifications from 设置".equals(StationText.translate("同步 设置 的通知")), "user app names stay verbatim");
         check("Running “设置 {0}”…".equals(StationText.translate("正在执行「设置 {0}」…")), "literal placeholders in user names stay verbatim");
         check("机密草稿".equals(StationText.translate("机密草稿")), "unknown content stays verbatim");
+        check("2 sends need verification".equals(StationText.translate("有 2 次发送需要核对")), "pending send count");
+        check("Connected to Mac".equals(StationText.translate("已连接 Mac")), "home connection title");
+        check("Needs verification".equals(StationText.translate("待核对")), "pending status is not a retry");
         for (int bits = 0; bits < 128; bits++) {
             Json state = McpStatus.present(on(bits, 0), on(bits, 1), on(bits, 2), on(bits, 3),
                     on(bits, 4), on(bits, 5), on(bits, 6), "连接中");

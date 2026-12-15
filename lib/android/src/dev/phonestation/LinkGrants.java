@@ -12,6 +12,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 /** 已允许的 Mac 公钥。一行一个 SPKI 的 Base64，不含私钥。打不开就谁也不放行。 */
 final class LinkGrants {
@@ -44,6 +45,30 @@ final class LinkGrants {
             return allowed;
         } catch (IOException | RuntimeException error) {
             return List.of();
+        }
+    }
+
+    /** 空文件是未配对。损坏或打不开是读取失败，不能冒充未配对。 */
+    SharingStopContract.PairingSnapshot snapshot() {
+        try {
+            List<LocalLink.Device> allowed = new ArrayList<>();
+            for (String line : Files.readAllLines(file, StandardCharsets.US_ASCII)) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                byte[] spki = Base64.getDecoder().decode(trimmed);
+                allowed.add(new LocalLink.Device(LinkAuth.deviceId(spki), spki, null));
+            }
+            if (allowed.isEmpty()) {
+                return new SharingStopContract.PairingSnapshot(
+                        RedesignContract.PairingReadStatus.UNPAIRED, 0, Optional.empty());
+            }
+            return new SharingStopContract.PairingSnapshot(
+                    RedesignContract.PairingReadStatus.PAIRED, allowed.size(), Optional.empty());
+        } catch (IOException | RuntimeException error) {
+            return new SharingStopContract.PairingSnapshot(
+                    RedesignContract.PairingReadStatus.READ_FAILED, 0, Optional.of(error.getClass().getSimpleName()));
         }
     }
 

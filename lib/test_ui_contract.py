@@ -140,10 +140,16 @@ class UiContractTests(unittest.TestCase):
             ("error", "card"), ("error", "page"), ("waiting", "card"), ("waiting", "page"),
             ("on_held", "held"), ("emphasis", "card"), ("emphasis", "page"),
         )
+        blank = (
+            ("error", "rose"), ("waiting", "soft"), ("emphasis", "leaf"),
+            ("note_text", "well"), ("note_text", "lift"), ("muted", "nav"),
+            ("emphasis", "nav"), ("note_text", "rose"), ("muted", "rose"),
+        )
         for path in ("lib/android/res/values/colors.xml", "lib/android/res/values-night/colors.xml"):
             theme = android_colors(path)
             self.assertGreaterEqual(contrast(theme["muted"], theme["page"]), 3.0, f"{path} outline")
-            for foreground, background in named:
+            self.assertGreaterEqual(contrast(theme["track"], theme["page"]), 3.0, f"{path} track")
+            for foreground, background in named + blank:
                 ratio = contrast(theme[foreground], theme[background])
                 self.assertGreaterEqual(ratio, 4.5, f"{path} {foreground} on {background} {ratio:.2f}")
 

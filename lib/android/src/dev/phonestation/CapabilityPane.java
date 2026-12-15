@@ -4,16 +4,18 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 能力页固定四组十二项。开关只改偏好，缺项另开对应页面。 */
+/** 留白版能力页。十二项各用自己的图标，开关只改偏好。 */
 final class CapabilityPane {
     private final Activity activity;
     private final StationChrome ui;
@@ -25,9 +27,9 @@ final class CapabilityPane {
         return thread;
     });
     private final AtomicLong revision = new AtomicLong();
-    private final LinearLayout card;
-    private final Map<String, StationChrome.Control> controls = new LinkedHashMap<>();
-    private final Map<String, TextView> hints = new LinkedHashMap<>();
+    private final Set<String> saveFailed = new HashSet<>();
+    private final LinearLayout root;
+    private DeskFacts.SampleBundle latest;
     private boolean painting;
     private boolean loading;
     private boolean again;
@@ -36,27 +38,12 @@ final class CapabilityPane {
         this.activity = activity;
         this.ui = ui;
         this.facts = new DeskFacts(activity);
-        card = ui.card();
-        ui.paragraph(card, "开关是选择。缺权限时选择保留，处理入口仍在这一行。");
-        for (DeskContract.Group group : DeskContract.Group.values()) {
-            ui.groupTitle(card, title(group));
-            for (DeskContract.Feature feature : DeskPolicy.INSTANCE.group(group)) {
-                String key = DeskPolicy.key(feature);
-                String label = "microphone".equals(key) ? "麦克风" : FeaturePolicy.title(key);
-                StationChrome.Control control = ui.switchRow(card, R.drawable.ic_status_permission, label);
-                controls.put(key, control);
-                TextView hint = ui.paragraph(card, "");
-                hints.put(key, hint);
-                ui.action(card, "处理" + label, false, view -> activity.startActivity(
-                        new Intent(activity, PermissionActivity.class).putExtra("feature", key)));
-                control.toggle.setOnCheckedChangeListener((button, on) -> save(key, on));
-            }
-        }
-        card.setVisibility(android.view.View.GONE);
+        root = ui.framelessContainer();
+        root.setVisibility(View.GONE);
     }
 
     void setVisible(boolean visible) {
-        card.setVisibility(visible ? android.view.View.VISIBLE : android.view.View.GONE);
+        root.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) {
             render();
         }
@@ -70,18 +57,20 @@ final class CapabilityPane {
         loading = true;
         long token = revision.incrementAndGet();
         reads.execute(() -> {
-            DeskContract.Facts sampled;
+            DeskFacts.SampleBundle sampled;
             try {
-                sampled = facts.sample(DeskContract.Tab.CAPABILITIES, token);
+                sampled = facts.sampleBundle(DeskContract.Tab.CAPABILITIES, token);
             } catch (RuntimeException error) {
                 sampled = null;
             }
-            DeskContract.Facts shown = sampled;
+            DeskFacts.SampleBundle shown = sampled;
             handler.post(() -> {
                 loading = false;
-                if (!activity.isDestroyed() && token == revision.get() && shown != null) {
-                    paint(shown);
+                if (activity.isDestroyed() || token != revision.get()) {
+                    return;
                 }
+                latest = shown;
+                paint(shown);
                 if (again) {
                     again = false;
                     render();
@@ -94,89 +83,162 @@ final class CapabilityPane {
         reads.shutdownNow();
     }
 
-    private void paint(DeskContract.Facts sampled) {
-        painting = true;
-        try {
-            for (DeskContract.Row row : sampled.rows()) {
-                String key = DeskPolicy.key(row.feature());
-                StationChrome.Control control = controls.get(key);
-                TextView hint = hints.get(key);
-                if (control == null || hint == null) {
-                    continue;
-                }
-                if (row.selected() != DeskContract.Tri.UNKNOWN) {
-                    control.toggle.setChecked(row.selected() == DeskContract.Tri.YES);
-                }
-                DeskContract.Summary summary = DeskPolicy.INSTANCE.describe(sampled.master(), row);
-                hint.setText(StationText.translate(hint(summary.hint(), key)));
+    private void paint(DeskFacts.SampleBundle bundle) {
+        root.removeAllViews();
+        if (bundle == null) {
+            ui.sectionLabel(root, "能力");
+            TextViewFallback();
+            return;
+        }
+        boolean micActive = bundle.micLease().isPresent();
+        boolean projectionActive = bundle.projectionLease().isPresent();
+        RedesignContract.CapabilityViewModel model = VisualPolicy.INSTANCE.projectCapabilities(
+                new RedesignContract.CapabilityInput(
+                        bundle.facts(),
+                        micActive,
+                        false,
+                        bundle.micVerifyStop(),
+                        MicrophoneProvider.preferenceSavePending(),
+                        projectionActive,
+                        false,
+                        bundle.selectedNotifyApps(),
+                        bundle.notifyPermissionMissing(),
+                        bundle.notifyListenerReady(),
+                        bundle.macReady(),
+                        bundle.serviceAvailable()));
+        if (model.pausedNudge().isPresent()) {
+            RedesignContract.NudgeBanner nudge = model.pausedNudge().get();
+            ui.nudgeBanner(root, ui.iconRes(nudge.icon()), nudge.label(), view -> resume());
+        }
+        for (RedesignContract.CapabilityGroupModel group : model.groups()) {
+            ui.sectionLabel(root, group.title());
+            int index = 0;
+            for (RedesignContract.CapabilityItemModel item : group.items()) {
+                index++;
+                bind(item, index < group.items().size());
             }
-        } finally {
-            painting = false;
         }
     }
 
-    private void save(String key, boolean on) {
-        if (painting) {
+    private void TextViewFallback() {
+        android.widget.TextView body = ui.text(14);
+        body.setText(StationText.translate("暂时无法确认"));
+        body.setTextColor(ui.muted());
+        root.addView(body, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void bind(RedesignContract.CapabilityItemModel item, boolean divider) {
+        String hint = saveFailed.contains(item.key()) ? "设置未保存，请重试。" : item.hint();
+        int color = saveFailed.contains(item.key())
+                ? ui.toneColor(RedesignContract.Tone.ATTENTION)
+                : ui.toneColor(item.hintTone());
+        StationChrome.OptionLine line = ui.optionLine(root, ui.iconRes(item.icon()), item.title(), hint, color, divider);
+        line.row.setOnClickListener(view -> open(item));
+        painting = true;
+        line.toggle.setChecked(item.checked());
+        painting = false;
+        line.toggle.setOnCheckedChangeListener((CompoundButton button, boolean on) -> {
+            if (painting) {
+                return;
+            }
+            onToggle(item, button, on);
+        });
+    }
+
+    private void onToggle(RedesignContract.CapabilityItemModel item, CompoundButton button, boolean on) {
+        if (on && item.toggleGate() == RedesignContract.CapabilityGate.SENSITIVE_CONFIRM) {
+            painting = true;
+            button.setChecked(false);
+            painting = false;
+            StationDialog.confirm(activity, ui.iconRes(item.icon()), item.title(), confirmCopy(item),
+                    "取消", "允许", false, () -> save(item.key(), true));
             return;
         }
+        if (!on && (item.toggleGate() == RedesignContract.CapabilityGate.STOP_ACTIVE_MIC
+                || item.toggleGate() == RedesignContract.CapabilityGate.VERIFY_ACTIVE_MIC)) {
+            painting = true;
+            button.setChecked(true);
+            painting = false;
+            stopMicrophone();
+            return;
+        }
+        if (item.toggleGate() == RedesignContract.CapabilityGate.RETRY_MIC_SAVE) {
+            painting = true;
+            button.setChecked(item.checked());
+            painting = false;
+            retryMicrophone();
+            return;
+        }
+        save(item.key(), on);
+    }
+
+    private void save(String key, boolean on) {
         new Thread(() -> {
-            String failure = "";
+            boolean ok;
             try {
-                if (!StationFeatures.set(activity, key, on)) {
-                    failure = "设置未保存，请重试。";
-                }
+                ok = StationFeatures.set(activity, key, on);
             } catch (RuntimeException error) {
-                failure = "设置未保存，请重试。";
+                ok = false;
             }
-            String message = failure;
+            boolean saved = ok;
             handler.post(() -> {
                 if (activity.isDestroyed()) {
                     return;
                 }
-                TextView hint = hints.get(key);
-                if (hint != null && !message.isEmpty()) {
-                    hint.setText(StationText.translate(message));
+                if (saved) {
+                    saveFailed.remove(key);
+                } else {
+                    saveFailed.add(key);
                 }
                 render();
             });
         }, "station-capability-save").start();
     }
 
-    private String hint(DeskContract.Hint hint, String key) {
-        switch (hint) {
-            case OFF:
-                return "已关闭";
-            case PAUSED:
-                return "总开关已关闭，选择已保留";
-            case UNVERIFIED:
-                return "暂时无法确认";
-            case CONFIRM_ON_PHONE:
-                return "开始时需在手机确认";
-            case SYSTEM_REQUIRED:
-            case CONFIG_REQUIRED:
-            case SERVICE_UNAVAILABLE:
-                try {
-                    return FeatureReadiness.reason(activity, key);
-                } catch (RuntimeException error) {
-                    return "暂时无法确认";
-                }
+    private void stopMicrophone() {
+        Optional<RedesignContract.LeaseRef> lease = latest == null ? Optional.empty() : latest.micLease();
+        new Thread(() -> {
+            MicrophoneProvider.stopOwnedReport(activity, lease.orElse(null));
+            handler.post(this::render);
+        }, "station-capability-mic").start();
+    }
+
+    private void retryMicrophone() {
+        new Thread(() -> {
+            MicrophoneProvider.retryPreferenceOff(activity);
+            handler.post(this::render);
+        }, "station-capability-mic-save").start();
+    }
+
+    private void resume() {
+        new Thread(() -> {
+            StationFeatures.setMaster(activity, true);
+            handler.post(this::render);
+        }, "station-capability-resume").start();
+    }
+
+    private void open(RedesignContract.CapabilityItemModel item) {
+        switch (item.detailDestination()) {
+            case CLIPBOARD:
+                activity.startActivity(new Intent(activity, ClipboardActivity.class));
+                break;
+            case NOTIFICATIONS:
+                activity.startActivity(new Intent(activity, NotificationActivity.class));
+                break;
+            case FEATURE:
             default:
-                return "已开启";
+                activity.startActivity(new Intent(activity, PermissionActivity.class).putExtra("feature", item.key()));
+                break;
         }
     }
 
-    private static String title(DeskContract.Group group) {
-        switch (group) {
-            case HANDOFF:
-                return "消息与接力";
-            case FILES:
-                return "文件访问";
-            case MEDIA:
-                return "画面与声音";
-            case DEVICE:
-                return "设备与高级操作";
-            default:
-                return "能力";
+    private static String confirmCopy(RedesignContract.CapabilityItemModel item) {
+        if (item.feature() == DeskContract.Feature.WRITE) {
+            return "允许电脑修改文件。永久删除的文件不会进入回收站。";
         }
+        if (item.feature() == DeskContract.Feature.SHELL) {
+            return "允许电脑使用终端和安装应用。这需要增强授权。";
+        }
+        return "允许电脑在请求时使用这台手机的麦克风。";
     }
 }

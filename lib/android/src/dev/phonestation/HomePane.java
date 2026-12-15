@@ -2,20 +2,20 @@ package dev.phonestation;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 首页只留正在使用、连接、一个主动作和待核对。设置仍在标题栏。 */
+/** 留白版首页。连接、主动作、双路共享和常用三行都来自同一轮投影。 */
 final class HomePane {
     private final Activity activity;
     private final StationChrome ui;
@@ -27,19 +27,12 @@ final class HomePane {
         return thread;
     });
     private final AtomicLong revision = new AtomicLong();
-    private final LinearLayout card;
-    private final TextView usageBody;
-    private final Button stop;
-    private final TextView connectionBody;
-    private final Button primary;
-    private final Button connectionSettings;
-    private final Button pause;
-    private final TextView pendingBody;
-    private final Button pendingButton;
-    private DeskContract.Primary shown = DeskContract.Primary.CHECK_CONNECTION;
-    private String stopId = "";
-    private boolean stopMicrophone;
-    private UUID pendingId;
+    private final LinearLayout root;
+    private DeskFacts.SampleBundle latest;
+    private boolean micStopping;
+    private boolean projectionStopping;
+    private boolean micSaveFailed;
+    private boolean micVerifyLocal;
     private boolean loading;
     private boolean again;
 
@@ -47,32 +40,12 @@ final class HomePane {
         this.activity = activity;
         this.ui = ui;
         this.facts = new DeskFacts(activity);
-        card = ui.card();
-        usageBody = ui.paragraph(card, "");
-        stop = ui.action(card, "停止并关闭麦克风共享", false, view -> stopSharing());
-        connectionBody = ui.paragraph(card, "暂时无法确认");
-        primary = ui.action(card, "检查连接", true, view -> primary());
-        connectionSettings = ui.action(card, "连接设置", false,
-                view -> activity.startActivity(new Intent(activity, ConnectionActivity.class)));
-        pause = ui.action(card, "暂停", false, view -> new Thread(
-                () -> StationFeatures.setMaster(activity, false), "station-pause").start());
-        pendingBody = ui.paragraph(card, "");
-        pendingButton = ui.action(card, "请在原电脑核对", false, view -> openPending());
-        ui.statusLinkRow(card, R.drawable.ic_status_clipboard, "共享剪贴板",
-                view -> activity.startActivity(new Intent(activity, ClipboardActivity.class)));
-        ui.statusLinkRow(card, R.drawable.ic_status_notify, "通知",
-                view -> activity.startActivity(new Intent(activity, NotificationActivity.class)));
-        ui.statusLinkRow(card, R.drawable.ic_status_mcp, "MCP 服务",
-                view -> activity.startActivity(new Intent(activity, McpHelpActivity.class)));
-        ui.paragraph(card, "开启后仅影响本地 MCP");
-        stop.setVisibility(View.GONE);
-        pendingBody.setVisibility(View.GONE);
-        pendingButton.setVisibility(View.GONE);
-        card.setVisibility(View.GONE);
+        root = ui.framelessContainer();
+        root.setVisibility(View.GONE);
     }
 
     void setVisible(boolean visible) {
-        card.setVisibility(visible ? View.VISIBLE : View.GONE);
+        root.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible) {
             render();
         }
@@ -86,22 +59,24 @@ final class HomePane {
         loading = true;
         long token = revision.incrementAndGet();
         reads.execute(() -> {
-            DeskContract.Facts sampled;
+            DeskFacts.SampleBundle sampled;
             try {
-                sampled = facts.sample(DeskContract.Tab.HOME, token);
+                sampled = facts.sampleBundle(DeskContract.Tab.HOME, token);
             } catch (RuntimeException error) {
                 sampled = null;
             }
-            DeskContract.Facts shownFacts = sampled;
+            DeskFacts.SampleBundle shown = sampled;
             handler.post(() -> {
                 loading = false;
                 if (activity.isDestroyed() || token != revision.get()) {
                     return;
                 }
-                if (shownFacts != null) {
-                    paint(shownFacts);
-                } else {
-                    connectionBody.setText(StationText.translate("暂时无法确认"));
+                try {
+                    latest = shown;
+                    paint(shown);
+                } catch (RuntimeException error) {
+                    latest = null;
+                    paint(null);
                 }
                 if (again) {
                     again = false;
@@ -115,161 +90,390 @@ final class HomePane {
         reads.shutdownNow();
     }
 
-    private void paint(DeskContract.Facts sampled) {
-        DeskContract.Usage active = null;
-        for (DeskContract.Usage usage : sampled.usage()) {
-            if (usage.phase() == DeskContract.Use.ACTIVE || usage.phase() == DeskContract.Use.STARTING
-                    || usage.phase() == DeskContract.Use.CONFIRMING || usage.phase() == DeskContract.Use.STOPPING
-                    || usage.phase() == DeskContract.Use.VERIFY_STOP) {
-                active = usage;
-                break;
-            }
-        }
-        if (active == null) {
-            usageBody.setVisibility(View.GONE);
-            stop.setVisibility(View.GONE);
-            stopId = "";
-            stopMicrophone = false;
-        } else {
-            usageBody.setVisibility(View.VISIBLE);
-            usageBody.setText(StationText.translate(usageLabel(active)));
-            stopMicrophone = active.media() == DeskContract.Media.MICROPHONE;
-            stopId = active.key().map(DeskContract.SessionKey::id).orElse("");
-            boolean showStop = active.canStop() && (stopMicrophone || !stopId.isEmpty());
-            stop.setVisibility(showStop ? View.VISIBLE : View.GONE);
-            stop.setText(StationText.translate(stopMicrophone ? "停止并关闭麦克风共享" : "停止投屏"));
-        }
-        connectionBody.setText(StationText.translate(connection(sampled)));
-        pause.setVisibility(sampled.master() == DeskContract.Tri.YES ? View.VISIBLE : View.GONE);
-        shown = DeskPolicy.INSTANCE.primary(sampled);
-        primary.setText(StationText.translate(primaryLabel(shown)));
-        boolean pending = sampled.unresolved() > 0
-                || sampled.journalStatus() == SendContract.StoreResult.FAILED
-                || sampled.journalStatus() == SendContract.StoreResult.DAMAGED;
-        pendingBody.setVisibility(pending ? View.VISIBLE : View.GONE);
-        pendingButton.setVisibility(sampled.unresolved() > 0 ? View.VISIBLE : View.GONE);
-        if (sampled.journalStatus() == SendContract.StoreResult.FAILED || sampled.journalStatus() == SendContract.StoreResult.DAMAGED) {
-            pendingBody.setText(StationText.translate("暂时无法确认"));
-            pendingId = null;
-        } else if (sampled.unresolved() > 0) {
-            pendingBody.setText(StationText.translate("请在原电脑核对"));
-            pendingId = firstPending();
-        }
-    }
-
-    private UUID firstPending() {
-        try {
-            SendContract.Recovery recovery = FileMcpService.sendJournal(activity).read();
-            if (recovery.entries().isEmpty()) {
-                return null;
-            }
-            return recovery.entries().get(0).id();
-        } catch (RuntimeException error) {
-            return null;
-        }
-    }
-
-    private void stopSharing() {
-        if (stopMicrophone) {
-            new Thread(() -> MicrophoneProvider.stopCurrent(activity), "station-mic-stop").start();
+    private void paint(DeskFacts.SampleBundle bundle) {
+        root.removeAllViews();
+        if (bundle == null) {
+            paintDegraded();
             return;
         }
-        String id = stopId;
-        if (!id.isEmpty()) {
-            new Thread(() -> ProjectionSessions.closeNow(id), "station-screen-stop").start();
+        RedesignContract.Viewport viewport = viewport();
+        boolean saveFailed = micSaveFailed || MicrophoneProvider.preferenceSavePending();
+        RedesignContract.HomeViewModel model = VisualPolicy.INSTANCE.projectHome(new RedesignContract.HomeInput(
+                bundle.facts(),
+                bundle.pairingStatus(),
+                bundle.localTransport(),
+                bundle.micLease(),
+                bundle.projectionLease(),
+                micStopping,
+                micVerifyLocal || bundle.micVerifyStop(),
+                saveFailed,
+                projectionStopping,
+                bundle.shortcuts(),
+                viewport));
+        if (model.urgentFirst()) {
+            paintSharing(model);
+            paintMicSave(model);
+            paintHero(model);
+            paintActions(model, bundle);
+            paintHints(model);
+        } else {
+            paintHero(model);
+            paintActions(model, bundle);
+            paintSharing(model);
+            paintMicSave(model);
+            paintHints(model);
+        }
+        paintShortcuts(model);
+    }
+
+    private void paintDegraded() {
+        TextView title = ui.text(24);
+        title.setText(StationText.translate("暂时无法确认"));
+        title.setTextColor(ui.held());
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        title.setOnClickListener(view -> openConnection());
+        root.addView(title, matchWrap());
+        ui.actionPairBar(root);
+        ui.pillButton("检查连接", R.drawable.ic_action_retry, true, view -> openConnection());
+        ui.sectionLabel(root, "常用");
+        shortcut("共享剪贴板", "需检查", RedesignContract.Tone.ATTENTION, DeskContract.Destination.CLIPBOARD, true);
+        shortcut("通知", "需检查", RedesignContract.Tone.ATTENTION, DeskContract.Destination.NOTIFICATIONS, true);
+        shortcut("MCP 服务", "需检查", RedesignContract.Tone.ATTENTION, DeskContract.Destination.MCP, false);
+    }
+
+    private void paintHero(RedesignContract.HomeViewModel model) {
+        RedesignContract.HeroModel hero = model.hero();
+        LinearLayout hub = new LinearLayout(activity);
+        hub.setOrientation(LinearLayout.HORIZONTAL);
+        hub.setGravity(Gravity.CENTER_VERTICAL);
+        HomeHeroView art = new HomeHeroView(activity);
+        art.bind(hero.badge(), hero.activeVisual(), viewport().fontScale());
+        hub.addView(art, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(ui.dp(8), 0, 0, 0);
+        LinearLayout titleRow = new LinearLayout(activity);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setMinimumHeight(ui.dp(48));
+        TextView title = ui.text(24);
+        title.setText(StationText.translate(hero.title()));
+        title.setTextColor(activity.getColor(R.color.note_text));
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageView arrow = new android.widget.ImageView(activity);
+        arrow.setImageResource(R.drawable.ic_chevron);
+        arrow.setColorFilter(ui.muted(), android.graphics.PorterDuff.Mode.SRC_IN);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        titleRow.addView(arrow, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        titleRow.setContentDescription(StationText.translate(hero.accessibilityLabel()));
+        titleRow.setClickable(true);
+        titleRow.setOnClickListener(view -> openConnection());
+        words.addView(titleRow, matchWrap());
+        if (hero.guidance().isPresent()) {
+            TextView guide = ui.text(13);
+            guide.setText(StationText.translate(hero.guidance().get()));
+            guide.setTextColor(ui.muted());
+            words.addView(guide, matchWrap());
+        }
+        hub.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(hub, matchWrap());
+        if (hero.showRoutes()) {
+            LinearLayout routes = new LinearLayout(activity);
+            routes.setOrientation(LinearLayout.HORIZONTAL);
+            boolean first = true;
+            for (RedesignContract.RouteChip chip : hero.routes()) {
+                TextView label = ui.text(13);
+                label.setText(StationText.translate(chip.label()));
+                label.setTextColor(ui.toneColor(chip.tone()));
+                label.setGravity(Gravity.CENTER_VERTICAL);
+                label.setMinHeight(ui.dp(48));
+                label.setMinimumHeight(ui.dp(48));
+                label.setCompoundDrawablePadding(ui.dp(6));
+                android.graphics.drawable.Drawable icon = activity.getDrawable(ui.routeIcon(chip.icon()));
+                if (icon != null) {
+                    icon = icon.mutate();
+                    icon.setTint(ui.toneColor(chip.tone()));
+                    icon.setBounds(0, 0, ui.dp(18), ui.dp(18));
+                    label.setCompoundDrawablesRelative(icon, null, null, null);
+                }
+                label.setOnClickListener(view -> routeDialog(chip));
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (!first) {
+                    params.setMarginStart(ui.dp(8));
+                }
+                first = false;
+                routes.addView(label, params);
+            }
+            root.addView(routes, matchWrap());
         }
     }
 
-    private void primary() {
-        switch (shown) {
-            case RESUME:
-                new Thread(() -> StationFeatures.setMaster(activity, true), "station-resume").start();
-                break;
-            case PAIR:
-                activity.startActivity(new Intent(activity, PairingActivity.class));
-                break;
-            case PICK_FILE:
+    private void paintActions(RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
+        RedesignContract.ActionBarModel actions = model.actions();
+        ui.actionPairBar(root);
+        ui.pillButton(actions.primaryLabel(), ui.iconRes(actions.primaryIcon()), true,
+                view -> primary(actions.primaryIntent(), bundle));
+        if (actions.showPause()) {
+            ui.pillButton("暂停", R.drawable.ic_pause, false, view -> {
+                if (actions.pauseNeedsConfirm()) {
+                    StationDialog.confirm(activity, R.drawable.ic_pause, "暂停工位？",
+                            actions.pauseConfirmMessage().orElse("暂停会中断连接，保留你的能力开关。"),
+                            "取消", "暂停工位", true, this::executePause);
+                } else {
+                    executePause();
+                }
+            });
+        }
+    }
+
+    private void paintSharing(RedesignContract.HomeViewModel model) {
+        if (model.activeSharing().isEmpty()) {
+            return;
+        }
+        LinearLayout box = ui.sharingContainer(root);
+        for (RedesignContract.SharingItem item : model.activeSharing()) {
+            boolean enabled = item.action() != RedesignContract.SharingAction.DISABLED_STOPPING;
+            Optional<RedesignContract.LeaseRef> lease = item.lease();
+            ui.addSharingRow(box, ui.iconRes(item.kind() == RedesignContract.SharingKind.MICROPHONE
+                            ? RedesignContract.IconKey.MIC : RedesignContract.IconKey.SCREEN),
+                    item.title(), item.subtitle(), item.actionLabel(), item.actionDescription(), enabled,
+                    view -> stopSharing(item.kind(), lease));
+        }
+    }
+
+    private void paintMicSave(RedesignContract.HomeViewModel model) {
+        if (model.micSaveNudge().isEmpty()) {
+            return;
+        }
+        RedesignContract.NudgeBanner nudge = model.micSaveNudge().get();
+        ui.nudgeBanner(root, ui.iconRes(nudge.icon()), nudge.label(), view -> retryMicSave());
+    }
+
+    private void paintHints(RedesignContract.HomeViewModel model) {
+        if (model.noTargetHint().isPresent()) {
+            TextView hint = ui.text(14);
+            hint.setText(StationText.translate(model.noTargetHint().get()));
+            hint.setTextColor(ui.waiting());
+            hint.setPadding(0, ui.dp(6), 0, ui.dp(4));
+            root.addView(hint, matchWrap());
+        }
+        if (model.pendingSendNudge().isPresent()) {
+            RedesignContract.NudgeBanner nudge = model.pendingSendNudge().get();
+            ui.nudgeBanner(root, ui.iconRes(nudge.icon()), nudge.label(), view -> openActivity());
+        }
+    }
+
+    private void paintShortcuts(RedesignContract.HomeViewModel model) {
+        ui.sectionLabel(root, "常用");
+        int index = 0;
+        for (RedesignContract.ShortcutRow row : model.shortcuts()) {
+            index++;
+            shortcut(row.title(), row.statusLabel(), row.tone(), row.destination(), index < model.shortcuts().size());
+        }
+    }
+
+    private void shortcut(String title, String status, RedesignContract.Tone tone,
+                          DeskContract.Destination destination, boolean divider) {
+        ui.borderlessRow(root, ui.iconRes(iconFor(destination)), title, "", status, ui.toneColor(tone), divider,
+                view -> open(destination));
+    }
+
+    private static RedesignContract.IconKey iconFor(DeskContract.Destination destination) {
+        switch (destination) {
+            case CLIPBOARD: return RedesignContract.IconKey.CLIPBOARD;
+            case NOTIFICATIONS: return RedesignContract.IconKey.NOTIFY;
+            case MCP: return RedesignContract.IconKey.MCP;
+            default: return RedesignContract.IconKey.SHIELD;
+        }
+    }
+
+    private void primary(RedesignContract.ActionIntent intent, DeskFacts.SampleBundle bundle) {
+        switch (intent) {
+            case SEND_FILE:
                 if (activity instanceof MainActivity) {
                     ((MainActivity) activity).startPick();
                 }
                 break;
-            case REVIEW_SEND:
-            case WAIT_FOR_SEND:
+            case WAIT_DELIVERY:
                 Optional<SendContract.State> inflight = ShareActivity.inflight(activity);
                 if (inflight.isPresent()) {
                     activity.startActivity(ShareActivity.pending(activity, inflight.get().id()));
+                } else if (bundle.firstPendingId().isPresent()) {
+                    activity.startActivity(ShareActivity.pending(activity, bundle.firstPendingId().get()));
                 }
                 break;
-            case PICK_TARGET:
+            case RESUME_STATION:
+                executeResume();
+                break;
+            case PAIR_DEVICE:
+                activity.startActivity(new Intent(activity, PairingActivity.class));
+                break;
+            case RELOAD_PAIRING:
+            case RELOAD_JOURNAL:
+                toast("正在重新读取");
+                render();
+                break;
+            case CHECK_TARGETS:
             case CHECK_CONNECTION:
-            case RECHECK:
             default:
-                activity.startActivity(new Intent(activity, ConnectionActivity.class));
+                openConnection();
                 break;
         }
     }
 
-    private void openPending() {
-        if (pendingId != null) {
-            activity.startActivity(ShareActivity.pending(activity, pendingId));
+    private void stopSharing(RedesignContract.SharingKind kind, Optional<RedesignContract.LeaseRef> lease) {
+        if (kind == RedesignContract.SharingKind.MICROPHONE) {
+            micStopping = true;
+            paint(latest);
+            new Thread(() -> {
+                SharingStopContract.MicrophoneStopReport report =
+                        MicrophoneProvider.stopOwnedReport(activity, lease.orElse(null));
+                handler.post(() -> {
+                    if (activity.isDestroyed()) {
+                        return;
+                    }
+                    micStopping = false;
+                    applyMicReport(report);
+                    render();
+                });
+            }, "station-mic-stop").start();
+            return;
         }
+        projectionStopping = true;
+        paint(latest);
+        DeskContract.SessionKey key = lease.map(RedesignContract.LeaseRef::toSessionKey).orElse(null);
+        new Thread(() -> {
+            SharingStopContract.ProjectionStopReport report = ProjectionSessions.stopReport(key);
+            handler.post(() -> {
+                if (activity.isDestroyed()) {
+                    return;
+                }
+                projectionStopping = false;
+                if (report.result() == DeskContract.StopResult.STALE) {
+                    toast("共享会话已更新，请核对后再停止");
+                } else if (report.result() == DeskContract.StopResult.ACCEPTED) {
+                    toast("本次投屏已停止");
+                }
+                render();
+            });
+        }, "station-screen-stop").start();
     }
 
-    private static String usageLabel(DeskContract.Usage usage) {
-        if (usage.media() == DeskContract.Media.MICROPHONE) {
-            return "停止并关闭麦克风共享";
-        }
-        switch (usage.phase()) {
-            case CONFIRMING:
-                return "等待你确认投屏";
-            case STARTING:
-                return "正在启动投屏";
-            case ACTIVE:
-                return "正在共享屏幕";
-            case STOPPING:
-                return "正在停止";
-            case VERIFY_STOP:
-                return "无法确认已经停止";
+    private void applyMicReport(SharingStopContract.MicrophoneStopReport report) {
+        switch (report.fault()) {
+            case NONE:
+                micSaveFailed = false;
+                micVerifyLocal = false;
+                toast("麦克风已停止，共享已关闭");
+                break;
+            case STALE:
+                toast("共享会话已更新，请核对后再停止");
+                break;
+            case PREFERENCE_SAVE_FAILED:
+                micSaveFailed = true;
+                break;
+            case RELEASE_UNVERIFIED:
+                micVerifyLocal = true;
+                break;
             default:
-                return "来源暂不可确认";
+                break;
         }
     }
 
-    private static String connection(DeskContract.Facts sampled) {
-        if (sampled.local() == DeskContract.Link.UNKNOWN || sampled.remote() == DeskContract.Link.UNKNOWN) {
-            return "暂时无法确认";
-        }
-        String local = sampled.local() == DeskContract.Link.ONLINE ? "本地已连接" : "本地未连接";
-        String remote;
-        if (sampled.remote() == DeskContract.Link.CHECKING) {
-            remote = "远程连接待确认";
-        } else if (sampled.remote() == DeskContract.Link.ONLINE) {
-            remote = "远程已连接";
-        } else {
-            remote = "远程未连接";
-        }
-        return local + "\n" + remote;
+    private void retryMicSave() {
+        new Thread(() -> {
+            SharingStopContract.MicrophoneStopReport report = MicrophoneProvider.retryPreferenceOff(activity);
+            handler.post(() -> {
+                if (activity.isDestroyed()) {
+                    return;
+                }
+                if (report.preferenceSaved() && report.fault() == RedesignContract.StopFault.NONE) {
+                    micSaveFailed = false;
+                    toast("共享开关已关闭");
+                } else {
+                    micSaveFailed = true;
+                }
+                render();
+            });
+        }, "station-mic-save").start();
     }
 
-    private static String primaryLabel(DeskContract.Primary primary) {
-        switch (primary) {
-            case RESUME:
-                return "恢复使用";
-            case PAIR:
-                return "配对这台电脑";
-            case PICK_TARGET:
-                return "接收电脑";
-            case PICK_FILE:
-                return "选择文件";
-            case REVIEW_SEND:
-                return "核对这次发送";
-            case WAIT_FOR_SEND:
-                return "查看本次活动";
-            case RECHECK:
-                return "重新检查";
-            case CHECK_CONNECTION:
+    private void executePause() {
+        new Thread(() -> {
+            StationFeatures.setMaster(activity, false);
+            handler.post(this::render);
+        }, "station-pause").start();
+    }
+
+    private void executeResume() {
+        new Thread(() -> {
+            StationFeatures.setMaster(activity, true);
+            handler.post(this::render);
+        }, "station-resume").start();
+    }
+
+    private void routeDialog(RedesignContract.RouteChip chip) {
+        StationDialog.choices(activity, ui.routeIcon(chip.icon()), chip.label(),
+                new String[] {"连接设置", "重新检查"}, -1, (dialog, index) -> {
+                    dialog.dismiss();
+                    if (index == 0) {
+                        openConnection();
+                    } else {
+                        toast("正在重新读取");
+                        render();
+                    }
+                });
+    }
+
+    private void openConnection() {
+        activity.startActivity(new Intent(activity, ConnectionActivity.class));
+    }
+
+    private void openActivity() {
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).showTab(StationDesk.ACTIVITY);
+        }
+    }
+
+    private void open(DeskContract.Destination destination) {
+        switch (destination) {
+            case CLIPBOARD:
+                activity.startActivity(new Intent(activity, ClipboardActivity.class));
+                break;
+            case NOTIFICATIONS:
+                activity.startActivity(new Intent(activity, NotificationActivity.class));
+                break;
+            case MCP:
+                activity.startActivity(new Intent(activity, McpHelpActivity.class));
+                break;
             default:
-                return "检查连接";
+                break;
         }
+    }
+
+    private void toast(String message) {
+        handler.post(() -> {
+            if (!activity.isDestroyed()) {
+                android.widget.Toast.makeText(activity, StationText.translate(message),
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private RedesignContract.Viewport viewport() {
+        Configuration configuration = activity.getResources().getConfiguration();
+        int width = Math.max(1, configuration.screenWidthDp);
+        float font = configuration.fontScale;
+        if (!Float.isFinite(font) || font <= 0f) {
+            font = 1f;
+        }
+        return new RedesignContract.Viewport(width, font);
+    }
+
+    private static LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 }
