@@ -40,6 +40,7 @@ public final class PairingActivity extends StationActivity {
         ui = new StationChrome(this);
         ui.back("工位配对");
         LinearLayout intro = ui.card();
+        ui.paragraph(intro, "邀请在电脑上生成。没有相机时仍可手动输入，取消不改变已有授权。");
         ui.paragraph(intro, "本地链路直接交换公钥。没有 adb 时用系统相机拍照，回到这里解码；也可以手动输入 12 位邀请码。应用不申请相机权限。");
         ui.paragraph(intro, "无线调试自己的配对二维码仍在连接设置里。邀请要等中继 6 才向公网登记，这一页不拨公网。");
         ui.action(intro, "用系统相机拍照", true, view -> capture());

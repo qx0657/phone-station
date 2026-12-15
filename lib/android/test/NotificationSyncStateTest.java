@@ -95,6 +95,10 @@ final class NotificationSyncStateTest {
                 "the same cursor still names that event");
         expect(state.poll("mac", repeated.get("cursor").string(), 21_130).get("events").array().isEmpty(),
                 "the advanced cursor is not delivered again");
+        expect(state.allowsIcon("chat"), "chat stays selected before a failed save");
+        expect(!state.commitUser(false, Set.of("other"), false), "a failed save is not success");
+        expect(state.allowsIcon("chat"), "a failed save keeps the confirmed selection");
+        expect(state.commitUser(false, Set.of("other"), true) && !state.allowsIcon("chat"), "a confirmed save applies");
         System.out.println("手机通知白名单、权限、去重、断线与队列边界通过");
     }
     private static void post(NotificationSyncState state, String pkg, String key, String body, long now) {

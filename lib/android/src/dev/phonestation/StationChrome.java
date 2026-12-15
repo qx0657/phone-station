@@ -70,7 +70,12 @@ final class StationChrome {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
         column.setClipToPadding(false);
-        int pad = dp(Metrics.pagePad);
+        int widthDp = activity.getResources().getConfiguration().screenWidthDp;
+        int sideDp = Metrics.pagePad;
+        if (widthDp > 600) {
+            sideDp = Math.max(sideDp, (widthDp - 600) / 2);
+        }
+        int pad = dp(sideDp);
         column.setPadding(pad, dp(8), pad, dp(28));
         scroll.addView(column, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -95,7 +100,7 @@ final class StationChrome {
         tabs = new LinearLayout(activity);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setVisibility(View.GONE);
-        tabs.setMinimumHeight(dp(Metrics.touch));
+        tabs.setMinimumHeight(dp(64));
         root.addView(tabs, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         activity.setContentView(root);
@@ -122,7 +127,7 @@ final class StationChrome {
         if (!night) {
             card.setElevation(dp(1) + activity.getResources().getDisplayMetrics().density * 0.5f);
         }
-        card.setPadding(0, dp(6), 0, dp(6));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams params = matchWrap();
         if (column.getChildCount() > 0) {
             params.topMargin = dp(Metrics.cardGap);
@@ -137,8 +142,7 @@ final class StationChrome {
         title.setTypeface(medium);
         title.setIncludeFontPadding(false);
         heading(title);
-        int side = dp(16);
-        title.setPadding(side, dp(12), side, dp(6));
+        title.setPadding(0, dp(4), 0, dp(6));
         card.addView(title, matchWrap());
     }
 
@@ -600,7 +604,9 @@ final class StationChrome {
         button.setText(StationText.translate(label));
         button.setAllCaps(false);
         button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        button.setMinHeight(dp(48));
+        int height = primary ? 52 : Metrics.touch;
+        button.setMinHeight(dp(height));
+        button.setMinimumHeight(dp(height));
         if (primary) {
             button.setBackgroundTintList(new ColorStateList(new int[][] {
                     new int[] {-android.R.attr.state_enabled}, new int[] {}},
@@ -666,6 +672,10 @@ final class StationChrome {
 
     int held() {
         return color(R.color.held);
+    }
+
+    int emphasis() {
+        return color(R.color.emphasis);
     }
 
     int waiting() {
@@ -895,8 +905,8 @@ final class StationChrome {
             button.setText(StationText.translate(labels[index]));
             button.setAllCaps(false);
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
-            button.setMinHeight(dp(Metrics.touch));
-            button.setMinimumHeight(dp(Metrics.touch));
+            button.setMinHeight(dp(64));
+            button.setMinimumHeight(dp(64));
             final int chosen = index;
             button.setOnClickListener(view -> select.accept(chosen));
             tabs.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -910,7 +920,7 @@ final class StationChrome {
         for (int i = 0; i < tabButtons.length; i++) {
             boolean chosen = i == index;
             Button button = tabButtons[i];
-            button.setTextColor(chosen ? held() : muted());
+            button.setTextColor(chosen ? emphasis() : muted());
             button.setSelected(chosen);
             button.setTypeface(chosen ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             String name = i < tabLabels.length ? tabLabels[i] : "";

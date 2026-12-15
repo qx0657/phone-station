@@ -28,6 +28,7 @@ import android.system.OsConstants;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 /** The shell recorder must hold a phone-owned lease for the duration of capture. */
 public final class MicrophoneProvider extends ContentProvider {
@@ -234,6 +235,72 @@ public final class MicrophoneProvider extends ContentProvider {
         }
     }
 
+    static final String STOP_PREFIX = "phonestation://microphone/";
+
+    static UUID parseStop(String data) {
+        if (data == null || !data.startsWith(STOP_PREFIX)) {
+            return null;
+        }
+        try {
+            return UUID.fromString(data.substring(STOP_PREFIX.length()));
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
+    /** 认领当前租约后再写偏好。身份已经换过时写入次数是 0，也不关新的 writer。 */
+    static int stopOwned(Context context, String id, UUID token, long epoch) {
+        synchronized (LOCK) {
+            if (LEASE.claimStop(id, token, epoch).code != MicrophoneLease.StopCode.ACCEPTED) {
+                return 0;
+            }
+        }
+        boolean saved = false;
+        synchronized (LOCK) {
+            if (!LEASE.same(id, token, epoch)) {
+                LEASE.finishStop(false, false);
+                return 0;
+            }
+        }
+        if (context != null) {
+            saved = StationFeatures.commitMicrophone(context, false);
+        }
+        synchronized (LOCK) {
+            if (!LEASE.same(id, token, epoch)) {
+                return 0;
+            }
+            boolean released = false;
+            if (saved) {
+                try {
+                    cleanupWriterLocked(context);
+                    released = activeWriter == null;
+                } catch (RuntimeException error) {
+                    released = false;
+                }
+            }
+            LEASE.finishStop(saved, released);
+            if (saved && released) {
+                StationConnectionEvents.changed();
+            }
+        }
+        return saved ? 1 : 0;
+    }
+
+    static int stopCurrent(Context context) {
+        String id;
+        UUID token;
+        long epoch;
+        synchronized (LOCK) {
+            if (LEASE.activeId() == null || LEASE.instance() == null) {
+                return 0;
+            }
+            id = LEASE.activeId();
+            token = LEASE.instance();
+            epoch = LEASE.epoch();
+        }
+        return stopOwned(context, id, token, epoch);
+    }
+
     static void revoke() {
         synchronized (LOCK) {
             revokeLocked(appContext);
@@ -262,7 +329,15 @@ public final class MicrophoneProvider extends ContentProvider {
         Context app = context.getApplicationContext();
         MAIN.post(() -> {
             try {
-                synchronized (LOCK) { if (!LEASE.isRecording()) { return; } }
+                String id;
+                UUID token;
+                long epoch;
+                synchronized (LOCK) {
+                    if (!LEASE.isRecording() || LEASE.instance() == null) { return; }
+                    id = LEASE.activeId();
+                    token = LEASE.instance();
+                    epoch = LEASE.epoch();
+                }
                 NotificationManager manager = app.getSystemService(NotificationManager.class);
                 if (manager == null) { return; }
                 NotificationChannel channel = new NotificationChannel(
@@ -273,10 +348,13 @@ public final class MicrophoneProvider extends ContentProvider {
                 Intent open = new Intent(app, FeaturesActivity.class);
                 open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 PendingIntent openIntent = PendingIntent.getActivity(
-                        app, ACTIVE_NOTE_ID, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                        app, ACTIVE_NOTE_ID, open, PendingIntent.FLAG_IMMUTABLE);
+                Intent stop = new Intent(app, MicrophoneStopReceiver.class);
+                stop.setData(Uri.parse(STOP_PREFIX + token));
+                stop.putExtra("sessionId", id);
+                stop.putExtra("epoch", epoch);
                 PendingIntent stopIntent = PendingIntent.getBroadcast(
-                        app, ACTIVE_NOTE_ID + 1, new Intent(app, MicrophoneStopReceiver.class),
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                        app, token.hashCode(), stop, PendingIntent.FLAG_IMMUTABLE);
                 manager.notify(ACTIVE_NOTE_ID, new Notification.Builder(app, ACTIVE_CHANNEL)
                         .setSmallIcon(R.drawable.ic_stat_station)
                         .setContentTitle(StationText.translate("手机工位麦克风正在使用"))
@@ -285,7 +363,7 @@ public final class MicrophoneProvider extends ContentProvider {
                         .setOngoing(true)
                         .setOnlyAlertOnce(true)
                         .setCategory(Notification.CATEGORY_STATUS)
-                        .addAction(new Notification.Action.Builder(null, StationText.translate("停止共享"), stopIntent).build())
+                        .addAction(new Notification.Action.Builder(null, StationText.translate("停止并关闭麦克风共享"), stopIntent).build())
                         .build());
             } catch (RuntimeException ignored) {}
         });

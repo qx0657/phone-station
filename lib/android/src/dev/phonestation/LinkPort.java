@@ -2,6 +2,7 @@ package dev.phonestation;
 
 import dev.phonestation.link.LinkReceipts;
 import dev.phonestation.link.LocalLink;
+import dev.phonestation.link.OfferBoundary;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,8 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.concurrent.CountDownLatch;
@@ -34,6 +39,7 @@ final class LinkPort implements McpHttp.Upgrade {
     private volatile BiConsumer<String, String> joined;
     private volatile Runnable remoteWatch;
     private volatile LinkRemote remote;
+    private final Bindings bindings = new Bindings();
 
     LinkPort(LocalLink.Device self, Supplier<List<LocalLink.Device>> allow, LinkReceipts receipts, FileOps files,
             StationHost host, String version) {
@@ -248,6 +254,292 @@ final class LinkPort implements McpHttp.Upgrade {
             session.offer(name, body);
             return true;
         } catch (Exception error) {
+            return false;
+        }
+    }
+
+    /** 没有在线端口时不写出。候选为空，发送直接返回未发出。 */
+    static SendContract.Delivery idleDelivery() {
+        return new SendContract.Delivery() {
+            @Override
+            public SendContract.Targets candidates() {
+                return new SendContract.Targets(SendContract.Availability.NONE, List.of());
+            }
+
+            @Override
+            public SendContract.State send(SendContract.Draft approved, InputStream input, SendContract.Progress progress) {
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.NO_TARGET, false);
+            }
+        };
+    }
+
+    /** 只把文件交给用户确认过的那一个连接。候选在短锁里复制，不回调协调器。 */
+    SendContract.Delivery confirmedDelivery() {
+        return new SendContract.Delivery() {
+            @Override
+            public SendContract.Targets candidates() {
+                return bindings.snapshot(copySeats(), allowedIds());
+            }
+
+            @Override
+            public SendContract.State send(SendContract.Draft approved, InputStream input, SendContract.Progress progress) {
+                if (approved == null || input == null || progress == null) {
+                    throw new IllegalArgumentException("send");
+                }
+                long bytes = approved.file().bytes();
+                if (bytes < 0 || bytes > Integer.MAX_VALUE) {
+                    return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.TOO_LARGE, false);
+                }
+                if (!sameTarget(bindings.snapshot(copySeats(), allowedIds()), approved.target())) {
+                    return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.CHANGED, false);
+                }
+                Object connection = bindings.connection(approved.target().binding(), copySeats());
+                if (!(connection instanceof LocalLink.Session) || ((LocalLink.Session) connection).ended()) {
+                    return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.CHANGED, false);
+                }
+                LocalLink.Session session = (LocalLink.Session) connection;
+                OfferBoundary boundary = new OfferBoundary() {
+                    @Override
+                    public boolean beforeFirstWrite() {
+                        if (!sameTarget(bindings.snapshot(copySeats(), allowedIds()), approved.target())) {
+                            return false;
+                        }
+                        return progress.beforeFirstWrite();
+                    }
+
+                    @Override
+                    public void awaitingReceipt() {
+                        progress.awaitingReceipt();
+                    }
+                };
+                OfferBoundary.Outcome outcome = session.offer(approved.file().leaf(), input, (int) bytes, boundary);
+                return mapOutcome(approved, outcome);
+            }
+        };
+    }
+
+    private List<Bindings.Seat> copySeats() {
+        List<Bindings.Seat> seats = new ArrayList<>();
+        synchronized (sessions) {
+            for (LocalLink.Session session : sessions) {
+                if (session != null) {
+                    seats.add(new Bindings.Seat(session, SendContract.Route.LOCAL, session.peer(), session.ended()));
+                }
+            }
+        }
+        LinkRemote running = remote;
+        if (running != null) {
+            LocalLink.Session live = running.liveSession();
+            if (live != null) {
+                seats.add(new Bindings.Seat(live, SendContract.Route.REMOTE, live.peer(), live.ended()));
+            }
+        }
+        return seats;
+    }
+
+    private List<byte[]> allowedIds() {
+        List<LocalLink.Device> granted;
+        try {
+            granted = allow.get();
+        } catch (RuntimeException error) {
+            return null;
+        }
+        if (granted == null) {
+            return null;
+        }
+        List<byte[]> ids = new ArrayList<>();
+        for (LocalLink.Device device : granted) {
+            if (device != null && device.id != null && device.id.length == 16) {
+                ids.add(Arrays.copyOf(device.id, 16));
+            }
+        }
+        return ids;
+    }
+
+    static SendContract.State mapOutcome(SendContract.Draft approved, OfferBoundary.Outcome outcome) {
+        if (outcome == null) {
+            return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.INCOMPLETE, false);
+        }
+        boolean maybe = outcome.mayHaveSent();
+        switch (outcome.code()) {
+            case CONFIRMED:
+                return mapped(approved, SendContract.Phase.CONFIRMED, SendContract.Fault.NONE, true);
+            case REFUSED:
+                return mapped(approved, SendContract.Phase.REJECTED, SendContract.Fault.REMOTE_REJECTED, true);
+            case TIMEOUT:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.TIMED_OUT, maybe);
+            case NO_PROGRESS:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.NO_PROGRESS, maybe);
+            case INCOMPLETE:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.INCOMPLETE, maybe);
+            case DISCONNECTED:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.DISCONNECTED, maybe);
+            case INTERRUPTED:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.INTERRUPTED, maybe);
+            case MISMATCH:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.MISMATCH, maybe);
+            case BUSY:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.BUSY, false);
+            case INVALID:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.UNSUPPORTED, false);
+            case NOT_STARTED:
+            case CHANGED:
+            default:
+                return mapped(approved, SendContract.Phase.NOT_SENT, SendContract.Fault.CHANGED, maybe);
+        }
+    }
+
+    private static SendContract.State mapped(SendContract.Draft approved, SendContract.Phase phase,
+                                            SendContract.Fault fault, boolean maybe) {
+        return new SendContract.State(approved.id(), approved.source(), phase, fault,
+                Optional.of(approved.file()), Optional.of(approved.target()), maybe, true);
+    }
+
+    private static boolean sameTarget(SendContract.Targets live, SendContract.Target target) {
+        if (live == null || target == null || live.availability() != SendContract.Availability.READY) {
+            return false;
+        }
+        for (SendContract.Target choice : live.choices()) {
+            if (choice.equals(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 连接对象在存活期间保持同一个句柄。重连或会话离开后代次加一，旧句柄作废。 */
+    static final class Bindings {
+        private final Object lock = new Object();
+        private long generation = 1;
+        private String liveKey = "";
+        private boolean seeded;
+        private final Map<Integer, UUID> handles = new HashMap<>();
+
+        static final class Seat {
+            final Object connection;
+            final SendContract.Route route;
+            final byte[] peer;
+            final boolean ended;
+
+            Seat(Object connection, SendContract.Route route, byte[] peer, boolean ended) {
+                if (connection == null || route == null || peer == null || peer.length != 16) {
+                    throw new IllegalArgumentException("seat");
+                }
+                this.connection = connection;
+                this.route = route;
+                this.peer = Arrays.copyOf(peer, 16);
+                this.ended = ended;
+            }
+        }
+
+        SendContract.Targets snapshot(List<Seat> seats, List<byte[]> allowed) {
+            LinkedHashMap<Integer, Seat> unique = new LinkedHashMap<>();
+            if (seats != null) {
+                for (Seat seat : seats) {
+                    if (seat == null || seat.ended) {
+                        continue;
+                    }
+                    unique.putIfAbsent(System.identityHashCode(seat.connection), seat);
+                }
+            }
+            String key = liveKey(unique);
+            long gen;
+            Map<Integer, UUID> current;
+            synchronized (lock) {
+                if (!seeded) {
+                    seeded = true;
+                    liveKey = key;
+                    generation = 1;
+                } else if (!liveKey.equals(key)) {
+                    liveKey = key;
+                    generation++;
+                }
+                handles.keySet().retainAll(unique.keySet());
+                for (Integer id : unique.keySet()) {
+                    handles.putIfAbsent(id, UUID.randomUUID());
+                }
+                gen = generation;
+                current = new HashMap<>(handles);
+            }
+            if (allowed == null) {
+                return new SendContract.Targets(SendContract.Availability.UNVERIFIED, List.of());
+            }
+            List<Integer> matched = new ArrayList<>();
+            for (Map.Entry<Integer, Seat> entry : unique.entrySet()) {
+                if (allowed(entry.getValue().peer, allowed)) {
+                    matched.add(entry.getKey());
+                }
+            }
+            if (matched.isEmpty()) {
+                SendContract.Availability availability = unique.isEmpty()
+                        ? SendContract.Availability.NONE : SendContract.Availability.UNVERIFIED;
+                return new SendContract.Targets(availability, List.of());
+            }
+            matched.sort((left, right) -> {
+                int route = unique.get(left).route.compareTo(unique.get(right).route);
+                return route != 0 ? route : Integer.compare(left, right);
+            });
+            int locals = 0;
+            int remotes = 0;
+            for (Integer id : matched) {
+                if (unique.get(id).route == SendContract.Route.LOCAL) {
+                    locals++;
+                } else {
+                    remotes++;
+                }
+            }
+            int localIndex = 0;
+            int remoteIndex = 0;
+            List<SendContract.Target> choices = new ArrayList<>();
+            for (Integer id : matched) {
+                Seat seat = unique.get(id);
+                String label;
+                if (seat.route == SendContract.Route.LOCAL) {
+                    localIndex++;
+                    label = locals == 1 ? "本地" : "本地 " + localIndex;
+                } else {
+                    remoteIndex++;
+                    label = remotes == 1 ? "远程" : "远程 " + remoteIndex;
+                }
+                choices.add(new SendContract.Target(current.get(id), seat.route, gen, label));
+            }
+            return new SendContract.Targets(SendContract.Availability.READY, List.copyOf(choices));
+        }
+
+        Object connection(UUID binding, List<Seat> seats) {
+            if (binding == null || seats == null) {
+                return null;
+            }
+            synchronized (lock) {
+                for (Seat seat : seats) {
+                    if (seat == null || seat.ended) {
+                        continue;
+                    }
+                    UUID handle = handles.get(System.identityHashCode(seat.connection));
+                    if (binding.equals(handle)) {
+                        return seat.connection;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static String liveKey(LinkedHashMap<Integer, Seat> unique) {
+            Integer[] ids = unique.keySet().toArray(Integer[]::new);
+            Arrays.sort(ids);
+            StringBuilder key = new StringBuilder();
+            for (Integer id : ids) {
+                key.append(unique.get(id).route.name()).append(':').append(id).append(';');
+            }
+            return key.toString();
+        }
+
+        private static boolean allowed(byte[] peer, List<byte[]> allow) {
+            for (byte[] id : allow) {
+                if (id != null && Arrays.equals(id, peer)) {
+                    return true;
+                }
+            }
             return false;
         }
     }

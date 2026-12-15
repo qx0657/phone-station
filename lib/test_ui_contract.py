@@ -26,7 +26,10 @@ LABELS = {
     "canceled": "已取消",
     "expired": "已过期",
 }
-ANDROID_SURFACES = ("首页页签", "能力页签", "活动页签", "侧边栏", "通知选择", "权限", "分享", "活动详情", "确认弹窗")
+ANDROID_SURFACES = (
+    "首页页签", "能力页签", "活动页签", "侧边栏", "通知选择", "权限", "分享", "活动详情", "确认弹窗",
+    "发送确认", "配对", "应用选择", "快捷操作", "活动返回",
+)
 
 
 def linear(channel):
@@ -135,10 +138,11 @@ class UiContractTests(unittest.TestCase):
             ("note_text", "card"), ("note_text", "page"), ("note_text", "connection_strip"),
             ("muted", "card"), ("muted", "page"), ("note_muted", "card"),
             ("error", "card"), ("error", "page"), ("waiting", "card"), ("waiting", "page"),
-            ("on_held", "held"),
+            ("on_held", "held"), ("emphasis", "card"), ("emphasis", "page"),
         )
         for path in ("lib/android/res/values/colors.xml", "lib/android/res/values-night/colors.xml"):
             theme = android_colors(path)
+            self.assertGreaterEqual(contrast(theme["muted"], theme["page"]), 3.0, f"{path} outline")
             for foreground, background in named:
                 ratio = contrast(theme[foreground], theme[background])
                 self.assertGreaterEqual(ratio, 4.5, f"{path} {foreground} on {background} {ratio:.2f}")

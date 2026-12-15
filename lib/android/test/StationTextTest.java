@@ -48,6 +48,7 @@ final class StationTextTest {
         check("运行中".equals(McpStatus.present(true, true, true, false, false, false, false, "未配置").get("label").string()), "canonical status is unchanged");
         english[0] = false;
         check("设置".equals(StationText.translate("设置")), "switch back immediately");
+        SendContractTest.scenarios();
         System.out.println("StationTextTest passed");
     }
     private static boolean on(int bits, int index) { return (bits & (1 << index)) != 0; }

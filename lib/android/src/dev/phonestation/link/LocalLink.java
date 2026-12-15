@@ -19,12 +19,14 @@ import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -355,6 +357,12 @@ public final class LocalLink {
         private int shareChannel;
         private ByteArrayOutputStream shareBuffer;
         private final ArrayBlockingQueue<byte[]> offerReply = new ArrayBlockingQueue<>(1);
+        private final Object offerLock = new Object();
+        private LongSupplier offerClock = System::nanoTime;
+        private boolean offerBusy;
+        private boolean offerBanned;
+        private OfferSlot offerSlot;
+        private int offerShareWrites;
         private final Object galleryLock = new Object();
         private final LinkedHashMap<String, Runnable> galleryCancel = new LinkedHashMap<>();
         private final ArrayBlockingQueue<byte[]> galleryOut = new ArrayBlockingQueue<>(2);
@@ -483,8 +491,11 @@ public final class LocalLink {
             if (fromMac) {
                 throw new IllegalStateException("phone");
             }
-            offerReply.clear();
-            sendFile(name, body, offerReply);
+            byte[] data = body == null ? new byte[0] : body;
+            OfferBoundary.Outcome outcome = offer(name, new ByteArrayInputStream(data), data.length, OPEN_OFFER);
+            if (outcome.code() != OfferBoundary.Code.CONFIRMED) {
+                throw offerFailure(outcome);
+            }
         }
 
         /** 按已知长度从输入流送出，不把整份文件放进内存。 */
@@ -492,12 +503,246 @@ public final class LocalLink {
             if (fromMac) {
                 throw new IllegalStateException("phone");
             }
-            offerReply.clear();
-            sendStream(name, input, size, offerReply);
+            OfferBoundary.Outcome outcome = offer(name, input, size, OPEN_OFFER);
+            if (outcome.code() != OfferBoundary.Code.CONFIRMED) {
+                throw offerFailure(outcome);
+            }
+        }
+
+        /** 同一次会话里，字节、流和 file.pull 共用一个应答槽。 */
+        public OfferBoundary.Outcome offer(String name, InputStream input, int size, OfferBoundary boundary) {
+            if (fromMac || input == null || size < 0 || !shareName(name)) {
+                return new OfferBoundary.Outcome(OfferBoundary.Code.INVALID, false, !fromMac);
+            }
+            try {
+                SharePaths.phoneDownload(name);
+            } catch (IllegalArgumentException error) {
+                return new OfferBoundary.Outcome(OfferBoundary.Code.INVALID, false, true);
+            }
+            synchronized (offerLock) {
+                if (offerBanned) {
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.MISMATCH, false, false);
+                }
+                if (offerBusy) {
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.BUSY, false, true);
+                }
+                offerBusy = true;
+                offerSlot = new OfferSlot();
+            }
+            boolean mayHaveSent = false;
+            try {
+                if (ended) {
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.DISCONNECTED, false, false);
+                }
+                if (boundary != null && !boundary.beforeFirstWrite()) {
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.NOT_STARTED, false, true);
+                }
+                int channel;
+                synchronized (ioLock) {
+                    channel = shareChannel;
+                    shareChannel += 2;
+                }
+                mayHaveSent = true;
+                try {
+                    ensureSeal();
+                    writeMessage(Msg.share(name, size, channel));
+                    offerShareWrites++;
+                } catch (IOException error) {
+                    banOffer();
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.INCOMPLETE, true, false);
+                }
+                synchronized (ioLock) {
+                    engine.open(channel);
+                    flushLocked();
+                }
+                OfferBoundary.Outcome sent = writeOffer(name, input, size, channel, boundary);
+                return sent;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                banOffer();
+                return new OfferBoundary.Outcome(OfferBoundary.Code.INTERRUPTED, mayHaveSent, false);
+            } catch (Exception error) {
+                banOffer();
+                return new OfferBoundary.Outcome(mayHaveSent ? OfferBoundary.Code.INCOMPLETE : OfferBoundary.Code.INVALID, mayHaveSent, !mayHaveSent);
+            } finally {
+                synchronized (offerLock) {
+                    offerBusy = false;
+                    offerSlot = null;
+                    offerLock.notifyAll();
+                }
+            }
+        }
+
+        public int offerOccupancy() {
+            synchronized (offerLock) {
+                return offerBusy ? 1 : 0;
+            }
+        }
+
+        public int offerShareWrites() {
+            return offerShareWrites;
+        }
+
+        public void offerClock(LongSupplier clock) {
+            if (clock != null) {
+                offerClock = clock;
+            }
         }
 
         public void setShareWriter(ShareWriter writer) {
             shareWriter = writer;
+        }
+
+        private static final OfferBoundary OPEN_OFFER = new OfferBoundary() {
+            public boolean beforeFirstWrite() { return true; }
+            public void awaitingReceipt() {}
+        };
+
+        private static Exception offerFailure(OfferBoundary.Outcome outcome) {
+            if (outcome.code() == OfferBoundary.Code.INVALID) {
+                return new IllegalArgumentException("share");
+            }
+            if (outcome.code() == OfferBoundary.Code.DISCONNECTED) {
+                return new IllegalStateException("ended");
+            }
+            return new IllegalStateException("share");
+        }
+
+        private void deliverOffer(byte[] payload) {
+            synchronized (offerLock) {
+                if (offerSlot == null) {
+                    offerBanned = true;
+                    offerLock.notifyAll();
+                    return;
+                }
+                offerSlot.early.add(payload);
+                offerLock.notifyAll();
+            }
+        }
+
+        private void banOffer() {
+            synchronized (offerLock) {
+                offerBanned = true;
+            }
+        }
+
+        private OfferBoundary.Outcome writeOffer(String name, InputStream input, int size, int channel, OfferBoundary boundary) throws Exception {
+            byte[] carry = new byte[0];
+            int offset = 0;
+            long creditDeadline = offerClock.getAsLong() + TimeUnit.SECONDS.toNanos(20);
+            while (true) {
+                if (offerClock.getAsLong() > creditDeadline) {
+                    banOffer();
+                    return new OfferBoundary.Outcome(OfferBoundary.Code.TIMEOUT, true, false);
+                }
+                int credit;
+                synchronized (ioLock) {
+                    if (ended) {
+                        return new OfferBoundary.Outcome(OfferBoundary.Code.DISCONNECTED, true, false);
+                    }
+                    credit = size == 0 ? 1 : engine.sendCredit(channel);
+                }
+                if (credit <= 0 && size != 0) {
+                    synchronized (ioLock) {
+                        ioLock.wait(200);
+                    }
+                    continue;
+                }
+                int wanted = size == 0 ? 0 : Math.min(size - offset, credit);
+                byte[] window = new byte[wanted];
+                int filled = Math.min(carry.length, wanted);
+                if (filled > 0) {
+                    System.arraycopy(carry, 0, window, 0, filled);
+                    carry = Arrays.copyOfRange(carry, filled, carry.length);
+                }
+                int zeros = 0;
+                while (filled < wanted) {
+                    int count = input.read(window, filled, wanted - filled);
+                    if (count < 0) {
+                        banOffer();
+                        return new OfferBoundary.Outcome(OfferBoundary.Code.INCOMPLETE, true, false);
+                    }
+                    if (count == 0) {
+                        zeros++;
+                        if (zeros >= 3) {
+                            banOffer();
+                            return new OfferBoundary.Outcome(OfferBoundary.Code.NO_PROGRESS, true, false);
+                        }
+                        continue;
+                    }
+                    zeros = 0;
+                    filled += count;
+                }
+                int sending;
+                synchronized (ioLock) {
+                    if (ended) {
+                        return new OfferBoundary.Outcome(OfferBoundary.Code.DISCONNECTED, true, false);
+                    }
+                    int again = size == 0 ? 0 : engine.sendCredit(channel);
+                    sending = size == 0 ? 0 : Math.min(filled, Math.max(again, 0));
+                    if (sending < filled) {
+                        byte[] rest = Arrays.copyOfRange(window, sending, filled);
+                        byte[] merged = new byte[rest.length + carry.length];
+                        System.arraycopy(rest, 0, merged, 0, rest.length);
+                        System.arraycopy(carry, 0, merged, rest.length, carry.length);
+                        carry = merged;
+                        window = Arrays.copyOf(window, sending);
+                    }
+                    boolean last = size == 0 || offset + sending == size;
+                    writeShareWindow(channel, window, last);
+                    flushLocked();
+                    if (last) {
+                        offset = size;
+                        break;
+                    }
+                }
+                offset += sending;
+                if (sending > 0) {
+                    creditDeadline = offerClock.getAsLong() + TimeUnit.SECONDS.toNanos(20);
+                }
+            }
+            if (boundary != null) {
+                boundary.awaitingReceipt();
+            }
+            return awaitOffer(name, size, offerClock.getAsLong() + TimeUnit.SECONDS.toNanos(20));
+        }
+
+        private OfferBoundary.Outcome awaitOffer(String name, int size, long deadline) throws InterruptedException {
+            ArrayDeque<byte[]> got = new ArrayDeque<>();
+            synchronized (offerLock) {
+                while (got.isEmpty()) {
+                    if (offerSlot != null) {
+                        got.addAll(offerSlot.early);
+                        offerSlot.early.clear();
+                    }
+                    if (!got.isEmpty()) {
+                        break;
+                    }
+                    if (offerClock.getAsLong() >= deadline || ended) {
+                        offerBanned = true;
+                        OfferBoundary.Code code = ended ? OfferBoundary.Code.DISCONNECTED : OfferBoundary.Code.TIMEOUT;
+                        return new OfferBoundary.Outcome(code, true, false);
+                    }
+                    offerLock.wait(5);
+                }
+            }
+            if (got.size() != 1) {
+                banOffer();
+                return new OfferBoundary.Outcome(OfferBoundary.Code.MISMATCH, true, false);
+            }
+            Msg msg = Msg.parse(got.peek());
+            if ("share-error".equals(msg.type)) {
+                return new OfferBoundary.Outcome(OfferBoundary.Code.REFUSED, true, true);
+            }
+            if ("shared".equals(msg.type) && name.equals(msg.name) && msg.size != null && msg.size == size) {
+                return new OfferBoundary.Outcome(OfferBoundary.Code.CONFIRMED, true, true);
+            }
+            banOffer();
+            return new OfferBoundary.Outcome(OfferBoundary.Code.MISMATCH, true, false);
+        }
+
+        private static final class OfferSlot {
+            private final ArrayDeque<byte[]> early = new ArrayDeque<>();
         }
 
         private void sendFile(String name, byte[] body, ArrayBlockingQueue<byte[]> replies) throws Exception {
@@ -735,6 +980,10 @@ public final class LocalLink {
         private void handle(byte[] payload) throws Exception {
             Msg msg = Msg.parse(payload);
             if ("shared".equals(msg.type) || "share-error".equals(msg.type)) {
+                if (!fromMac) {
+                    deliverOffer(payload);
+                    return;
+                }
                 offerReply.offer(payload);
                 return;
             }

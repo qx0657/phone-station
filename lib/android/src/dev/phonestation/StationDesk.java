@@ -19,6 +19,12 @@ final class StationDesk {
     static final int HOME = 0;
     static final int CAPABILITY = 1;
     static final int ACTIVITY = 2;
+    /** 新首页。设备证据未齐时保持可关，旧卡片仍在。 */
+    static final boolean HOME_PANE = true;
+    /** 新能力页。关掉后回到原来的开关列表。 */
+    static final boolean CAPABILITY_PANE = true;
+    /** 新活动页。关掉后回到原来的回执列表。 */
+    static final boolean HISTORY_PANE = true;
 
     private final Activity activity;
     private final StationChrome ui;
@@ -42,6 +48,11 @@ final class StationDesk {
     private boolean painting;
     private boolean saving;
     private int tab = HOME;
+    private final HomePane homePane;
+    private final CapabilityPane capabilityPane;
+    private final HistoryPane historyPane;
+    private final TextView pendingBody;
+    private final android.widget.Button pendingButton;
     private final ActivitySelection selection = new ActivitySelection(ACTIVITY);
     private final ExecutorService activityReads = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "station-activity");
@@ -65,7 +76,15 @@ final class StationDesk {
         send = ui.card();
         ui.groupTitle(send, "发到 Mac");
         ui.paragraph(send, "把手机上的文件交给已经配对的电脑。");
-        ui.action(send, "打开发送到 Mac", false, view -> activity.startActivity(new Intent(activity, ShareActivity.class)));
+        ui.action(send, "选择文件", false, view -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).startPick();
+            }
+        });
+        pendingBody = ui.paragraph(send, "");
+        pendingButton = ui.action(send, "请在原电脑核对", false, view -> { });
+        pendingBody.setVisibility(View.GONE);
+        pendingButton.setVisibility(View.GONE);
         capabilities = ui.card();
         ui.groupTitle(capabilities, "能力");
         ui.paragraph(capabilities, "开关是选择。缺权限时选择保留，处理入口仍在这一行。");
@@ -82,6 +101,9 @@ final class StationDesk {
         activityDetail = ui.paragraph(activityPage, "");
         capabilities.setVisibility(View.GONE);
         activityPage.setVisibility(View.GONE);
+        homePane = new HomePane(activity, ui);
+        capabilityPane = new CapabilityPane(activity, ui);
+        historyPane = new HistoryPane(activity, ui);
     }
 
     void bindHome(View overview, View collaboration) {
@@ -90,11 +112,19 @@ final class StationDesk {
     }
 
     void show(int next) {
+        boolean reselectHistory = tab == ACTIVITY && next == ACTIVITY && HISTORY_PANE;
         selection.showPage(next);
         apply(next);
-        if (next == ACTIVITY) {
+        if (next == ACTIVITY && !HISTORY_PANE) {
             scheduleActivity();
+        } else if (reselectHistory) {
+            historyPane.backToList();
         }
+    }
+
+    /** 活动详情先回列表。没有详情时不拦截系统返回。 */
+    boolean back() {
+        return tab == ACTIVITY && HISTORY_PANE && historyPane.backToList();
     }
 
     void restore(android.os.Bundle state) {
@@ -104,7 +134,7 @@ final class StationDesk {
         int page = state.getInt("station_tab", HOME);
         selection.restore(page, state.getString("station_activity_id"), state.getString("station_activity_anchor"));
         apply(page);
-        if (page == ACTIVITY) {
+        if (page == ACTIVITY && !HISTORY_PANE) {
             scheduleActivity();
         }
     }
@@ -122,23 +152,30 @@ final class StationDesk {
     void close() {
         selection.close();
         activityReads.shutdownNow();
+        homePane.close();
+        capabilityPane.close();
+        historyPane.close();
     }
 
     private void apply(int next) {
         tab = next;
         boolean homeTab = next == HOME;
+        boolean oldHome = homeTab && !HOME_PANE;
         for (View view : home) {
             if (view != null) {
-                view.setVisibility(homeTab ? View.VISIBLE : View.GONE);
+                view.setVisibility(oldHome ? View.VISIBLE : View.GONE);
             }
         }
-        computers.setVisibility(homeTab ? View.VISIBLE : View.GONE);
-        sharing.setVisibility(homeTab ? View.VISIBLE : View.GONE);
-        send.setVisibility(homeTab ? View.VISIBLE : View.GONE);
-        capabilities.setVisibility(next == CAPABILITY ? View.VISIBLE : View.GONE);
-        activityPage.setVisibility(next == ACTIVITY ? View.VISIBLE : View.GONE);
+        computers.setVisibility(oldHome ? View.VISIBLE : View.GONE);
+        sharing.setVisibility(oldHome ? View.VISIBLE : View.GONE);
+        send.setVisibility(oldHome ? View.VISIBLE : View.GONE);
+        capabilities.setVisibility(next == CAPABILITY && !CAPABILITY_PANE ? View.VISIBLE : View.GONE);
+        activityPage.setVisibility(next == ACTIVITY && !HISTORY_PANE ? View.VISIBLE : View.GONE);
+        homePane.setVisible(homeTab && HOME_PANE);
+        capabilityPane.setVisible(next == CAPABILITY && CAPABILITY_PANE);
+        historyPane.setVisible(next == ACTIVITY && HISTORY_PANE);
         ui.selectTab(next);
-        if (next == CAPABILITY) {
+        if (next == CAPABILITY && !CAPABILITY_PANE) {
             paintCapabilities(HostProbe.current(activity));
         }
     }
@@ -149,8 +186,12 @@ final class StationDesk {
                 : "还没有连接的电脑"));
         paintSharing(host);
         paintCapabilities(host);
-        if (tab == HOME) {
+        if (tab == HOME && !HOME_PANE) {
             reloadRecent();
+            refreshPending();
+        }
+        if (tab == HOME && HOME_PANE) {
+            homePane.render();
         }
     }
 
@@ -184,8 +225,9 @@ final class StationDesk {
             return;
         }
         saving = true;
-        for (StationChrome.Control item : controls.values()) {
-            item.setEnabled(false);
+        StationChrome.Control savingControl = controls.get(key);
+        if (savingControl != null) {
+            savingControl.setEnabled(false);
         }
         new Thread(() -> {
             String failure = null;
@@ -199,6 +241,9 @@ final class StationDesk {
             String result = failure;
             handler.post(() -> {
                 saving = false;
+                if (savingControl != null) {
+                    savingControl.setEnabled(true);
+                }
                 if (activity.isDestroyed()) {
                     return;
                 }
@@ -244,20 +289,22 @@ final class StationDesk {
         boolean recording = MicrophoneProvider.isRecording();
         text.append(recording ? "麦克风：电脑正在使用\n从 " : "麦克风：没有检测到正在收音\n从 ")
                 .append(from)
-                .append(recording ? "\n停止：下面的停止共享" : "\n停止：现在不用停");
-        if (recording) {
-            ui.action(shareActions, "停止麦克风共享", false, view -> new Thread(() -> {
-                StationFeatures.set(activity, StationFeatures.MICROPHONE, false);
-                handler.post(() -> {
-                    if (!activity.isDestroyed()) {
-                        render(HostProbe.current(activity));
-                    }
-                });
-            }, "station-mic-stop").start());
-        }
+                .append(recording ? "\n停止：首页的停止并关闭麦克风共享" : "\n停止：现在不用停");
         String screen = ProjectionSessions.activeState();
         String screenId = ProjectionSessions.activeId();
-        text.append("\n\n屏幕：").append(screen.isEmpty() ? "没有检测到正在投屏" : "电脑正在使用 · " + screen);
+        String screenLabel = "没有检测到正在投屏";
+        if ("confirming".equals(screen)) {
+            screenLabel = "等待你确认投屏";
+        } else if ("starting".equals(screen)) {
+            screenLabel = "正在启动投屏";
+        } else if ("capturing".equals(screen)) {
+            screenLabel = "正在共享屏幕";
+        } else if ("stopping".equals(screen)) {
+            screenLabel = "正在停止";
+        } else if ("verify".equals(screen)) {
+            screenLabel = "无法确认已经停止";
+        }
+        text.append("\n\n屏幕：").append(screenLabel);
         text.append("\n从 ").append(from);
         text.append("\n停止：").append(screenId.isEmpty() ? "从电脑停止。不绕过 FLAG_SECURE。" : "下面的停止投屏。不绕过 FLAG_SECURE。");
         if (!screenId.isEmpty()) {
@@ -273,6 +320,51 @@ final class StationDesk {
         text.append("\n从 ").append(from);
         text.append("\n停止：在电脑上关闭终端。");
         shareBody.setText(StationText.translate(text.toString()));
+    }
+
+    private void refreshPending() {
+        if (activityReads.isShutdown()) {
+            return;
+        }
+        activityReads.execute(() -> {
+            String line = "";
+            java.util.UUID id = null;
+            boolean broken = false;
+            try {
+                SendContract.Recovery recovery = FileMcpService.sendJournal(activity).read();
+                if (recovery.status() != SendContract.StoreResult.OK) {
+                    broken = true;
+                } else if (!recovery.entries().isEmpty()) {
+                    id = recovery.entries().get(0).id();
+                    line = "请在原电脑核对";
+                }
+            } catch (RuntimeException error) {
+                broken = true;
+            }
+            java.util.UUID shown = id;
+            boolean failed = broken;
+            String text = line;
+            handler.post(() -> {
+                if (activity.isDestroyed() || HOME_PANE) {
+                    return;
+                }
+                if (failed) {
+                    pendingBody.setText(StationText.translate("暂时无法确认"));
+                    pendingBody.setVisibility(View.VISIBLE);
+                    pendingButton.setVisibility(View.GONE);
+                    return;
+                }
+                if (shown == null) {
+                    pendingBody.setVisibility(View.GONE);
+                    pendingButton.setVisibility(View.GONE);
+                    return;
+                }
+                pendingBody.setText(StationText.translate(text));
+                pendingBody.setVisibility(View.VISIBLE);
+                pendingButton.setVisibility(View.VISIBLE);
+                pendingButton.setOnClickListener(view -> activity.startActivity(ShareActivity.pending(activity, shown)));
+            });
+        });
     }
 
     private void reloadRecent() {

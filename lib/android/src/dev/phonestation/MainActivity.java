@@ -39,6 +39,8 @@ public final class MainActivity extends StationActivity {
     private LinearLayout microphoneBanner;
     private Button stopMicrophoneButton;
     private boolean stoppingMicrophone;
+    private long seenIntent;
+    private java.util.UUID picking;
     private String shownHealth;
     private boolean active;
     private StationDesk desk;
@@ -114,7 +116,7 @@ public final class MainActivity extends StationActivity {
                 "麦克风正在使用", "电脑正在使用这台手机的麦克风",
                 view -> { if (desk != null) { desk.show(StationDesk.CAPABILITY); } });
         ui.paintOn(micLink.mark, true);
-        stopMicrophoneButton = ui.action(microphoneBanner, "停止共享", false, view -> stopMicrophoneSharing());
+        stopMicrophoneButton = ui.action(microphoneBanner, "停止并关闭麦克风共享", false, view -> stopMicrophoneSharing());
         overview.addView(microphoneBanner, matchWrap());
         desk = new StationDesk(this, ui);
 
@@ -129,7 +131,18 @@ public final class MainActivity extends StationActivity {
                 view -> startActivity(new Intent(this, NotificationActivity.class)));
         desk.bindHome(overview, collaboration);
         ui.enableTabs(new String[] {"首页", "能力", "活动"}, desk::show);
-        if (saved != null) { desk.restore(saved); }
+        if (saved != null) {
+            desk.restore(saved);
+            seenIntent = saved.getLong("seen_intent");
+            String pick = saved.getString("picking");
+            if (pick != null) {
+                try {
+                    picking = java.util.UUID.fromString(pick);
+                } catch (IllegalArgumentException ignored) {
+                    picking = null;
+                }
+            }
+        }
         releaseOnDestroy(desk::close);
 
         render();
@@ -169,15 +182,93 @@ public final class MainActivity extends StationActivity {
     }
 
     private void openRequestedPage() {
-        String page = getIntent().getStringExtra(EXTRA_PAGE);
-        getIntent().removeExtra(EXTRA_PAGE);
-        if ("features".equals(page) || "permissions".equals(page) || "remotePermissions".equals(page) || "capabilities".equals(page)) {
-            if (desk != null) { desk.show(StationDesk.CAPABILITY); }
+        Intent intent = getIntent();
+        String page = intent.getStringExtra(EXTRA_PAGE);
+        if (page == null || page.isEmpty()) {
+            return;
         }
-        else if ("clipboard".equals(page)) { startActivity(new Intent(this, ClipboardActivity.class)); }
-        else if ("mcp".equals(page)) {
-            startActivity(new Intent(this, McpHelpActivity.class));
+        long stamp = intent.getLongExtra("station_stamp", 0L);
+        if (stamp == 0L) {
+            stamp = System.nanoTime();
+            if (stamp == 0L) {
+                stamp = 1L;
+            }
+            intent.putExtra("station_stamp", stamp);
         }
+        if (stamp == seenIntent) {
+            return;
+        }
+        seenIntent = stamp;
+        intent.removeExtra(EXTRA_PAGE);
+        DeskContract.Go go = DeskPolicy.INSTANCE.resolve(page,
+                java.util.Optional.ofNullable(intent.getStringExtra("feature")),
+                java.util.Optional.ofNullable(intent.getStringExtra("scope")));
+        switch (go.destination()) {
+            case FEATURE:
+                if (desk != null) { desk.show(StationDesk.CAPABILITY); }
+                break;
+            case SYSTEM_PERMISSION:
+                if (go.feature().isPresent()) {
+                    startActivity(new Intent(this, PermissionActivity.class)
+                            .putExtra("feature", DeskPolicy.key(go.feature().get())));
+                } else if (desk != null) {
+                    desk.show(StationDesk.CAPABILITY);
+                }
+                break;
+            case REMOTE_PERMISSION:
+                startActivity(RemotePermissionsActivity.intent(this, go.scope().orElse("")));
+                break;
+            case CLIPBOARD:
+                startActivity(new Intent(this, ClipboardActivity.class));
+                break;
+            case MCP:
+                startActivity(new Intent(this, McpHelpActivity.class));
+                break;
+            case OVERVIEW:
+            default:
+                if (desk != null) { desk.show(StationDesk.HOME); }
+                break;
+        }
+    }
+
+    void startPick() {
+        if (picking != null) {
+            return;
+        }
+        picking = ShareActivity.coordinator(this).begin(SendContract.Source.PICKER).id();
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, ShareActivity.PICK_FILE);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != ShareActivity.PICK_FILE) {
+            return;
+        }
+        java.util.UUID id = picking;
+        if (id == null) {
+            return;
+        }
+        picking = null;
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            ShareActivity.coordinator(this).cancelBeforeSend(id);
+            return;
+        }
+        Intent review = new Intent(this, ShareActivity.class);
+        review.setData(data.getData());
+        review.putExtra(ShareActivity.EXTRA_ID, id.toString());
+        review.putExtra(ShareActivity.EXTRA_SOURCE, "picker");
+        review.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(review);
+    }
+
+    @Override public void onBackPressed() {
+        if (desk != null && desk.back()) {
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override protected void onResume() {
@@ -194,6 +285,8 @@ public final class MainActivity extends StationActivity {
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         if (desk != null) { desk.save(state); }
+        state.putLong("seen_intent", seenIntent);
+        if (picking != null) { state.putString("picking", picking.toString()); }
         super.onSaveInstanceState(state);
     }
     @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy(); }
@@ -234,7 +327,7 @@ public final class MainActivity extends StationActivity {
         microphoneBanner.setVisibility(recording ? View.VISIBLE : View.GONE);
         if (stopMicrophoneButton != null) {
             stopMicrophoneButton.setEnabled(!stoppingMicrophone);
-            stopMicrophoneButton.setText(StationText.translate(stoppingMicrophone ? "正在保存…" : "停止共享"));
+            stopMicrophoneButton.setText(StationText.translate(stoppingMicrophone ? "正在保存…" : "停止并关闭麦克风共享"));
         }
     }
 
@@ -243,7 +336,7 @@ public final class MainActivity extends StationActivity {
         stoppingMicrophone = true;
         paintMicrophone();
         new Thread(() -> {
-            StationFeatures.set(this, StationFeatures.MICROPHONE, false);
+            MicrophoneProvider.stopCurrent(this);
             handler.post(() -> {
                 stoppingMicrophone = false;
                 if (!isDestroyed()) { render(); }

@@ -32,6 +32,7 @@ public final class AlertToneActivity extends StationActivity {
         super.onCreate(savedInstanceState);
         ui = new StationChrome(this);
         ui.back("电脑提醒铃声");
+        ui.paragraph(ui.column, "离开这一页后，已经开始的短提示音会自己结束。");
         LinearLayout card = ui.card();
         rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);

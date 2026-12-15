@@ -1,5 +1,7 @@
 package dev.phonestation;
 
+import java.util.UUID;
+
 final class MicrophoneLeaseTest {
     public static void main(String[] args) {
         MicrophoneLease lease = new MicrophoneLease();
@@ -53,6 +55,35 @@ final class MicrophoneLeaseTest {
         check(MicrophoneLease.tone("paused", false, false) == MicrophoneLease.Tone.ATTENTION, "paused is attention tone");
         check("已关闭".equals(MicrophoneLease.summary("disabled", false, false)), "disabled summary");
         check(MicrophoneLease.tone("disabled", false, false) == MicrophoneLease.Tone.NEUTRAL, "disabled is neutral tone");
+
+        check("ready".equals(lease.open("ready", id1, 30_000L)), "lease A opens");
+        check("ready".equals(lease.markReady("ready", id1, 30_100L)), "lease A records");
+        MicrophoneLease.Sample first = lease.sample();
+        check(lease.release(id1), "lease A ends");
+        check("ready".equals(lease.open("ready", id1, 31_000L)), "same id opens a new lease");
+        check("ready".equals(lease.markReady("ready", id1, 31_100L)), "new lease records");
+        MicrophoneLease.Sample second = lease.sample();
+        int[] writes = {0};
+        int[] callbacks = {0};
+        MicrophoneLease.Stop stale = lease.claimStop(first.id, first.instance, first.epoch);
+        if (stale.code == MicrophoneLease.StopCode.ACCEPTED) {
+            writes[0]++;
+            callbacks[0]++;
+        }
+        check(stale.code == MicrophoneLease.StopCode.STALE && writes[0] == 0 && callbacks[0] == 0, "old notification writes nothing");
+        check(lease.isRecording() && second.instance.equals(lease.instance()), "new writer stays up");
+        check("busy".equals(lease.open("ready", id2, 32_000L)), "open while the current lease is up stays busy");
+        MicrophoneLease.Stop legal = lease.claimStop(second.id, second.instance, second.epoch);
+        check(legal.code == MicrophoneLease.StopCode.ACCEPTED && legal.recording, "legal stop sees recording");
+        check(lease.claimStop(second.id, second.instance, second.epoch).code == MicrophoneLease.StopCode.ALREADY_REQUESTED, "second click does not write again");
+        check("preference".equals(lease.finishStop(false, true)) && lease.isRecording() && !lease.verifyStop(), "failed save keeps recording");
+        legal = lease.claimStop(second.id, second.instance, second.epoch);
+        check(legal.code == MicrophoneLease.StopCode.ACCEPTED, "retry after a failed save");
+        check("verify".equals(lease.finishStop(true, false)) && lease.verifyStop() && lease.hasActive(), "failed release stays verifiable");
+        check(!lease.sample().instance.equals(new UUID(0, 0)) && "busy".equals(lease.open("ready", id2, 33_000L)), "verify does not accept another lease");
+        legal = lease.claimStop(lease.activeId(), lease.instance(), lease.epoch());
+        writes[0] = legal.code == MicrophoneLease.StopCode.ACCEPTED ? 1 : 0;
+        check("closed".equals(lease.finishStop(true, true)) && writes[0] == 1 && !lease.hasActive(), "saved and released closes once");
         System.out.println("MicrophoneLeaseTest ok");
     }
 

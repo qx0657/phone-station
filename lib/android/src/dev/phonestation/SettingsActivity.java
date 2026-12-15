@@ -21,6 +21,7 @@ public final class SettingsActivity extends StationActivity {
         super.onCreate(saved);
         ui = new StationChrome(this);
         ui.back("设置");
+        ui.paragraph(ui.column, "切换语言或主题只刷新当前页面，不会重做上一次的设置。");
         LinearLayout appearance = ui.card();
         ui.groupTitle(appearance, "语言与外观");
         languageValue = ui.linkRow(appearance, R.drawable.ic_language, "语言 / Language",

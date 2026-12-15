@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="held">#FF76B189</color>
+    <color name="emphasis">#FF76B189</color>
     <color name="on_held">#FF101114</color>
     <color name="error">#FFED736B</color>
     <color name="waiting">#FFEDA85C</color>

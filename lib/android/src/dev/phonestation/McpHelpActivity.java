@@ -40,6 +40,7 @@ public final class McpHelpActivity extends StationActivity {
         super.onCreate(saved);
         ui = new StationChrome(this);
         ui.back("MCP 服务");
+        ui.paragraph(ui.column, "下面先是当前服务状态和阻碍，接入说明在后面。");
         LinearLayout overview = ui.card();
         status = ui.valueRow(overview, "服务状态");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);

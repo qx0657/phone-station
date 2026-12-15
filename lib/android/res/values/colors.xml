@@ -2,6 +2,7 @@
 <resources>
     <!-- 连接色沿用现有主题；提示文字使用较深的橙色以保证白底可读。 -->
     <color name="held">#FF2E8552</color>
+    <color name="emphasis">#FF246F45</color>
     <color name="on_held">#FFFFFFFF</color>
     <color name="error">#FFBA3833</color>
     <color name="waiting">#FF995A18</color>

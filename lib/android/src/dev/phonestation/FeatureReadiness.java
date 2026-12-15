@@ -10,8 +10,17 @@ final class FeatureReadiness {
     static String reason(android.content.Context context, String key) {
         if (!StationFeatures.selected(context, key)) { return "已关闭"; }
         if (!StationFeatures.master(context)) { return "总开关已关闭，选择已保留"; }
-        PermissionProbe permissions = PermissionProbe.read(context);
+        List<String> missing = gaps(context, key);
+        return missing.isEmpty() ? "已开启" : "已开启 · " + String.join("；", missing);
+    }
+
+    /** 已选且总开关开着时的具体缺项。关闭和暂停不记成系统缺项。 */
+    static List<String> gaps(android.content.Context context, String key) {
         List<String> missing = new ArrayList<>();
+        if (!StationFeatures.selected(context, key) || !StationFeatures.master(context)) {
+            return missing;
+        }
+        PermissionProbe permissions = PermissionProbe.read(context);
         if (needsStorage(key) && !permissions.storage) { missing.add("所有文件访问未授权"); }
         if (needsShizuku(key) && ShizukuLink.read(context) != PermissionCopy.ShizukuState.GRANTED) {
             missing.add(ShizukuShell.status(context).get("reason").string());
@@ -28,7 +37,7 @@ final class FeatureReadiness {
                 && (!RemoteStore.permission(context, "files.read") || !RemoteStore.permission(context, "files.write"))) {
             missing.add("远程 APK 安装还需允许文件读取和修改");
         }
-        return missing.isEmpty() ? "已开启" : "已开启 · " + String.join("；", missing);
+        return missing;
     }
     static boolean needsStorage(String key) {
         return key.startsWith("files.") || "open".equals(key) || "capture".equals(key);

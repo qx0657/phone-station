@@ -95,6 +95,7 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/link/LinkEvents.java" \
   "$here/src/dev/phonestation/link/LinkRoute.java" \
   "$here/src/dev/phonestation/link/LocalWire.java" \
+  "$here/src/dev/phonestation/link/OfferBoundary.java" \
   "$here/src/dev/phonestation/link/LocalLink.java" \
   "$here/src/dev/phonestation/link/DirectAddress.java" \
   "$here/src/dev/phonestation/link/RemoteLink.java" \
@@ -115,6 +116,12 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/ScreenRoute.java" \
   "$here/src/dev/phonestation/ProjectionHandoff.java" \
   "$here/src/dev/phonestation/ProjectionSessions.java" \
+  "$here/src/dev/phonestation/DeskContract.java" \
+  "$here/src/dev/phonestation/SendContract.java" \
+  "$here/src/dev/phonestation/DeskPolicy.java" \
+  "$here/src/dev/phonestation/SendJournal.java" \
+  "$here/src/dev/phonestation/SendCoordinator.java" \
+  "$here/src/dev/phonestation/SettingCoordinator.java" \
   "$here/src/dev/phonestation/AppMic.java" \
   "$here/src/dev/phonestation/StorageScan.java" \
   "$here/src/dev/phonestation/StorageClean.java" \
@@ -221,6 +228,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/StayAwakeTest.java" \
   "$here/test/ScreenCaptureTest.java" \
   "$here/test/ScreenRouteTest.java" \
+  "$here/test/DeskPolicyTest.java" \
+  "$here/test/SendContractTest.java" \
   "$here/test/AppMicTest.java" \
   "$here/test/McpProtocolTest.java" \
   "$here/test/McpHttpTest.java" \
@@ -305,6 +314,8 @@ java -cp "$work/policy" dev.phonestation.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.StayAwakeTest
 java -cp "$work/policy" dev.phonestation.ScreenCaptureTest
 java -cp "$work/policy" dev.phonestation.ScreenRouteTest
+java -cp "$work/policy" dev.phonestation.DeskPolicyTest
+java -cp "$work/policy" dev.phonestation.SendContractTest
 java -cp "$work/policy" dev.phonestation.AppMicTest
 java -cp "$work/policy" dev.phonestation.McpProtocolTest
 java -cp "$work/policy" dev.phonestation.McpHttpTest

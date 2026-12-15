@@ -50,6 +50,7 @@ public final class RemoteRelayActivity extends StationActivity {
         status = ui.valueRow(overview, "连接状态");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.paragraph(overview, "让电脑通过互联网使用这台手机的 MCP 工具。手机主动连接中继，Wi-Fi 和移动网络都可使用。");
+        ui.paragraph(overview, "保存成功后会单独检查连接。连接失败时配置仍保留。");
         ui.hairline(overview, 16);
         permissionLink = ui.statusLinkRow(overview, R.drawable.ic_status_permission, "远程访问范围",
                 view -> startActivity(RemotePermissionsActivity.intent(this, "")));
