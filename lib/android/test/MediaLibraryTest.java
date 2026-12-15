@@ -699,7 +699,7 @@ final class MediaLibraryTest {
 
     /** G13. FileOps reaches the shared reader only while the tool mode says so. */
     private static void sharedEntry(Path home) {
-        expect(MediaLibrary.toolMode == GalleryContract.Mode.LEGACY_ONLY, "tool default stays legacy");
+        expect(MediaLibrary.toolMode == GalleryContract.Mode.SHARED, "tool default is shared");
         GalleryContract.Reader previousSession = MediaLibrary.session;
         GalleryContract.Mode previousMode = MediaLibrary.toolMode;
         MediaLibrary.Library previousLibrary = MediaLibrary.library;

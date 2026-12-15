@@ -6,7 +6,7 @@
 
 这一批只停在测试构建。没有正式签名，没有设备资料，三端安装包和逐批开关走查记为待验。没有发布，没有切流，没有替换正在使用的 Mac 应用。
 
-写入开关默认关。Mac `cleanBatchEnabled` 和 `managedInstallEnabled` 只有字符串 `true` 才打开，缺省和其他值都是关。Android `StorageClean.writesEnabled` 默认 false，`configureWrites` 只在配置正好是 `true` 时打开；这就是设计里的 `cleanBatchWritesEnabled`。关着的时候新的清理 execute 不执行，已有回执仍可查询。设计名 `fileBackedDownloadEnabled` 没有对应的运行时开关；原件下载走 OriginalFile，旧的字节适配器在分配前拒绝超过 8 MiB。图库不在这组写入开关里：`GalleryWire.PRODUCTION_MODE` 保持 `OPT_IN`，`MediaLibrary.toolMode` 默认 `LEGACY_ONLY`，Mac `GalleryPreference` 默认 `legacy`。
+现行默认走新路径。Mac 清理不再读取 `cleanBatchEnabled`，缺省就是新批次，布尔值或其他字符串不再当开关。Mac 安装协调不再读取 `managedInstallEnabled`，缺省就是启用。Android `StorageClean.writesEnabled` 默认 true，生产启动不调用 `configureWrites("true")`；这就是设计里的 `cleanBatchWritesEnabled`。新的清理 execute 会执行。测试把 `writesEnabled` 写成 false 时，新的 execute 不执行，已有回执仍可查询。设计名 `fileBackedDownloadEnabled` 没有对应的运行时开关；原件下载走 OriginalFile，旧的字节适配器在分配前拒绝超过 8 MiB。图库生产默认是共享读取：`GalleryWire.PRODUCTION_MODE` 与 `MediaLibrary.toolMode` 都是 `SHARED`，第一版和第二版都读新索引。`LEGACY_ONLY` 只留给测试显式指定。Mac 照片页默认 `preferV2`。`legacy` 偏好仍可在测试里指定。这次没有安装。
 
 清单核对版本、架构和摘要。摘要、架构或版本对不上，或者清单把自己标成已发布，验证就失败，打包脚本停止，不继续分发。Swift 独立测试的文件和依赖只从 `lib/check.py` 的 `MAC_TESTS` 读出。`ConnectionStatusTest` 仍用除应用入口外的全量源码。Android 打包前对照自动发现的测试、`lib/android/build.sh` 的编译和运行名单，以及平台 APK 源码。唯一的例外是 `MicrophoneAgentCoreTest.java`：它在 `lib/android/microphone`，单独编译，不进平台 APK。
 

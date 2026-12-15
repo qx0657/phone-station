@@ -92,21 +92,22 @@ class BuildInventoryTest(unittest.TestCase):
         clean = (ROOT / "app/mac/CleanSession.swift").read_text()
         install = (ROOT / "app/mac/InstallCoordinator.swift").read_text()
         storage = (ROOT / "lib/android/src/dev/phonestation/StorageClean.java").read_text()
-        self.assertIn('batchEnabled = raw == "true"', clean)
-        self.assertIn("batchEnabled = false", clean)
-        self.assertIn("self.enabled = false", install)
-        self.assertIn("static volatile boolean writesEnabled;", storage)
-        self.assertIn('writesEnabled = "true".equals(raw);', storage)
+        self.assertIn("let batch = enabled ?? true", clean)
+        self.assertIn("batchEnabled = batch", clean)
+        self.assertNotIn("cleanBatchEnabled", clean)
+        self.assertIn("self.enabled = enabled ?? true", install)
+        self.assertNotIn("managedInstallEnabled", install)
+        self.assertIn("static volatile boolean writesEnabled = true;", storage)
         self.assertIn(
-            "PRODUCTION_MODE = GalleryContract.Mode.OPT_IN",
+            "PRODUCTION_MODE = GalleryContract.Mode.SHARED",
             (ROOT / "lib/android/src/dev/phonestation/GalleryWire.java").read_text(),
         )
         self.assertIn(
-            "toolMode = GalleryContract.Mode.LEGACY_ONLY",
+            "toolMode = GalleryContract.Mode.SHARED",
             (ROOT / "lib/android/src/dev/phonestation/MediaLibrary.java").read_text(),
         )
         self.assertIn(
-            "preference: GalleryPreference = .legacy",
+            "preference: GalleryPreference = .preferV2",
             (ROOT / "app/mac/PhotoLibrary.swift").read_text(),
         )
         gateway = "\n".join(path.read_text() for path in (ROOT / "lib/remote-gateway").glob("*.go"))
@@ -115,9 +116,12 @@ class BuildInventoryTest(unittest.TestCase):
         for phrase in (
             "cleanBatchEnabled", "managedInstallEnabled", "writesEnabled",
             "cleanBatchWritesEnabled", "fileBackedDownloadEnabled",
-            "OPT_IN", "LEGACY_ONLY", "legacy", "待验", "没有发布",
+            "SHARED", "preferV2", "LEGACY_ONLY", "待验", "没有发布",
         ):
             self.assertIn(phrase, notes)
+        self.assertNotIn("写入开关默认关", notes)
+        self.assertNotIn("defaults write", notes)
+        self.assertNotIn("只有字符串 `true` 才打开", notes)
 
 
 if __name__ == "__main__":

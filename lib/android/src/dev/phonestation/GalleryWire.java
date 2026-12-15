@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 
 /** Parses gallery tool arguments and encodes one versioned payload that fits a link frame. */
 final class GalleryWire {
-    static final GalleryContract.Mode PRODUCTION_MODE = GalleryContract.Mode.OPT_IN;
+    static final GalleryContract.Mode PRODUCTION_MODE = GalleryContract.Mode.SHARED;
     private static final Pattern SNAPSHOT = Pattern.compile("^[0-9a-f]{32}$");
     private static final int MAX_ENVELOPE = 786_366;
 

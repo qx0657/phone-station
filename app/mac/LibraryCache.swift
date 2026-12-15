@@ -34,7 +34,9 @@ final class LibraryCache {
     func photos(for owner: LibraryCacheKey) -> PhotoLibraryModel {
         if let photoModel, photoOwner == owner { return photoModel }
         photoModel?.cancel()
-        let model = PhotoLibraryModel(thumbnailDirectory: PhotoThumbCache.folder(endpoint: owner.endpoint, device: owner.device))
+        let model = PhotoLibraryModel(
+            thumbnailDirectory: PhotoThumbCache.folder(endpoint: owner.endpoint, device: owner.device),
+            preference: .preferV2)
         photoModel = model
         photoOwner = owner
         photoAlbum = "all"

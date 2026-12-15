@@ -51,10 +51,10 @@ final class MediaLibrary {
 
     static volatile Index index;
     static volatile Library library;
-    /** New gallery session. Absent until a host installs one; reads then stay on the old core. */
+    /** New gallery session. The shared default needs one; a missing session is unavailable and does not use the old reader. */
     static volatile GalleryContract.Reader session;
-    /** Tool entry stays on the old reader. A test may select OPT_IN or SHARED. Version 2 is refused while this stays LEGACY_ONLY. */
-    static volatile GalleryContract.Mode toolMode = GalleryContract.Mode.LEGACY_ONLY;
+    /** Production reads use the shared index. A test may select LEGACY_ONLY or OPT_IN. Version 2 is refused only while a test sets LEGACY_ONLY. */
+    static volatile GalleryContract.Mode toolMode = GalleryContract.Mode.SHARED;
     /** Fixture tests walk directories. The phone turns this off so a missing library cannot scan shared storage. */
     static volatile boolean directoryWalk = true;
     static volatile Thumbnailer thumbnailer;
@@ -90,8 +90,8 @@ final class MediaLibrary {
 
     /**
      * Both gallery reads. The arguments are checked before any snapshot is dropped.
-     * Version 1 stays on the old reader unless {@link #toolMode} is SHARED.
-     * SHARED reads both versions from the same session and does not fall back.
+     * The production default is SHARED: both versions read the new index and do not fall back.
+     * LEGACY_ONLY refuses version 2 and keeps version 1 on the old reader. OPT_IN serves version 2 only.
      */
     static Json serve(String tool, Json arguments, Path home, ToLongFunction<Json> meter) {
         boolean albums = "station_media_albums".equals(tool);

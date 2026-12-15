@@ -26,8 +26,8 @@ final class StorageClean {
     private static final Object WRITER = new Object();
     private static final ThreadLocal<Path> ownCacheHolder = new ThreadLocal<>();
 
-    /** 新旧 execute 都走同一写入器。正式构建默认关；只有字面量 true 才打开。 */
-    static volatile boolean writesEnabled;
+    /** 新旧 execute 都走同一写入器。正式构建默认执行。测试可以把这个字段改成 false。 */
+    static volatile boolean writesEnabled = true;
     /** 测试注入的单调毫秒。负值表示使用真实时钟。 */
     static volatile long elapsedOverride = -1L;
 
@@ -107,7 +107,7 @@ final class StorageClean {
 
     private StorageClean() {}
 
-    /** 未知或空配置按关闭处理。 */
+    /** 测试仍可按字面量改这个字段。生产启动不调用。非字面量 true 会关掉写入。 */
     static void configureWrites(String raw) {
         writesEnabled = "true".equals(raw);
     }
