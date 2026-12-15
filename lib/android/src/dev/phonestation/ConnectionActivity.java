@@ -65,6 +65,11 @@ public final class ConnectionActivity extends StationActivity {
         usageExpanded = saved != null && saved.getBoolean("usage_expanded", false);
         ui = new StationChrome(this);
         ui.back("连接设置");
+        LinearLayout pairing = ui.card();
+        ui.paragraph(pairing, "已配对的电脑在最上面。诊断按需展开，不显示邀请内容。");
+        ui.statusLinkRow(pairing, R.drawable.ic_status_permission, "工位配对",
+                "本地链路、拍照解码或手动输入",
+                view -> startActivity(new Intent(this, PairingActivity.class)));
         LinearLayout link = ui.card();
         ui.groupTitle(link, "本地连接");
         wireless = ui.switchRow(link, R.drawable.ic_status_wireless, "无线调试");
@@ -100,11 +105,6 @@ public final class ConnectionActivity extends StationActivity {
         usbSetting = ui.valueRow(link, "USB 调试");
         notice = ui.notice(link);
         notice.view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-
-        LinearLayout pairing = ui.card();
-        ui.statusLinkRow(pairing, R.drawable.ic_status_permission, "工位配对",
-                "本地链路、拍照解码或手动输入",
-                view -> startActivity(new Intent(this, PairingActivity.class)));
 
         LinearLayout remote = ui.card();
         ui.groupTitle(remote, "远程连接");

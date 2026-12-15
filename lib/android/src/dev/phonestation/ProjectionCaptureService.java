@@ -21,9 +21,13 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Surface;
 import android.view.WindowManager;
+import android.net.Uri;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,34 +43,58 @@ import org.java_websocket.handshake.ServerHandshake;
 public final class ProjectionCaptureService extends Service {
     static final int NOTE = 9102;
     private static final String CHANNEL = "projection-capture";
-    private static int pendingCode;
-    private static Intent pendingData;
-    private static ProjectionHandoff.Request pendingRequest;
+
+    private static final class Launch {
+        final int code;
+        final Intent data;
+        final ProjectionHandoff.Request request;
+
+        Launch(int code, Intent data, ProjectionHandoff.Request request) {
+            this.code = code;
+            this.data = data;
+            this.request = request;
+        }
+    }
+
+    private static final Map<UUID, Launch> LAUNCHES = new HashMap<>();
 
     private final AtomicBoolean stopping = new AtomicBoolean();
     private final AtomicBoolean released = new AtomicBoolean();
-    private final Runnable hook = this::shutdown;
     private MediaProjection projection;
     private MediaCodec codec;
     private Surface surface;
     private android.hardware.display.VirtualDisplay display;
     private WebSocketClient socket;
     private String sessionId = "";
+    private UUID instance;
+    private Runnable releaseHook;
     private Thread worker;
 
     static void begin(Context context, int resultCode, Intent data, ProjectionHandoff.Request request) {
-        synchronized (ProjectionCaptureService.class) {
-            pendingCode = resultCode;
-            pendingData = data;
-            pendingRequest = request;
+        if (request == null || request.instance == null) {
+            return;
         }
-        context.startForegroundService(new Intent(context, ProjectionCaptureService.class));
+        synchronized (LAUNCHES) {
+            LAUNCHES.put(request.instance, new Launch(resultCode, data, request));
+        }
+        Intent start = new Intent(context, ProjectionCaptureService.class);
+        start.setData(Uri.parse(ProjectionSessions.intentData(request.instance)));
+        start.putExtra("sessionId", request.sessionId);
+        context.startForegroundService(start);
+    }
+
+    private static Launch takeLaunch(UUID key) {
+        if (key == null) {
+            return null;
+        }
+        synchronized (LAUNCHES) {
+            return LAUNCHES.remove(key);
+        }
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
-        ProjectionSessions.hook(hook);
     }
 
     @Override
@@ -76,34 +104,36 @@ public final class ProjectionCaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        enterForeground();
+        UUID arrived = ProjectionSessions.parseInstance(intent == null ? null : intent.getDataString());
+        String extraId = intent == null ? null : intent.getStringExtra("sessionId");
+        String arrivedId = extraId == null ? "" : extraId;
         if (intent != null && "stop".equals(intent.getAction())) {
-            shutdown();
-            return START_NOT_STICKY;
-        }
-        int code;
-        Intent data;
-        ProjectionHandoff.Request request;
-        synchronized (ProjectionCaptureService.class) {
-            code = pendingCode;
-            data = pendingData;
-            request = pendingRequest;
-            pendingData = null;
-            pendingRequest = null;
-            pendingCode = 0;
-        }
-        if (request == null || data == null || !ScreenRoute.accepted(code) || ProjectionSessions.stopRequested(request.sessionId)) {
-            if (request != null) {
-                ProjectionSessions.failed(request.sessionId);
+            if (ProjectionSessions.acceptOwnerStop(arrivedId, arrived)) {
+                shutdownOwned(arrived);
             }
-            shutdown();
             return START_NOT_STICKY;
         }
+        if (ProjectionSessions.acceptStart(arrivedId, arrived) != ProjectionSessions.Arrival.BEGIN) {
+            takeLaunch(arrived);
+            return START_NOT_STICKY;
+        }
+        Launch launch = takeLaunch(arrived);
+        if (launch == null || launch.data == null || !ScreenRoute.accepted(launch.code) || ProjectionSessions.stopRequested(arrivedId)) {
+            ProjectionSessions.failed(arrivedId);
+            return START_NOT_STICKY;
+        }
+        int code = launch.code;
+        Intent data = launch.data;
+        ProjectionHandoff.Request request = launch.request;
         sessionId = request.sessionId;
+        instance = request.instance;
+        releaseHook = () -> shutdownOwned(instance);
+        ProjectionSessions.hook(releaseHook);
+        enterForeground();
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         if (manager == null) {
             ProjectionSessions.failed(sessionId);
-            shutdown();
+            shutdownOwned(instance);
             return START_NOT_STICKY;
         }
         try {
@@ -114,13 +144,17 @@ public final class ProjectionCaptureService extends Service {
         }
         if (projection == null) {
             ProjectionSessions.failed(sessionId);
-            shutdown();
+            shutdownOwned(instance);
             return START_NOT_STICKY;
         }
+        UUID owned = instance;
+        String ownedId = sessionId;
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
             public void onStop() {
-                shutdown();
+                if (ProjectionSessions.acceptOwnerStop(ownedId, owned)) {
+                    shutdownOwned(owned);
+                }
             }
         }, new Handler(Looper.getMainLooper()));
         int[] size;
@@ -133,7 +167,7 @@ public final class ProjectionCaptureService extends Service {
         } catch (RuntimeException error) {
             Log.w("projection", "encoder", error);
             ProjectionSessions.failed(sessionId);
-            shutdown();
+            shutdownOwned(instance);
             return START_NOT_STICKY;
         }
         ProjectionPrompt.hide(this);
@@ -305,7 +339,11 @@ public final class ProjectionCaptureService extends Service {
         }
         Intent stop = new Intent(this, ProjectionCaptureService.class);
         stop.setAction("stop");
-        PendingIntent action = PendingIntent.getService(this, NOTE, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (instance != null) {
+            stop.setData(Uri.parse(ProjectionSessions.intentData(instance)));
+            stop.putExtra("sessionId", sessionId);
+        }
+        PendingIntent action = PendingIntent.getService(this, instance == null ? NOTE : instance.hashCode(), stop, PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_station)
                 .setContentTitle(StationText.translate("正在投屏"))
@@ -320,11 +358,11 @@ public final class ProjectionCaptureService extends Service {
         }
     }
 
-    private void shutdown() {
-        stopping.set(true);
-        if (!sessionId.isEmpty()) {
-            ProjectionSessions.stopped(sessionId);
+    private void shutdownOwned(UUID expected) {
+        if (expected == null || !expected.equals(instance)) {
+            return;
         }
+        stopping.set(true);
         try {
             if (socket != null) {
                 socket.close();
@@ -349,10 +387,8 @@ public final class ProjectionCaptureService extends Service {
     }
 
     private void releaseAndStop() {
-        if (!sessionId.isEmpty()) {
-            ProjectionSessions.stopped(sessionId);
-        }
-        ProjectionPrompt.hide(this);
+        UUID owned = instance;
+        String ownedId = sessionId;
         try {
             if (display != null) {
                 display.release();
@@ -382,14 +418,18 @@ public final class ProjectionCaptureService extends Service {
         } catch (RuntimeException ignored) {
         }
         projection = null;
+        if (owned != null && owned.equals(instance) && !ownedId.isEmpty()) {
+            ProjectionSessions.stopped(ownedId);
+        }
+        ProjectionPrompt.hide(this);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
 
     @Override
     public void onDestroy() {
-        ProjectionSessions.unhook(hook);
-        shutdown();
+        ProjectionSessions.unhook(releaseHook);
+        shutdownOwned(instance);
         super.onDestroy();
     }
 

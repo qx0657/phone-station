@@ -17,6 +17,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -25,6 +26,7 @@ import android.widget.TextView;
 public final class AlertToneActivity extends StationActivity {
     private StationChrome ui;
     private LinearLayout rows;
+    private SharingStopContract.PreviewHandle activePreview;
     private final Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
     @Override
@@ -32,6 +34,7 @@ public final class AlertToneActivity extends StationActivity {
         super.onCreate(savedInstanceState);
         ui = new StationChrome(this);
         ui.back("电脑提醒铃声");
+        ui.paragraph(ui.column, "离开这一页会停止试听。");
         LinearLayout card = ui.card();
         rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -135,6 +138,18 @@ public final class AlertToneActivity extends StationActivity {
         checkParams.setMarginStart(ui.dp(12));
         line.addView(check, checkParams);
 
+        Button listen = new Button(this);
+        listen.setText(StationText.translate("试听"));
+        listen.setAllCaps(false);
+        listen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        listen.setMinHeight(ui.dp(48));
+        listen.setMinimumHeight(ui.dp(48));
+        listen.setOnClickListener(view -> preview(stored));
+        LinearLayout.LayoutParams listenParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        listenParams.setMarginStart(ui.dp(8));
+        line.addView(listen, listenParams);
+
         if (selected) {
             markSelected(line);
         }
@@ -168,20 +183,34 @@ public final class AlertToneActivity extends StationActivity {
 
     private void choose(String stored) {
         KeeperStore.setAlertSound(this, stored);
-        preview(stored);
+        stopPreview();
         finish();
     }
 
     private void preview(String stored) {
+        stopPreview();
         String system = Settings.System.getString(
                 getContentResolver(), Settings.System.NOTIFICATION_SOUND);
         AlertSoundPlan plan = AlertSound.openable(
                 this, AlertSoundPlan.choose(null, stored, system));
-        if (plan.kind == AlertSoundPlan.SILENT || plan.kind == AlertSoundPlan.MISSING) {
-            return;
+        activePreview = AlertSound.startPreview(getApplicationContext(), plan);
+    }
+
+    private void stopPreview() {
+        if (activePreview != null) {
+            activePreview.stop();
+            activePreview = null;
         }
-        Context app = getApplicationContext();
-        new Thread(() -> AlertSound.play(app, plan), "alert-preview").start();
+    }
+
+    @Override protected void onPause() {
+        stopPreview();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        stopPreview();
+        super.onDestroy();
     }
 
     private static LinearLayout.LayoutParams matchWrap() {

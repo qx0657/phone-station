@@ -272,6 +272,37 @@ public final class FileMcpService extends Service {
         return out;
     }
 
+    /** 待核对标记放在不随备份迁移的私有目录。目录里只有 send-pending-v1.json。 */
+    static SendJournal sendJournal(Context context) {
+        if (context == null) {
+            throw new IllegalArgumentException("journal");
+        }
+        return new SendJournal(context.getNoBackupFilesDir().toPath().resolve("send-journal"));
+    }
+
+    /** 每次调用都看当前端口。端口不在时不写出。 */
+    static SendContract.Delivery delivery() {
+        return new SendContract.Delivery() {
+            @Override
+            public SendContract.Targets candidates() {
+                LinkPort port = currentLink;
+                if (port == null) {
+                    return new SendContract.Targets(SendContract.Availability.NONE, java.util.List.of());
+                }
+                return port.confirmedDelivery().candidates();
+            }
+
+            @Override
+            public SendContract.State send(SendContract.Draft approved, java.io.InputStream input, SendContract.Progress progress) {
+                LinkPort port = currentLink;
+                if (port == null) {
+                    return LinkPort.idleDelivery().send(approved, input, progress);
+                }
+                return port.confirmedDelivery().send(approved, input, progress);
+            }
+        };
+    }
+
     static boolean offerToMac(String name, byte[] body) {
         LinkPort port = currentLink;
         return port != null && port.offer(name, body);

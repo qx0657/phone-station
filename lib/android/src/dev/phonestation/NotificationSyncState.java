@@ -37,6 +37,15 @@ final class NotificationSyncState {
 
     NotificationSyncState(String ownPackage) { this.ownPackage = ownPackage; }
 
+    /** 保存失败时不改已确认的选择。committed 为 false 表示这次写入没有落盘。 */
+    synchronized boolean commitUser(boolean on, Set<String> packages, boolean committed) {
+        if (!committed) {
+            return false;
+        }
+        configure(on, packages);
+        return true;
+    }
+
     synchronized void configure(boolean on, Set<String> packages) {
         Set<String> next = new HashSet<>(packages);
         next.remove(ownPackage);

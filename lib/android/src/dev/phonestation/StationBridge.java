@@ -133,8 +133,20 @@ final class StationBridge implements StationHost {
         try { for (java.net.InetAddress address : java.net.InetAddress.getAllByName(new java.net.URL(endpoint).getHost())) { addresses.add(Json.str(address.getHostAddress())); } }
         catch (Exception e) { throw new FileFailure("无法解析中继地址"); }
         if ("projection".equals(ScreenRoute.path(ShizukuShell.status(context).get("available").boolValue()))) {
-            ProjectionHandoff.offer(id, endpoint, pin, token, System.currentTimeMillis());
+            String busy = ProjectionSessions.activeId();
+            if (!busy.isEmpty() && !busy.equals(id)) {
+                throw new FileFailure("正在共享屏幕");
+            }
+            java.util.UUID instance = ProjectionSessions.instanceFor(id);
+            if (instance == null) {
+                instance = java.util.UUID.randomUUID();
+            }
+            ProjectionHandoff.offer(id, instance, endpoint, pin, token, System.currentTimeMillis());
             ProjectionSessions.confirming(id);
+            if (!id.equals(ProjectionSessions.activeId())) {
+                ProjectionHandoff.discard(id, instance);
+                throw new FileFailure("正在共享屏幕");
+            }
             ProjectionPrompt.show(context, id);
             return Json.obj().put("sessionId", id).put("state", "confirming").put("path", "projection");
         }
@@ -183,10 +195,13 @@ final class StationBridge implements StationHost {
     @Override public Json screenClose(String id) {
         OperationJobs.validate(id);
         if (ProjectionSessions.owns(id) || ProjectionHandoff.pending(id)) {
-            ProjectionHandoff.discard(id);
-            ProjectionPrompt.hide(context);
-            ProjectionSessions.requestStop(id);
-            return Json.obj().put("sessionId", id).put("state", "stopped").put("path", "projection");
+            String state = ProjectionSessions.closeNow(id);
+            if ("stopped".equals(state)) {
+                ProjectionHandoff.discard(id);
+                ProjectionPrompt.hide(context);
+                return Json.obj().put("sessionId", id).put("state", "stopped").put("path", "projection");
+            }
+            throw new FileFailure("verify".equals(state) ? "无法确认已经停止" : "正在停止");
         }
         return ShizukuScreen.call(context, Json.obj().put("op", "close").put("sessionId", id), false);
     }

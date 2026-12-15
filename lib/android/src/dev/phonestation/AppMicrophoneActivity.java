@@ -16,6 +16,7 @@ public final class AppMicrophoneActivity extends StationActivity {
         StationChrome ui = new StationChrome(this);
         ui.back("麦克风");
         LinearLayout card = ui.card();
+        ui.paragraph(card, "两条路径不要混用。能力页的开关是全局偏好，这一页的停止只结束本轮。");
         ui.paragraph(card, "点开始后，这台手机用自己的权限收音，并经局域网送给已配对的电脑。增强模式仍由电脑上的应用通过无线调试采集。");
         ui.action(card, "开始收音", true, view -> startSharing());
         ui.action(card, "停止", false, view -> AppMicrophoneService.stop(this));

@@ -79,7 +79,7 @@ public final class FeaturesActivity extends StationActivity {
         control.toggle.setOnCheckedChangeListener((button, on) -> {
             if (painting || saving) { return; }
             saving = true;
-            for (StationChrome.Control item : controls.values()) { item.setEnabled(false); }
+            control.setEnabled(false);
             feedbackKey = key; feedbackMessage = "正在保存…"; feedbackError = false; paint();
             new Thread(() -> {
                 String failure = null;
@@ -88,6 +88,7 @@ public final class FeaturesActivity extends StationActivity {
                 final String result = failure;
                 handler.post(() -> {
                     saving = false;
+                    control.setEnabled(true);
                     if (isDestroyed()) { return; }
                     feedbackMessage = result != null ? result : !StationFeatures.master(this) ? "已保存，恢复使用后生效。" : "";
                     feedbackError = result != null;

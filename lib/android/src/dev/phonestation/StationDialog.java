@@ -65,11 +65,20 @@ final class StationDialog {
         copy.setText(StationText.translate(message));
         copy.setLineSpacing(panel.dp(3), 1.05f);
         panel.add(copy, 0);
-        panel.button(action, true, () -> {
-            panel.dialog.dismiss();
-            confirmed.run();
-        });
-        panel.button(cancel, false, () -> panel.dialog.dismiss());
+        if (destructive) {
+            Button cancelButton = panel.button(cancel, false, () -> panel.dialog.dismiss());
+            panel.button(action, true, () -> {
+                panel.dialog.dismiss();
+                confirmed.run();
+            });
+            panel.preferredFocus = cancelButton;
+        } else {
+            panel.button(action, true, () -> {
+                panel.dialog.dismiss();
+                confirmed.run();
+            });
+            panel.button(cancel, false, () -> panel.dialog.dismiss());
+        }
         panel.show();
     }
 
@@ -77,6 +86,7 @@ final class StationDialog {
     private final Dialog dialog;
     private final LinearLayout content;
     private final int accent;
+    private Button preferredFocus;
     private StationDialog(Activity activity, int iconRes, String title, boolean destructive) {
         this.activity = activity;
         accent = color(destructive ? R.color.error : R.color.held);
@@ -111,7 +121,7 @@ final class StationDialog {
         content.setAccessibilityPaneTitle(StationText.translate(title));
     }
 
-    private void button(String label, boolean primary, Runnable action) {
+    private Button button(String label, boolean primary, Runnable action) {
         Button button = new Button(activity);
         styleText(button, 15, primary ? color(R.color.on_held) : ink());
         button.setText(StationText.translate(label));
@@ -126,6 +136,7 @@ final class StationDialog {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(primary || content.getChildCount() > 1 && content.getChildAt(content.getChildCount() - 1) instanceof CheckedTextView ? 16 : 8);
         content.addView(button, params);
+        return button;
     }
 
     private void show() {
@@ -154,12 +165,21 @@ final class StationDialog {
         scroll.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         scroll.setClipToOutline(true);
         scroll.addView(content);
+        View previous = activity.getCurrentFocus();
+        dialog.setOnDismissListener(closed -> {
+            if (previous != null) {
+                previous.requestFocus();
+            }
+        });
         dialog.setContentView(scroll);
         window.setBackgroundDrawableResource(android.R.color.transparent);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setDimAmount(0.38f);
         dialog.show();
         window.setLayout(Math.min(dp(480), bounds.width() - dp(32)), WindowManager.LayoutParams.WRAP_CONTENT);
+        if (preferredFocus != null) {
+            preferredFocus.post(preferredFocus::requestFocus);
+        }
         if (activity instanceof StationActivity) { ((StationActivity) activity).trackDialog(dialog); }
     }
 

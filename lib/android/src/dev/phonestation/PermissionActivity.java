@@ -64,6 +64,7 @@ public final class PermissionActivity extends StationActivity {
             LinearLayout context = ui.card();
             ui.groupTitle(context, FeaturePolicy.title(feature));
             ui.paragraph(context, "只检查这项功能需要的设置。完成后返回，检查结果会自动更新。");
+            ui.paragraph(context, "系统拒绝后不会自动再次申请。");
         }
         expanded = savedInstanceState != null && savedInstanceState.getBoolean("allowed_expanded");
         pending = ui.card();

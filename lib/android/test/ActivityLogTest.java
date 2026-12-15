@@ -62,6 +62,35 @@ final class ActivityLogTest {
             mustThrow(() -> ActivityLog.remember(root, mac, photo, "other", "x"), "来源只能是");
             mustThrow(() -> ActivityLog.list(root, "00112233445566778899aabbccddeeff"), "没有这张回执");
             expect(fileCount(root) == filesBefore, "lookup does not write a receipt");
+            DeskContract.History ready = ActivityLog.history(root, null, 1);
+            expect(ready.read() == DeskContract.Read.OK && ready.rows().size() == 2 && ready.damaged().orElse(0) >= 1, "history keeps good rows and the damaged count");
+            expect(ready.rows().get(0).origin() == DeskContract.Origin.RECEIPT, "server rows stay receipts");
+            DeskContract.History missing = ActivityLog.history(root, "00112233445566778899aabbccddeeff", 2);
+            expect(missing.read() == DeskContract.Read.MISSING && missing.rows().isEmpty(), "missing id");
+            DeskContract.History local = ActivityLog.history(root, "local:" + photo, 3);
+            expect(local.read() == DeskContract.Read.MISSING && local.rows().isEmpty(), "local id is not a receipt lookup");
+            Path many = Files.createTempDirectory("station-many");
+            try {
+                for (int i = 1; i <= 101; i++) {
+                    String op = String.format("%032x", i);
+                    Files.writeString(many.resolve(op + "." + op + ".rec"),
+                            String.join("\t", "v1", op, op, "files.pull", "ab", "complete", "1", "boot", "1", "2", "-"));
+                }
+                DeskContract.History cut = ActivityLog.history(many, null, 6);
+                expect(cut.read() == DeskContract.Read.OK && cut.truncated() && cut.rows().size() == 100, "truncated list");
+            } finally {
+                delete(many);
+            }
+            Path offline = Files.createTempDirectory("station-offline");
+            expect(offline.toFile().setReadable(false, false) && offline.toFile().setExecutable(false, false), "offline dir");
+            DeskContract.History unread = ActivityLog.history(offline, null, 4);
+            offline.toFile().setExecutable(true, false);
+            offline.toFile().setReadable(true, false);
+            delete(offline);
+            expect(unread.read() == DeskContract.Read.UNAVAILABLE, "unreadable directory");
+            DeskContract.History notReady = ActivityLog.history(null, null, 5);
+            expect(notReady.read() == DeskContract.Read.NOT_READY, "no root is not ready");
+            expect(fileCount(root) == filesBefore, "history reads do not write");
             System.out.println("ActivityLogTest ok");
         } finally {
             delete(root);

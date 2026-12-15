@@ -51,6 +51,7 @@ public final class NotificationActivity extends StationActivity {
         ui.back("通知");
         pauseNotice = ui.paragraph(ui.column, "手机工位已暂停，修改的设置将在恢复使用后生效。");
 
+        ui.paragraph(ui.column, "手机通知发到 Mac，和 Mac 提醒发到手机，是两段独立设置。");
         LinearLayout phone = ui.card();
         sync = ui.groupSwitch(phone, "手机通知 → Mac", "同步手机通知到 Mac");
         sync.setOnCheckedChangeListener((button, on) -> {

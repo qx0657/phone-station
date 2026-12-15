@@ -42,6 +42,11 @@ public final class FeaturePolicyTest {
         check(inactive.missing == 0, "disabled features must not require permissions");
         PermissionCopy.Board alertOnly = PermissionCopy.relevant(PermissionCopy.present(false, false, false, false, false, false, true), Set.of("通知"));
         check(alertOnly.missing == 1 && alertOnly.rows.length == 1, "only notification permission for alerts");
+        SampleCoalescer repeat = new SampleCoalescer();
+        int[] reads = {0};
+        repeat.request(() -> reads[0]++);
+        repeat.request(() -> reads[0]++);
+        check(reads[0] == 2 && repeat.started() == 2, "a finished render does not drop the next read");
         System.out.println("FeaturePolicyTest passed");
     }
     private static void check(boolean condition, String message) { if (!condition) { throw new AssertionError(message); } }

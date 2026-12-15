@@ -39,13 +39,17 @@ final class PhoneNotifications {
         if (context.getPackageName().equals(pkg)) { return; }
         Set<String> packages = selected(context);
         if (on) { packages.add(pkg); } else { packages.remove(pkg); }
-        prefs(context).edit().putStringSet("packages", packages).apply();
+        if (!prefs(context).edit().putStringSet("packages", packages).commit()) {
+            throw new FileFailure("通知设置没有保存，请重试");
+        }
         state(context);
         PhoneRelayClient.event("notifications");
     }
     static synchronized Json configure(Context context, Json args) {
         Json on = args.get("enabled");
-        if (on != null && !on.isNull()) { prefs(context).edit().putBoolean("enabled", on.boolValue()).apply(); }
+        if (on != null && !on.isNull() && !prefs(context).edit().putBoolean("enabled", on.boolValue()).commit()) {
+            throw new FileFailure("通知设置没有保存，请重试");
+        }
         StationFeatures.publish(context);
         PhoneRelayClient.event("notifications");
         return status(context);

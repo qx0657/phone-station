@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import java.util.UUID;
 
 /** 系统确认框由用户点开。后台直接拉起失败时，通知仍是同一次确认的入口。 */
 final class ProjectionPrompt {
@@ -22,10 +24,15 @@ final class ProjectionPrompt {
         NotificationChannel channel = new NotificationChannel(CHANNEL, StationText.translate("投屏"), NotificationManager.IMPORTANCE_HIGH);
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
+        UUID instance = ProjectionSessions.instanceFor(sessionId);
+        if (instance == null) {
+            return;
+        }
         Intent open = new Intent(context, ProjectionConsentActivity.class);
+        open.setData(Uri.parse(ProjectionSessions.intentData(instance)));
         open.putExtra("sessionId", sessionId);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent tap = PendingIntent.getActivity(context, NOTE, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent tap = PendingIntent.getActivity(context, instance.hashCode(), open, PendingIntent.FLAG_IMMUTABLE);
         Notification note = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_station)
                 .setContentTitle(StationText.translate("允许这次投屏"))

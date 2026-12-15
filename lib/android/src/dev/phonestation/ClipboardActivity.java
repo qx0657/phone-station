@@ -40,6 +40,7 @@ public final class ClipboardActivity extends StationActivity {
         shared.setOnCheckedChangeListener((button, on) -> {
             if (!painting) { configure(Json.obj().put("shared", on)); }
         });
+        ui.paragraph(settings, "同步方向是手机和电脑双向。暂停时这一页先说明原因，图片进相册不改变主选择。");
         ui.paragraph(settings, "复制文字或链接，自动同步到另一端。");
         images = ui.switchRow(settings, R.drawable.ic_status_clipboard, "同步 Mac 图片到相册");
         images.toggle.setOnCheckedChangeListener((button, on) -> {

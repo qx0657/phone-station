@@ -1,7 +1,7 @@
 package dev.phonestation;
 
 final class SharePathsTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         expect("/storage/emulated/0/Download/手机工位/photo.png".equals(SharePaths.phoneDownload("photo.png")), "download");
         try { SharePaths.phoneDownload(".."); throw new AssertionError("dotdot"); }
         catch (IllegalArgumentException expected) { }
@@ -12,6 +12,7 @@ final class SharePathsTest {
         catch (IllegalArgumentException expected) { }
         try { SharePaths.macName("/tmp/a"); throw new AssertionError("outside"); }
         catch (IllegalArgumentException expected) { }
+        SendContractTest.scenarios();
         System.out.println("SharePathsTest ok");
     }
 

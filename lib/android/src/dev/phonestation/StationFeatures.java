@@ -55,6 +55,11 @@ final class StationFeatures {
             default: throw new FileFailure("未知任务类型，无法读取结果");
         }
     }
+    /** 只落麦克风偏好，不撤销当前租约。按身份停止的调用方自己核对之后再清理。 */
+    static boolean commitMicrophone(Context context, boolean enabled) {
+        return prefs(context).edit().putBoolean(MICROPHONE, enabled).commit();
+    }
+
     static boolean set(Context context, String key, boolean enabled) {
         if (MICROPHONE.equals(key)) {
             if (!prefs(context).edit().putBoolean(key, enabled).commit()) { return false; }
@@ -68,7 +73,6 @@ final class StationFeatures {
         else if ("notifications".equals(key)) { PhoneNotifications.configure(context, Json.obj().put("enabled", enabled)); saved = true; }
         else { saved = prefs(context).edit().putBoolean(key, enabled).commit(); }
         if (saved) {
-            if (enabled && (key.equals("clipboard") || key.equals("notifications"))) { KeeperStore.setMcpEnabled(context, true); }
             changed(context, key);
         }
         return saved;
