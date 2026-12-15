@@ -740,7 +740,7 @@ final class StationChrome {
         return line;
     }
 
-    private void ripple(View view) {
+    void ripple(View view) {
         TypedValue selectable = new TypedValue();
         activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
         if (selectable.resourceId == 0) {
@@ -989,9 +989,13 @@ final class StationChrome {
     }
 
     LinearLayout actionPairBar(LinearLayout parent) {
+        return actionPairBar(parent, true);
+    }
+
+    LinearLayout actionPairBar(LinearLayout parent, boolean stackWhenTight) {
         float font = activity.getResources().getConfiguration().fontScale;
         int widthDp = Math.max(1, activity.getResources().getConfiguration().screenWidthDp);
-        boolean stack = font > 1.3f || widthDp <= 274;
+        boolean stack = stackWhenTight && (font > 1.3f || widthDp <= 274);
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);

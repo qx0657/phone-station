@@ -122,6 +122,7 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/SharingStopContract.java" \
   "$here/src/dev/phonestation/DeskPolicy.java" \
   "$here/src/dev/phonestation/VisualPolicy.java" \
+  "$here/src/dev/phonestation/HomeHeroLayout.java" \
   "$here/src/dev/phonestation/SendJournal.java" \
   "$here/src/dev/phonestation/SendCoordinator.java" \
   "$here/src/dev/phonestation/SettingCoordinator.java" \
@@ -256,7 +257,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/SharePathsTest.java" \
   "$here/test/SharePullTest.java" \
   "$here/test/SharingStopBoundaryTest.java" \
-  "$here/test/VisualPolicyTest.java"
+  "$here/test/VisualPolicyTest.java" \
+  "$here/test/HomeHeroLayoutTest.java"
 java -cp "$work/policy" dev.phonestation.KeeperPolicyTest
 java -cp "$work/policy" dev.phonestation.WirelessBeaconTest
 java -cp "$work/policy" dev.phonestation.WirelessControlTest
@@ -345,6 +347,7 @@ java -cp "$work/policy" dev.phonestation.SharePathsTest
 java -cp "$work/policy" dev.phonestation.SharePullTest
 java -cp "$work/policy" dev.phonestation.SharingStopBoundaryTest
 java -cp "$work/policy" dev.phonestation.VisualPolicyTest
+java -cp "$work/policy" dev.phonestation.HomeHeroLayoutTest
 
 print -r -- "打包资源…"
 "$bt/aapt2" compile --dir "$here/res" -o "$work/compiled.zip"

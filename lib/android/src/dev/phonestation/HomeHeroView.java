@@ -39,12 +39,20 @@ final class HomeHeroView extends FrameLayout {
     }
 
     void bind(RedesignContract.HeroBadge state, boolean activeVisual, float fontScale) {
+        boolean large = fontScale > 1.3f && fontScale < 1.95f;
+        bind(state, activeVisual, fontScale, large ? 125 : 207, large ? 78 : 112);
+    }
+
+    void bind(RedesignContract.HeroBadge state, boolean activeVisual, float fontScale,
+              int artWidthDp, int artHeightDp) {
         boolean urgent = fontScale >= 1.95f;
         boolean large = fontScale > 1.3f;
         art.setVisibility(urgent ? GONE : VISIBLE);
+        int width = artWidthDp > 0 ? artWidthDp : (large ? 125 : 207);
+        int height = artHeightDp > 0 ? artHeightDp : (large ? 78 : 112);
         LayoutParams artParams = (LayoutParams) art.getLayoutParams();
-        artParams.width = dp(large ? 125 : 207);
-        artParams.height = dp(large ? 78 : 112);
+        artParams.width = dp(width);
+        artParams.height = dp(height);
         art.setLayoutParams(artParams);
         if (activeVisual) {
             art.setColorFilter(null);
@@ -98,7 +106,7 @@ final class HomeHeroView extends FrameLayout {
             badgeFill.setStroke(dp(2), ink);
         } else {
             badgeParams.gravity = Gravity.END | Gravity.BOTTOM;
-            badgeParams.setMarginEnd(dp(large ? 8 : 28));
+            badgeParams.setMarginEnd(dp(width <= 140 || large ? 8 : 28));
             badgeParams.bottomMargin = dp(4);
             badgeFill.setColor(ink);
             int page = contextColor(R.color.page);

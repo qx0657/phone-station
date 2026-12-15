@@ -3,10 +3,15 @@ package dev.phonestation;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -113,12 +118,10 @@ final class HomePane {
         if (model.urgentFirst()) {
             paintSharing(model);
             paintMicSave(model);
-            paintHero(model);
-            paintActions(model, bundle);
+            paintConnection(model, bundle);
             paintHints(model);
         } else {
-            paintHero(model);
-            paintActions(model, bundle);
+            paintConnection(model, bundle);
             paintSharing(model);
             paintMicSave(model);
             paintHints(model);
@@ -141,82 +144,147 @@ final class HomePane {
         shortcut("MCP 服务", "需检查", RedesignContract.Tone.ATTENTION, DeskContract.Destination.MCP, false);
     }
 
-    private void paintHero(RedesignContract.HomeViewModel model) {
+    private void paintConnection(RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
+        LinearLayout group = new LinearLayout(activity);
+        group.setOrientation(LinearLayout.VERTICAL);
+        paintHero(group, model);
+        paintActions(group, model, bundle);
+        root.addView(group, matchWrap());
+    }
+
+    private void paintHero(LinearLayout parent, RedesignContract.HomeViewModel model) {
         RedesignContract.HeroModel hero = model.hero();
-        LinearLayout hub = new LinearLayout(activity);
-        hub.setOrientation(LinearLayout.HORIZONTAL);
-        hub.setGravity(Gravity.CENTER_VERTICAL);
+        RedesignContract.Viewport viewport = viewport();
+        int contentDp = contentWidthDp(viewport);
+        String titleText = HomeHeroLayout.glueLastWord(StationText.translate(hero.title()));
+        TextView measure = ui.text(24);
+        measure.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        measure.setText(titleText);
+        int titleDp = (int) Math.ceil(measure.getPaint().measureText(titleText) / density());
+        boolean artVisible = !viewport.isUrgentFirst();
+        HomeHeroLayout.Plan plan = HomeHeroLayout.plan(contentDp, titleDp, artVisible, viewport.isLargeFont());
         HomeHeroView art = new HomeHeroView(activity);
-        art.bind(hero.badge(), hero.activeVisual(), viewport().fontScale());
-        hub.addView(art, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        LinearLayout words = new LinearLayout(activity);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(ui.dp(8), 0, 0, 0);
+        art.bind(hero.badge(), hero.activeVisual(), viewport.fontScale(), plan.artWidthDp(), plan.artHeightDp());
+        LinearLayout titleRow = titleRow(hero, titleText, plan.singleLine());
+        if (plan.place() == HomeHeroLayout.Place.BESIDE) {
+            LinearLayout head = new LinearLayout(activity);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(art, new LinearLayout.LayoutParams(ui.dp(plan.artWidthDp()), ui.dp(plan.artHeightDp())));
+            LinearLayout words = new LinearLayout(activity);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setPadding(ui.dp(HomeHeroLayout.GAP_DP), 0, 0, 0);
+            words.addView(titleRow, matchWrap());
+            head.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            parent.addView(head, matchWrap());
+        } else {
+            LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(
+                    ui.dp(plan.artWidthDp()), ui.dp(plan.artHeightDp()));
+            artParams.bottomMargin = ui.dp(HomeHeroLayout.GAP_DP);
+            parent.addView(art, artParams);
+            parent.addView(titleRow, matchWrap());
+        }
+        if (hero.guidance().isPresent()) {
+            TextView guide = ui.text(13);
+            guide.setText(StationText.translate(hero.guidance().get()));
+            guide.setTextColor(ui.muted());
+            LinearLayout.LayoutParams guideParams = matchWrap();
+            guideParams.topMargin = ui.dp(2);
+            parent.addView(guide, guideParams);
+        }
+        if (hero.showRoutes()) {
+            parent.addView(routeRow(hero), routeRowParams());
+        }
+    }
+
+    private LinearLayout titleRow(RedesignContract.HeroModel hero, String titleText, boolean singleLine) {
         LinearLayout titleRow = new LinearLayout(activity);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setMinimumHeight(ui.dp(48));
         TextView title = ui.text(24);
-        title.setText(StationText.translate(hero.title()));
+        title.setText(titleText);
         title.setTextColor(activity.getColor(R.color.note_text));
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setMaxLines(singleLine ? 1 : 3);
+        title.setEllipsize(null);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        android.widget.ImageView arrow = new android.widget.ImageView(activity);
+        ImageView arrow = new ImageView(activity);
         arrow.setImageResource(R.drawable.ic_chevron);
         arrow.setColorFilter(ui.muted(), android.graphics.PorterDuff.Mode.SRC_IN);
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        titleRow.addView(arrow, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        titleRow.addView(arrow, new LinearLayout.LayoutParams(ui.dp(HomeHeroLayout.ARROW_DP), ui.dp(HomeHeroLayout.ARROW_DP)));
         titleRow.setContentDescription(StationText.translate(hero.accessibilityLabel()));
         titleRow.setClickable(true);
         titleRow.setOnClickListener(view -> openConnection());
-        words.addView(titleRow, matchWrap());
-        if (hero.guidance().isPresent()) {
-            TextView guide = ui.text(13);
-            guide.setText(StationText.translate(hero.guidance().get()));
-            guide.setTextColor(ui.muted());
-            words.addView(guide, matchWrap());
-        }
-        hub.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(hub, matchWrap());
-        if (hero.showRoutes()) {
-            LinearLayout routes = new LinearLayout(activity);
-            routes.setOrientation(LinearLayout.HORIZONTAL);
-            boolean first = true;
-            for (RedesignContract.RouteChip chip : hero.routes()) {
-                TextView label = ui.text(13);
-                label.setText(StationText.translate(chip.label()));
-                label.setTextColor(ui.toneColor(chip.tone()));
-                label.setGravity(Gravity.CENTER_VERTICAL);
-                label.setMinHeight(ui.dp(48));
-                label.setMinimumHeight(ui.dp(48));
-                label.setCompoundDrawablePadding(ui.dp(6));
-                android.graphics.drawable.Drawable icon = activity.getDrawable(ui.routeIcon(chip.icon()));
-                if (icon != null) {
-                    icon = icon.mutate();
-                    icon.setTint(ui.toneColor(chip.tone()));
-                    icon.setBounds(0, 0, ui.dp(18), ui.dp(18));
-                    label.setCompoundDrawablesRelative(icon, null, null, null);
-                }
-                label.setOnClickListener(view -> routeDialog(chip));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                if (!first) {
-                    params.setMarginStart(ui.dp(8));
-                }
-                first = false;
-                routes.addView(label, params);
-            }
-            root.addView(routes, matchWrap());
-        }
+        return titleRow;
     }
 
-    private void paintActions(RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
+    private LinearLayout routeRow(RedesignContract.HeroModel hero) {
+        int height = routeHeight();
+        LinearLayout routes = new LinearLayout(activity);
+        routes.setOrientation(LinearLayout.HORIZONTAL);
+        routes.setGravity(Gravity.CENTER_VERTICAL);
+        routes.setMinimumHeight(height);
+        boolean first = true;
+        for (RedesignContract.RouteChip chip : hero.routes()) {
+            LinearLayout cell = new LinearLayout(activity);
+            cell.setOrientation(LinearLayout.HORIZONTAL);
+            cell.setGravity(Gravity.CENTER_VERTICAL);
+            cell.setMinimumHeight(height);
+            cell.setMinimumWidth(ui.dp(48));
+            cell.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            ui.ripple(cell);
+            TextView label = ui.text(13);
+            label.setText(StationText.translate(chip.label()));
+            label.setTextColor(ui.toneColor(chip.tone()));
+            label.setGravity(Gravity.CENTER_VERTICAL);
+            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            label.setCompoundDrawablePadding(ui.dp(6));
+            Drawable icon = activity.getDrawable(ui.routeIcon(chip.icon()));
+            if (icon != null) {
+                icon = icon.mutate();
+                icon.setTint(ui.toneColor(chip.tone()));
+                icon.setBounds(0, 0, ui.dp(18), ui.dp(18));
+                label.setCompoundDrawablesRelative(icon, null, null, null);
+            }
+            cell.addView(label, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            cell.setContentDescription(StationText.translate(chip.label()));
+            cell.setOnClickListener(view -> routeDialog(chip));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, height, 1f);
+            if (!first) {
+                params.setMarginStart(ui.dp(12));
+            }
+            first = false;
+            routes.addView(cell, params);
+        }
+        return routes;
+    }
+
+    private LinearLayout.LayoutParams routeRowParams() {
+        LinearLayout.LayoutParams params = matchWrap();
+        params.topMargin = ui.dp(HomeHeroLayout.GAP_DP);
+        return params;
+    }
+
+    private int routeHeight() {
+        TextView probe = ui.text(13);
+        Paint.FontMetrics metrics = probe.getPaint().getFontMetrics();
+        int text = (int) Math.ceil(metrics.descent - metrics.ascent);
+        return Math.max(ui.dp(48), Math.max(text, ui.dp(18)) + ui.dp(8));
+    }
+
+    private void paintActions(LinearLayout parent, RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
         RedesignContract.ActionBarModel actions = model.actions();
-        ui.actionPairBar(root);
-        ui.pillButton(actions.primaryLabel(), ui.iconRes(actions.primaryIcon()), true,
+        ui.actionPairBar(parent, false);
+        Button primary = ui.pillButton(actions.primaryLabel(), ui.iconRes(actions.primaryIcon()), true,
                 view -> primary(actions.primaryIntent(), bundle));
+        Button pause = null;
         if (actions.showPause()) {
-            ui.pillButton("暂停", R.drawable.ic_pause, false, view -> {
+            pause = ui.pillButton("暂停", R.drawable.ic_pause, false, view -> {
                 if (actions.pauseNeedsConfirm()) {
                     StationDialog.confirm(activity, R.drawable.ic_pause, "暂停工位？",
                             actions.pauseConfirmMessage().orElse("暂停会中断连接，保留你的能力开关。"),
@@ -226,6 +294,42 @@ final class HomePane {
                 }
             });
         }
+        alignActions(primary, pause);
+    }
+
+    private void alignActions(Button primary, Button secondary) {
+        int height = actionHeight(primary, secondary != null);
+        sizeAction(primary, height);
+        if (secondary != null) {
+            sizeAction(secondary, height);
+        }
+    }
+
+    private int actionHeight(Button primary, boolean twoButtons) {
+        Paint.FontMetrics metrics = primary.getPaint().getFontMetrics();
+        int line = (int) Math.ceil(metrics.descent - metrics.ascent);
+        int oneLine = Math.max(ui.dp(52), line + ui.dp(16));
+        float text = primary.getPaint().measureText(primary.getText().toString());
+        int extras = ui.dp(18 + 8 + 28);
+        int gap = twoButtons ? ui.dp(11) : 0;
+        int content = ui.dp(contentWidthDp(viewport()));
+        int primaryWidth = twoButtons ? Math.round((content - gap) * 1.75f / 2.75f) : content;
+        if (text + extras > primaryWidth) {
+            return Math.max(oneLine, line * 2 + ui.dp(16));
+        }
+        return oneLine;
+    }
+
+    private void sizeAction(Button button, int height) {
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(height);
+        button.setMinimumHeight(height);
+        button.setGravity(Gravity.CENTER);
+        button.setMaxLines(2);
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) button.getLayoutParams();
+        params.height = height;
+        button.setLayoutParams(params);
     }
 
     private void paintSharing(RedesignContract.HomeViewModel model) {
@@ -470,6 +574,15 @@ final class HomePane {
             font = 1f;
         }
         return new RedesignContract.Viewport(width, font);
+    }
+
+    private int contentWidthDp(RedesignContract.Viewport viewport) {
+        return Math.max(1, viewport.widthDp() - 2 * viewport.horizontalMarginDp());
+    }
+
+    private float density() {
+        float density = activity.getResources().getDisplayMetrics().density;
+        return density > 0f ? density : 1f;
     }
 
     private static LinearLayout.LayoutParams matchWrap() {
