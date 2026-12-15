@@ -154,36 +154,23 @@ final class HomePane {
 
     private void paintHero(LinearLayout parent, RedesignContract.HomeViewModel model) {
         RedesignContract.HeroModel hero = model.hero();
-        RedesignContract.Viewport viewport = viewport();
-        int contentDp = contentWidthDp(viewport);
+        int contentDp = contentWidthDp(viewport());
         String titleText = HomeHeroLayout.glueLastWord(StationText.translate(hero.title()));
         TextView measure = ui.text(24);
         measure.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         measure.setText(titleText);
         int titleDp = (int) Math.ceil(measure.getPaint().measureText(titleText) / density());
-        boolean artVisible = !viewport.isUrgentFirst();
-        HomeHeroLayout.Plan plan = HomeHeroLayout.plan(contentDp, titleDp, artVisible, viewport.isLargeFont());
-        HomeHeroView art = new HomeHeroView(activity);
-        art.bind(hero.badge(), hero.activeVisual(), viewport.fontScale(), plan.artWidthDp(), plan.artHeightDp());
+        HomeHeroLayout.Plan plan = HomeHeroLayout.plan(contentDp, titleDp);
         LinearLayout titleRow = titleRow(hero, titleText, plan.singleLine());
-        if (plan.place() == HomeHeroLayout.Place.BESIDE) {
-            LinearLayout head = new LinearLayout(activity);
-            head.setOrientation(LinearLayout.HORIZONTAL);
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            head.addView(art, new LinearLayout.LayoutParams(ui.dp(plan.artWidthDp()), ui.dp(plan.artHeightDp())));
-            LinearLayout words = new LinearLayout(activity);
-            words.setOrientation(LinearLayout.VERTICAL);
-            words.setPadding(ui.dp(HomeHeroLayout.GAP_DP), 0, 0, 0);
-            words.addView(titleRow, matchWrap());
-            head.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            parent.addView(head, matchWrap());
-        } else {
-            LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(
-                    ui.dp(plan.artWidthDp()), ui.dp(plan.artHeightDp()));
-            artParams.bottomMargin = ui.dp(HomeHeroLayout.GAP_DP);
-            parent.addView(art, artParams);
-            parent.addView(titleRow, matchWrap());
+        if (plan.showBadge() && !HomeHeroLayout.showsIllustration()) {
+            HomeHeroView mark = new HomeHeroView(activity);
+            mark.bind(hero.badge());
+            LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
+                    ui.dp(HomeHeroLayout.BADGE_DP), ui.dp(HomeHeroLayout.BADGE_DP));
+            markParams.setMarginEnd(ui.dp(HomeHeroLayout.GAP_DP));
+            titleRow.addView(mark, 0, markParams);
         }
+        parent.addView(titleRow, matchWrap());
         if (hero.guidance().isPresent()) {
             TextView guide = ui.text(13);
             guide.setText(StationText.translate(hero.guidance().get()));
@@ -224,16 +211,16 @@ final class HomePane {
         int height = routeHeight();
         LinearLayout routes = new LinearLayout(activity);
         routes.setOrientation(LinearLayout.HORIZONTAL);
-        routes.setGravity(Gravity.CENTER_VERTICAL);
+        routes.setGravity(HomeHeroLayout.routesCentered() ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
         routes.setMinimumHeight(height);
         boolean first = true;
         for (RedesignContract.RouteChip chip : hero.routes()) {
             LinearLayout cell = new LinearLayout(activity);
             cell.setOrientation(LinearLayout.HORIZONTAL);
-            cell.setGravity(Gravity.CENTER_VERTICAL);
+            cell.setGravity(Gravity.CENTER);
             cell.setMinimumHeight(height);
             cell.setMinimumWidth(ui.dp(48));
-            cell.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+            cell.setPadding(ui.dp(12), 0, ui.dp(12), 0);
             cell.setClickable(true);
             cell.setFocusable(true);
             ui.ripple(cell);
@@ -254,9 +241,11 @@ final class HomePane {
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             cell.setContentDescription(StationText.translate(chip.label()));
             cell.setOnClickListener(view -> routeDialog(chip));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, height, 1f);
+            LinearLayout.LayoutParams params = HomeHeroLayout.routesCentered()
+                    ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, height)
+                    : new LinearLayout.LayoutParams(0, height, 1f);
             if (!first) {
-                params.setMarginStart(ui.dp(12));
+                params.setMarginStart(ui.dp(16));
             }
             first = false;
             routes.addView(cell, params);
@@ -279,7 +268,7 @@ final class HomePane {
 
     private void paintActions(LinearLayout parent, RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
         RedesignContract.ActionBarModel actions = model.actions();
-        ui.actionPairBar(parent, false);
+        ui.actionPairBar(parent, actionsNeedStack(actions));
         Button primary = ui.pillButton(actions.primaryLabel(), ui.iconRes(actions.primaryIcon()), true,
                 view -> primary(actions.primaryIntent(), bundle));
         Button pause = null;
@@ -295,6 +284,19 @@ final class HomePane {
             });
         }
         alignActions(primary, pause);
+    }
+
+    private boolean actionsNeedStack(RedesignContract.ActionBarModel actions) {
+        if (!actions.showPause()) {
+            return false;
+        }
+        TextView probe = ui.text(16);
+        float primary = probe.getPaint().measureText(StationText.translate(actions.primaryLabel()));
+        float pause = probe.getPaint().measureText(StationText.translate("暂停"));
+        int extras = ui.dp(18 + 8 + 28);
+        int gap = ui.dp(11);
+        int content = ui.dp(contentWidthDp(viewport()));
+        return primary + extras + pause + extras + gap > content;
     }
 
     private void alignActions(Button primary, Button secondary) {
