@@ -995,7 +995,10 @@ final class StationChrome {
     LinearLayout actionPairBar(LinearLayout parent, boolean stackWhenTight) {
         float font = activity.getResources().getConfiguration().fontScale;
         int widthDp = Math.max(1, activity.getResources().getConfiguration().screenWidthDp);
-        boolean stack = stackWhenTight && (font > 1.3f || widthDp <= 274);
+        return actionPairBarStacked(parent, stackWhenTight && (font > 1.3f || widthDp <= 274));
+    }
+
+    LinearLayout actionPairBarStacked(LinearLayout parent, boolean stack) {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);

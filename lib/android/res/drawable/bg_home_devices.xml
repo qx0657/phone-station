@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/hero_device_ink">
+        <vector
+            android:width="96dp"
+            android:height="72dp"
+            android:viewportWidth="96"
+            android:viewportHeight="72">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M6,16 H60 A4,4 0 0 1 64,20 V48 A4,4 0 0 1 60,52 H6 A4,4 0 0 1 2,48 V20 A4,4 0 0 1 6,16 Z" />
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M18,54 H48 A2,2 0 0 1 50,56 V58 A2,2 0 0 1 48,60 H18 A2,2 0 0 1 16,58 V56 A2,2 0 0 1 18,54 Z" />
+            <group
+                android:pivotX="71"
+                android:pivotY="34"
+                android:rotation="8">
+                <path
+                    android:fillColor="#FFFFFFFF"
+                    android:pathData="M62,6 H80 A4,4 0 0 1 84,10 V58 A4,4 0 0 1 80,62 H62 A4,4 0 0 1 58,58 V10 A4,4 0 0 1 62,6 Z" />
+            </group>
+        </vector>
+    </item>
+    <item>
+        <vector
+            android:width="96dp"
+            android:height="72dp"
+            android:viewportWidth="96"
+            android:viewportHeight="72">
+            <path
+                android:fillColor="@color/leaf"
+                android:pathData="M8,20 H58 A2,2 0 0 1 60,22 V44 A2,2 0 0 1 58,46 H8 A2,2 0 0 1 6,44 V22 A2,2 0 0 1 8,20 Z" />
+            <path
+                android:fillColor="@color/page"
+                android:pathData="M22,52 H44 V54 H22 Z" />
+            <group
+                android:pivotX="71"
+                android:pivotY="34"
+                android:rotation="8">
+                <path
+                    android:fillColor="@color/leaf"
+                    android:pathData="M64,12 H78 A2,2 0 0 1 80,14 V50 A2,2 0 0 1 78,52 H64 A2,2 0 0 1 62,50 V14 A2,2 0 0 1 64,12 Z" />
+                <path
+                    android:fillColor="@color/page"
+                    android:pathData="M68,54 H76 V56 H68 Z" />
+            </group>
+        </vector>
+    </item>
+</layer-list>
