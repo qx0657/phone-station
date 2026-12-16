@@ -112,8 +112,16 @@ private final class LoopbackShare: @unchecked Sendable {
         case .drop:
             return
         case .short:
-            let text = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nConnection: close\r\n\r\nhi"
-            _ = text.withCString { write(client, $0, strlen($0)) }
+            let text = Data("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nConnection: close\r\n\r\nhi".utf8)
+            text.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var sent = 0
+                while sent < text.count {
+                    let count = write(client, base.advanced(by: sent), text.count - sent)
+                    if count <= 0 { break }
+                    sent += count
+                }
+            }
         case .bytes(let body):
             let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             _ = head.withCString { write(client, $0, strlen($0)) }
@@ -199,7 +207,7 @@ enum FileDeliveryTest {
         let courier = httpCourier(owner: owner, endpoint: endpoint, path: path, size: 8)
         let dest = root.appendingPathComponent("short.jpg")
         let outcome = await courier.receive(OriginalSource(path: path, version: "v1", size: 8), ticket: ticket(owner), destination: dest, move: true)
-        expect(outcome == .notSaved(.incomplete), "short read")
+        expect(outcome == .notSaved(.incomplete), "short read \(outcome)")
         expect(server.hits == before + 1, "short read used the server")
         expect(courier.trashCalls == 0, "short read trash")
         expect(!FileManager.default.fileExists(atPath: dest.path), "short read wrote nothing")
