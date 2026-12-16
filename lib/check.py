@@ -66,7 +66,7 @@ MAC_TESTS = {
     "PhoneVolume": ["FileShare", "FileDrop", "PhoneVolume"],
     "MtAccess": ["MtAccess"],
     "DesktopPin": ["DesktopPin"],
-    "AppUninstall": ["AppUninstall"],
+    "AppUninstall": ["AppUninstall", "AppBatch"],
     "OperationContract": ["OperationContract", "OperationLedger", "PhoneRoster"],
     "OperationEnvelope": ["OperationContract", "ClipboardProtocol"],
     "CleanProtocol": ["OperationContract", "ClipboardProtocol", "CleanProtocol", "CleanSession"],

@@ -63,10 +63,31 @@ final class AppGroups: ObservableObject {
     private static let key = "phoneAppGrouping.v2"
     private let defaults: UserDefaults
     @Published private var saved: Saved
+    struct Summary: Equatable {
+        var added: Int
+        var stayed: Int
+        var loose: Int
+        var changed: Bool
+        var needsModel: Bool
+
+        var message: String {
+            if !changed {
+                return needsModel ? "分组已是最新。其余未分组是因为还没配置模型。" : "分组已是最新"
+            }
+            var text = "新归入 \(added) 个，本来就在组里 \(stayed) 个，仍未分组 \(loose) 个。"
+            if needsModel { text += "其余未分组是因为还没配置模型。" }
+            return text
+        }
+    }
+
     @Published private(set) var progress: Progress?
     @Published private(set) var failure = ""
+    @Published private(set) var summary: Summary?
     private var task: Task<Void, Never>?
     private var editedDuringRun: Set<String> = []
+    private var summaryBaseline: Layout?
+    private var summaryApps: [AIAppInfo] = []
+    private var summaryNeedsModel = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -82,7 +103,7 @@ final class AppGroups: ObservableObject {
     var members: [String: [String]] { saved.layout.members }
     var canUndo: Bool { saved.undo != nil }
     var names: [String] {
-        let fixed = AppCategory.allCases.map(\.rawValue).filter { members[$0] != nil }
+        let fixed = AppCategory.allCases.map(\.rawValue).filter { !(members[$0] ?? []).isEmpty }
         let custom = members.keys.filter { AppCategory(rawValue: $0) == nil }
         return fixed + custom.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -140,19 +161,24 @@ final class AppGroups: ObservableObject {
         if park { next.layout.claimed.formUnion(packages) } else { next.layout.claimed.subtract(packages) }
         if progress != nil { editedDuringRun.formUnion(packages) }
         next.undo = nil
+        summary = nil
         write(next)
     }
 
     // Apply rules and cached decisions synchronously, before opening a model connection.
+    // A second call while a round is running returns that round and does not cancel it.
     @discardableResult
     func organize(_ apps: [AIAppInfo], isCurrent: @escaping @MainActor () -> Bool = { true },
+                  modelConfigured: Bool = true,
                   classify: @escaping @MainActor ([AIAppInfo]) async throws -> [String: AppCategory]) -> Task<Void, Never>? {
-        cancel()
+        if task != nil { return task }
         failure = ""
         let userApps = apps.filter { !$0.system }
         guard !userApps.isEmpty, isCurrent() else { return nil }
+        editedDuringRun = []
         var next = saved
         next.undo = saved.layout
+        let before = saved.layout
         // Custom groups and apps parked in 未分组 stay. Built-in AI apps move even without provenance.
         let custom = Set(saved.layout.members.filter { AppCategory(rawValue: $0.key) == nil }.values.joined())
         let owned = Set(saved.layout.members.values.joined()).subtracting(saved.layout.automatic)
@@ -166,28 +192,41 @@ final class AppGroups: ObservableObject {
             if let local = AppCategory.local(app) {
                 known[app.package] = local
             } else if let cached = saved.cache[app.package], cached.label == app.label {
-                known[app.package] = cached.category
+                if let category = cached.category { known[app.package] = category }
             } else {
                 pending.append(app)
             }
         }
         Self.apply(known, considering: Set(eligible.map(\.package)), to: &next)
         write(next)
-        guard !pending.isEmpty else { return nil }
+        summaryBaseline = before
+        summaryApps = userApps
+        summaryNeedsModel = !modelConfigured && !pending.isEmpty
+        guard modelConfigured, !pending.isEmpty else {
+            finishSummary()
+            return nil
+        }
         let total = userApps.count
         let localCount = total - pending.count
+        summary = nil
         progress = Progress(processed: localCount, total: total)
 
         task = Task { @MainActor in
-            // An old, cancelled task may complete after the next run has already started.
-            defer { if !Task.isCancelled { progress = nil; task = nil } }
+            defer {
+                if !Task.isCancelled {
+                    finishSummary()
+                    progress = nil
+                    task = nil
+                    editedDuringRun = []
+                }
+            }
             do {
                 for start in stride(from: 0, to: pending.count, by: SmartGrouping.batchLimit) {
                     guard !Task.isCancelled, isCurrent() else { return }
                     let end = min(start + SmartGrouping.batchLimit, pending.count)
                     let batch = pending[start..<end].filter { !editedDuringRun.contains($0.package) }
                     if !batch.isEmpty {
-                        let answers = try await classify(batch)
+                        let answers = try await classify(Array(batch))
                         guard !Task.isCancelled, isCurrent() else { return }
                         var result = saved
                         let packages = Set(batch.map(\.package)).subtracting(editedDuringRun)
@@ -206,6 +245,32 @@ final class AppGroups: ObservableObject {
         return task
     }
 
+    private func finishSummary() {
+        guard let before = summaryBaseline else { return }
+        summary = Self.makeSummary(before: before, after: saved.layout, apps: summaryApps, needsModel: summaryNeedsModel)
+        summaryBaseline = nil
+    }
+
+    private static func makeSummary(before: Layout, after: Layout, apps: [AIAppInfo], needsModel: Bool) -> Summary {
+        var added = 0, stayed = 0, loose = 0, changed = false
+        for app in apps {
+            let old = groupName(app.package, before)
+            let new = groupName(app.package, after)
+            if new == nil { loose += 1 }
+            else if old == new { stayed += 1 }
+            else { added += 1 }
+            if old != new { changed = true }
+        }
+        return Summary(added: added, stayed: stayed, loose: loose, changed: changed, needsModel: needsModel)
+    }
+
+    private static func groupName(_ package: String, _ layout: Layout) -> String? {
+        for name in AppCategory.allCases.map(\.rawValue) where layout.members[name]?.contains(package) == true {
+            return name
+        }
+        return layout.members.keys.sorted().first { layout.members[$0]?.contains(package) == true }
+    }
+
     private static func apply(_ answers: [String: AppCategory], considering packages: Set<String>, to saved: inout Saved) {
         saved.layout.place(packages, into: answers.mapValues(\.rawValue))
         saved.layout.automatic.subtract(packages)
@@ -213,15 +278,19 @@ final class AppGroups: ObservableObject {
     }
 
     func cancel() {
+        let running = task != nil
         task?.cancel()
         task = nil
         progress = nil
         editedDuringRun = []
+        if running { finishSummary() }
     }
 
     func undo() {
         guard let layout = saved.undo else { return }
         cancel()
+        summaryBaseline = nil
+        summary = nil
         var next = saved
         next.layout = layout
         next.undo = nil

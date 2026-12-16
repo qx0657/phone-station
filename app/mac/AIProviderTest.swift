@@ -102,7 +102,7 @@ enum AIProviderTest {
         precondition(AppCategory.local(app("com.dragon.read", "番茄免费小说")) == .reading)
         precondition(AppCategory.local(app("com.tencent.mm", "微信", system: true)) == nil)
         precondition(AppCategory.allCases.map(\.rawValue) == [
-            "社交通讯", "人工智能", "购物", "支付理财", "出行地图", "美食生活", "视频", "音乐音频", "阅读资讯", "工具", "游戏", "摄影图像"
+            "社交通讯", "人工智能", "购物", "支付理财", "出行地图", "美食生活", "视频", "音乐音频", "阅读资讯", "效率笔记", "工具", "游戏", "摄影图像"
         ])
         let stay: [(String, String, AppCategory)] = [
             ("com.lemon.lv", "剪映", .video),
@@ -121,14 +121,14 @@ enum AIProviderTest {
             "com.zhipuai.qingyan", "com.tencent.hunyuan.app.chat", "com.iflytek.spark", "com.singularity.tiangong",
             "com.xproducer.yingshiai", "com.bytedance.dreamina", "com.lemon.dreamina", "kling.ai.video.chat",
             "com.qihoo.namiso", "com.metaso", "com.openai.chatgpt", "com.anthropic.claude", "com.google.android.apps.bard",
-            "com.microsoft.copilot", "ai.perplexity.app.android", "com.poe.android", "ai.x.grok", "ai.character.app",
+            "com.microsoft.copilot", "ai.perplexity.app.android", "com.poe.android", "ai.x.grok", "ai.x.grok.bot", "ai.character.app",
         ]
         for package in aiPackages { precondition(AppCategory.local(app(package, "App")) == .ai, package) }
         let aiLabels = [
             "豆包", "通义千问", "文心一言", "文小言", "Kimi", "DeepSeek", "智谱清言", "腾讯元宝", "讯飞星火", "天工",
             "海螺 AI", "海螺AI", "即梦", "即梦AI", "Dreamina", "可灵", "可灵AI", "纳米 AI 搜索", "纳米AI搜索",
             "秘塔 AI 搜索", "秘塔AI搜索", "ChatGPT", "Claude", "Gemini", "Microsoft Copilot", "Perplexity", "Poe",
-            "Grok", "Character.AI", "Character AI",
+            "Grok", "Grok Bot", "Grokbot", "WorkBuddy", "Character.AI", "Character AI",
         ]
         for label in aiLabels { precondition(AppCategory.local(app("vendor.\(label)", " \(label) ")) == .ai, label) }
         for label in ["AI", "智能", "助手", "GPT", "智能家居", "美图", "ChatGPT Plus", "海螺", "纳米", "Copilot", "元宝", "千问"] {
@@ -139,6 +139,17 @@ enum AIProviderTest {
         precondition(AppCategory.local(app("vendor.yoyo", "YOYO")) == nil)
         precondition(AppCategory.local(app("vendor.honor", "荣耀语音助手")) == nil)
         precondition(AppCategory.local(app("com.larus.nova", "豆包", system: true)) == nil)
+        precondition(AppCategory.local(app("vendor.workbuddy", "WorkBuddy")) == .ai)
+        precondition(AppCategory.local(app("vendor.space", "Work Buddy")) == nil)
+        precondition(AppCategory.local(app("notion.id", "App")) == .notes)
+        precondition(AppCategory.local(app("vendor.notion", "Notion")) == .notes)
+        precondition(AppCategory.local(app("com.yinxiang", "印象笔记")) == .notes)
+        precondition(AppCategory.local(app("com.youdao.note", "有道云笔记")) == .notes)
+        precondition(AppCategory.local(app("md.obsidian", "Obsidian")) == .notes)
+        precondition(AppCategory.local(app("com.flomo.app", "flomo")) == .notes)
+        precondition(AppCategory.local(app("vendor.flomo", "flomo浮墨笔记")) == .notes)
+        precondition(AppCategory.local(app("com.presonus.notionmobile", "Notion: Music Notation & Tab")) == nil)
+        precondition(AppCategory.local(app("vendor.random", "随便应用")) == nil)
         var requests: [[String]] = []
         let run = groups.organize(apps) { batch in
             if !requests.isEmpty {
@@ -219,6 +230,10 @@ enum AIProviderTest {
         let quiet = AppGroups(defaults: quietDefaults)
         let quietRun = quiet.organize([app("com.tencent.mm", "微信")]) { _ in preconditionFailure("already local") }
         precondition(quietRun == nil && quiet.members["人工智能"] == nil && quiet.members["社交通讯"] == ["com.tencent.mm"])
+        precondition(quiet.summary?.message == "新归入 1 个，本来就在组里 0 个，仍未分组 0 个。")
+        let quietAgain = quiet.organize([app("com.tencent.mm", "微信")]) { _ in preconditionFailure("already local") }
+        precondition(quietAgain == nil && quiet.summary?.message == "分组已是最新")
+        precondition(!quiet.names.contains("人工智能") && !quiet.names.contains("效率笔记"))
 
         let againSuite = "PhoneStation.Grouping.Again.\(UUID())"
         let againDefaults = UserDefaults(suiteName: againSuite)!
@@ -254,6 +269,47 @@ enum AIProviderTest {
         precondition(again.members["工作"] == ["com.moonshot.kimichat"])
         precondition(!again.members.values.joined().contains("com.openai.chatgpt"))
         precondition(again.names == ["社交通讯", "人工智能", "支付理财", "视频", "工具", "摄影图像", "工作"])
+        precondition(again.summary?.message == "新归入 3 个，本来就在组里 11 个，仍未分组 1 个。")
+        precondition(again.summary?.message != "分组已是最新")
+        precondition(!again.names.contains("效率笔记"))
+
+        let bareSuite = "PhoneStation.Grouping.Bare.\(UUID())"
+        let bareDefaults = UserDefaults(suiteName: bareSuite)!
+        defer { bareDefaults.removePersistentDomain(forName: bareSuite) }
+        let bare = AppGroups(defaults: bareDefaults)
+        let unknownApps = [app("vendor.random", "随便应用"), app("vendor.other", "另一个")]
+        let bareRun = bare.organize(unknownApps, modelConfigured: false) { _ in
+            preconditionFailure("no model means local rules only")
+        }
+        precondition(bareRun == nil && bare.members["工具"] == nil)
+        precondition(!bare.members.values.joined().contains("vendor.random"))
+        precondition(bare.summary?.message == "分组已是最新。其余未分组是因为还没配置模型。")
+        let mixedSuite = "PhoneStation.Grouping.Mixed.\(UUID())"
+        let mixedDefaults = UserDefaults(suiteName: mixedSuite)!
+        defer { mixedDefaults.removePersistentDomain(forName: mixedSuite) }
+        let mixed = AppGroups(defaults: mixedDefaults)
+        let mixedRun = mixed.organize([app("com.tencent.mm", "微信"), app("vendor.random", "随便应用")], modelConfigured: false) { _ in
+            preconditionFailure("no model means local rules only")
+        }
+        precondition(mixedRun == nil && mixed.members["社交通讯"] == ["com.tencent.mm"] && mixed.members["工具"] == nil)
+        precondition(mixed.summary?.message == "新归入 1 个，本来就在组里 0 个，仍未分组 1 个。其余未分组是因为还没配置模型。")
+
+        let holdSuite = "PhoneStation.Grouping.Hold.\(UUID())"
+        let holdDefaults = UserDefaults(suiteName: holdSuite)!
+        defer { holdDefaults.removePersistentDomain(forName: holdSuite) }
+        let hold = AppGroups(defaults: holdDefaults)
+        var holdCalls = 0
+        let holdRun = hold.organize([app("pkg.hold", "待定")]) { _ in
+            holdCalls += 1
+            try await Task.sleep(nanoseconds: 20_000_000)
+            return [:]
+        }
+        let holdAgain = hold.organize([app("pkg.hold", "待定")]) { _ in
+            preconditionFailure("正在整理时再点，不要重开一轮")
+        }
+        precondition(holdAgain != nil && hold.progress != nil)
+        await holdRun?.value
+        precondition(holdCalls == 1 && hold.progress == nil && hold.summary?.message == "分组已是最新")
     }
 
     @MainActor private static func configuration() throws {
