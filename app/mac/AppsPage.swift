@@ -79,13 +79,13 @@ struct AppsPage: View {
         case create(Set<String>), rename(String)
     }
     private struct AppCommand: Identifiable {
-        enum Kind { case freeze, stop, clear, uninstall, uninstallUpdates }
         let id = UUID()
         let app: PhoneApp
         let targets: [PhoneApp]
+        let skipped: [String]
         let title: String
         let impact: String
-        let kind: Kind
+        let action: AppBatchAction
 
         var names: String { targets.map(\.label).joined(separator: "、") }
     }
@@ -204,7 +204,7 @@ struct AppsPage: View {
         .sheet(item: $detail) { app in appDetail(app) }
         .alert(StationL10n.text(command?.title ?? "确定"), isPresented: Binding(get: { command != nil }, set: { if !$0 { command = nil } }), presenting: command) { value in
             Button(StationL10n.text("取消"), role: .cancel) {}
-            Button(StationL10n.text("继续"), role: value.kind == .freeze ? nil : .destructive) { execute(value) }
+            Button(StationL10n.text("继续"), role: value.action == .freeze || value.action == .unfreeze ? nil : .destructive) { execute(value) }
         } message: { Text($0.names + "\n" + StationL10n.text($0.impact)) }
     }
 
@@ -220,9 +220,16 @@ struct AppsPage: View {
                 Text(StationL10n.format("正在放到桌面 {0}/{1}", String(pinProgress.done), String(pinProgress.total)))
                     .monospacedDigit().foregroundStyle(.secondary)
             } else {
-                Text(selected.isEmpty ? StationL10n.format("{0} 个应用", String(count)) :
-                        StationL10n.format("已选 {0} 项", String(selected.count)))
-                    .foregroundStyle(.secondary).monospacedDigit()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(selected.isEmpty ? StationL10n.format("{0} 个应用", String(count)) :
+                            StationL10n.format("已选 {0} 项", String(selected.count)))
+                        .foregroundStyle(.secondary).monospacedDigit()
+                    if scope == "user", let summary = groups.summary {
+                        Text(summaryText(summary))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             Spacer(minLength: 0)
             if scope == "user" {
@@ -245,13 +252,24 @@ struct AppsPage: View {
         .padding(.horizontal, 12).frame(minHeight: 40)
     }
 
+    private func summaryText(_ summary: AppGroups.Summary) -> String {
+        if !summary.changed { return StationL10n.text(summary.message) }
+        let counts = StationL10n.format(
+            "新归入 {0} 个，本来就在组里 {1} 个，仍未分组 {2} 个。",
+            String(summary.added), String(summary.stayed), String(summary.loose))
+        guard summary.needsModel else { return counts }
+        return counts + StationL10n.text("其余未分组是因为还没配置模型。")
+    }
+
     private func organize() {
+        guard groups.progress == nil else { return }
         editor = nil
         newEmptyGroup = nil
+        let configured = station.aiProvider.saved != nil
         var client: AIChatClient?
         groups.organize(apps.map {
             AIAppInfo(label: $0.label, package: $0.package, system: $0.system)
-        }, isCurrent: { station.workstationReadRoute == route }) { batch in
+        }, isCurrent: { station.workstationReadRoute == route }, modelConfigured: configured) { batch in
             if client == nil, let provider = station.aiProvider.saved {
                 client = try station.aiProvider.client(for: provider)
             }
@@ -549,20 +567,20 @@ struct AppsPage: View {
             HStack(spacing: 8) {
                 Button(StationL10n.text("打开")) { open(app) }.disabled(busy)
                 if app.enabled == false && app.guardReason.isEmpty {
-                    Button(StationL10n.text("解冻")) { unfreeze(app) }.disabled(busy)
+                    Button(StationL10n.text("解冻")) { begin(app, .unfreeze) }.disabled(busy)
                 } else if app.guardReason.isEmpty {
-                    Button(StationL10n.text("冻结")) { ask(app, .freeze) }.disabled(busy)
+                    Button(StationL10n.text("冻结")) { begin(app, .freeze) }.disabled(busy)
                 }
                 if app.guardReason.isEmpty {
-                    Button(StationL10n.text("强行停止")) { ask(app, .stop) }.disabled(busy)
-                    Button(StationL10n.text("清除数据")) { ask(app, .clear) }.disabled(busy)
+                    Button(StationL10n.text("强行停止")) { begin(app, .stop) }.disabled(busy)
+                    Button(StationL10n.text("清除数据")) { begin(app, .clear) }.disabled(busy)
                 }
             }
             if app.guardReason.isEmpty {
                 if !app.system {
-                    Button(StationL10n.text("卸载"), role: .destructive) { ask(app, .uninstall) }.disabled(busy)
+                    Button(StationL10n.text("卸载"), role: .destructive) { begin(app, .uninstall) }.disabled(busy)
                 } else if app.updated {
-                    Button(StationL10n.text("卸载更新"), role: .destructive) { ask(app, .uninstallUpdates) }.disabled(busy)
+                    Button(StationL10n.text("卸载更新"), role: .destructive) { begin(app, .uninstallUpdates) }.disabled(busy)
                 }
             }
         }
@@ -586,18 +604,28 @@ struct AppsPage: View {
 
     @ViewBuilder private func manageActions(_ app: PhoneApp) -> some View {
         Button(StationL10n.text("打开")) { open(app) }
-        if app.enabled == false && app.guardReason.isEmpty {
-            Button(StationL10n.text("解冻")) { unfreeze(app) }
+        let multi = selected.contains(app.id) && selected.count > 1
+        if multi {
+            Button(StationL10n.text("冻结")) { begin(app, .freeze) }
+            Button(StationL10n.text("解冻")) { begin(app, .unfreeze) }
+            Button(StationL10n.text("强行停止")) { begin(app, .stop) }
+            Button(StationL10n.text("清除数据")) { begin(app, .clear) }
+            Button(StationL10n.text("卸载"), role: .destructive) { begin(app, .uninstall) }
+            if !batchPlan(app, .uninstallUpdates).targets.isEmpty {
+                Button(StationL10n.text("卸载更新"), role: .destructive) { begin(app, .uninstallUpdates) }
+            }
         } else if app.guardReason.isEmpty {
-            Button(StationL10n.text("冻结")) { ask(app, .freeze) }
-        }
-        if app.guardReason.isEmpty {
-            Button(StationL10n.text("强行停止")) { ask(app, .stop) }
-            Button(StationL10n.text("清除数据")) { ask(app, .clear) }
+            if app.enabled == false {
+                Button(StationL10n.text("解冻")) { begin(app, .unfreeze) }
+            } else {
+                Button(StationL10n.text("冻结")) { begin(app, .freeze) }
+            }
+            Button(StationL10n.text("强行停止")) { begin(app, .stop) }
+            Button(StationL10n.text("清除数据")) { begin(app, .clear) }
             if !app.system {
-                Button(StationL10n.text("卸载"), role: .destructive) { ask(app, .uninstall) }
+                Button(StationL10n.text("卸载"), role: .destructive) { begin(app, .uninstall) }
             } else if app.updated {
-                Button(StationL10n.text("卸载更新"), role: .destructive) { ask(app, .uninstallUpdates) }
+                Button(StationL10n.text("卸载更新"), role: .destructive) { begin(app, .uninstallUpdates) }
             } else {
                 Text(StationL10n.text("系统应用不能整包卸载"))
             }
@@ -612,52 +640,31 @@ struct AppsPage: View {
 
     private func fresh(_ app: PhoneApp) -> PhoneApp { apps.first { $0.id == app.id } ?? app }
 
-    private func ask(_ app: PhoneApp, _ kind: AppCommand.Kind) {
-        let current = fresh(app)
-        detail = nil
-        if !current.guardReason.isEmpty {
-            notice = current.guardReason
-            return
-        }
-        if kind != .uninstall && kind != .uninstallUpdates && !shellReady {
-            notice = shellReason
-            return
-        }
-        let title: String
-        let impact: String
-        switch kind {
-        case .freeze:
-            title = "冻结应用？"
-            impact = "此应用会停用，之后可以再解冻。"
-        case .stop:
-            title = "强行停止？"
-            impact = "此应用会立刻停止。"
-        case .clear:
-            title = "清除数据？"
-            impact = "此应用的数据会被清掉，不能恢复。"
-        case .uninstall:
-            let targets = uninstallTargets(current)
-            guard !targets.isEmpty else {
-                notice = current.guardReason.isEmpty ? StationL10n.text("没有可以卸载的应用") : current.guardReason
-                return
-            }
-            title = targets.count > 1 ? "卸载这些应用？" : "卸载应用？"
-            impact = AppUninstall.confirmImpact(direct: shellReady, count: targets.count)
-            command = AppCommand(app: targets[0], targets: targets, title: title, impact: impact, kind: kind)
-            return
-        case .uninstallUpdates:
-            title = "卸载更新？"
-            impact = "只卸掉系统应用的更新，保留系统版本。"
-        }
-        command = AppCommand(app: current, targets: [current], title: title, impact: impact, kind: kind)
+    private func batchItem(_ app: PhoneApp) -> AppBatchItem {
+        AppBatchItem(package: app.package, label: app.label, system: app.system,
+                     enabled: app.enabled, updated: app.updated, guardReason: app.guardReason)
     }
 
-    private func uninstallTargets(_ app: PhoneApp) -> [PhoneApp] {
-        let ids = selected.contains(app.id) ? selected : [app.id]
-        let ordered = visible.filter { ids.contains($0.id) && !$0.system && $0.guardReason.isEmpty }
-        if !ordered.isEmpty { return ordered.map { fresh($0) } }
-        let current = fresh(app)
-        return current.system || !current.guardReason.isEmpty ? [] : [current]
+    private func batchPlan(_ app: PhoneApp, _ action: AppBatchAction) -> AppBatchPlan {
+        AppBatch.plan(clicked: batchItem(fresh(app)), selected: selected, visible: visible.map(batchItem),
+                      action: action, shellReady: shellReady, shellReason: shellReason)
+    }
+
+    private func begin(_ app: PhoneApp, _ action: AppBatchAction) {
+        detail = nil
+        let plan = batchPlan(app, action)
+        if let reason = plan.blockedReason {
+            notice = StationL10n.text(AppBatch.appendSkipped(reason, plan.skippedLabels))
+            return
+        }
+        let targets = plan.targets.compactMap { item in apps.first { $0.id == item.package } }
+        guard !targets.isEmpty else {
+            notice = StationL10n.text(plan.emptyNotice)
+            return
+        }
+        let value = AppCommand(app: targets[0], targets: targets, skipped: plan.skippedLabels,
+                                title: plan.title, impact: plan.impact, action: action)
+        if plan.confirms { command = value } else { execute(value) }
     }
 
     private func open(_ app: PhoneApp) {
@@ -672,43 +679,29 @@ struct AppsPage: View {
         }
     }
 
-    private func unfreeze(_ app: PhoneApp) {
-        let current = fresh(app)
-        guard current.guardReason.isEmpty else { notice = current.guardReason; return }
-        guard shellReady else { notice = shellReason; return }
-        perform(current.id) {
-            let result = try await station.libraryCall(route, "apps_set_enabled", [
-                "package": current.id, "enabled": true, "mode": "enhanced", "confirm": true
-            ])
-            patch(current.id) { $0.enabled = true }
-            notice = StationL10n.text(result["impact"] as? String ?? "已解冻。")
-            loadApps(force: true)
-        }
-    }
-
     private func execute(_ value: AppCommand) {
-        let packages = value.kind == .uninstall ? value.targets.map(\.id) : [value.app.id]
+        let packages = value.targets.map(\.id)
         perform(packages) {
-            switch value.kind {
-            case .freeze:
-                guard shellReady else { notice = shellReason; return }
-                let result = try await station.libraryCall(route, "apps_set_enabled", [
-                    "package": value.app.id, "enabled": false, "mode": "enhanced", "confirm": true
-                ])
-                patch(value.app.id) { $0.enabled = false }
-                notice = StationL10n.text(result["impact"] as? String ?? "已冻结。")
-            case .stop:
-                guard shellReady else { notice = shellReason; return }
-                let result = try await station.libraryCall(route, "apps_force_stop", [
-                    "package": value.app.id, "mode": "enhanced", "confirm": true
-                ])
-                notice = StationL10n.text(result["impact"] as? String ?? "已强行停止。")
-            case .clear:
-                guard shellReady else { notice = shellReason; return }
-                let result = try await station.libraryCall(route, "apps_clear", [
-                    "package": value.app.id, "mode": "enhanced", "confirm": true
-                ])
-                notice = StationL10n.text(result["impact"] as? String ?? "已清除数据。")
+            switch value.action {
+            case .freeze, .unfreeze, .stop, .clear:
+                guard shellReady else {
+                    notice = StationL10n.text(AppBatch.appendSkipped(shellReason, value.skipped))
+                    return
+                }
+                var done = 0
+                var firstError: String?
+                var lastImpact = ""
+                for target in value.targets {
+                    do {
+                        lastImpact = try await manage(target.id, value.action)
+                        done += 1
+                    } catch {
+                        if firstError == nil { firstError = error.localizedDescription }
+                    }
+                }
+                let impact = done == 1 && firstError == nil ? lastImpact : nil
+                notice = StationL10n.text(AppBatch.outcome(
+                    action: value.action, done: done, singleImpact: impact, firstError: firstError, skipped: value.skipped))
             case .uninstall:
                 let enhanced = shellReady
                 let outcomes = try await AppUninstall.run(value.targets.map(\.id)) { id in
@@ -723,15 +716,49 @@ struct AppsPage: View {
                     let impact = result["impact"] as? String ?? (removed ? "已卸载。" : "没有卸掉。")
                     return AppUninstall.Reply(removed: removed, impact: impact)
                 }
-                notice = StationL10n.text(AppUninstall.notice(outcomes))
+                notice = StationL10n.text(AppBatch.appendSkipped(AppUninstall.notice(outcomes), value.skipped))
             case .uninstallUpdates:
                 let enhanced = shellReady
-                let result = try await station.libraryCall(route, "apps_uninstall", [
-                    "package": value.app.id, "mode": enhanced ? "enhanced" : "standard", "confirm": true, "updates": true
-                ])
-                notice = StationL10n.text(result["impact"] as? String ?? (enhanced ? "已提交。" : "已打开系统确认，还没有卸载。"))
+                if value.targets.count <= 1, let only = value.targets.first {
+                    let result = try await station.libraryCall(route, "apps_uninstall", [
+                        "package": only.id, "mode": enhanced ? "enhanced" : "standard", "confirm": true, "updates": true
+                    ])
+                    let impact = result["impact"] as? String ?? (enhanced ? "已提交。" : "已打开系统确认，还没有卸载更新。")
+                    notice = StationL10n.text(AppBatch.appendSkipped(impact, value.skipped))
+                } else {
+                    let run = await AppBatch.runUpdates(value.targets.map(\.id)) { id in
+                        let result = try await station.libraryCall(route, "apps_uninstall", [
+                            "package": id, "mode": enhanced ? "enhanced" : "standard", "confirm": true, "updates": true
+                        ])
+                        return result["impact"] as? String ?? (enhanced ? "已提交。" : "已打开系统确认，还没有卸载更新。")
+                    }
+                    notice = StationL10n.text(AppBatch.updateNotice(done: run.done, stopped: run.stopped, skipped: value.skipped))
+                }
             }
             loadApps(force: true)
+        }
+    }
+
+    private func manage(_ package: String, _ action: AppBatchAction) async throws -> String {
+        switch action {
+        case .freeze, .unfreeze:
+            let result = try await station.libraryCall(route, "apps_set_enabled", [
+                "package": package, "enabled": action == .unfreeze, "mode": "enhanced", "confirm": true
+            ])
+            patch(package) { $0.enabled = action == .unfreeze }
+            return result["impact"] as? String ?? (action == .unfreeze ? "已解冻。" : "已冻结。")
+        case .stop:
+            let result = try await station.libraryCall(route, "apps_force_stop", [
+                "package": package, "mode": "enhanced", "confirm": true
+            ])
+            return result["impact"] as? String ?? "已强行停止。"
+        case .clear:
+            let result = try await station.libraryCall(route, "apps_clear", [
+                "package": package, "mode": "enhanced", "confirm": true
+            ])
+            return result["impact"] as? String ?? "已清除数据。"
+        case .uninstall, .uninstallUpdates:
+            return ""
         }
     }
 

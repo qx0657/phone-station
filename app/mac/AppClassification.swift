@@ -8,7 +8,7 @@ struct AIAppInfo: Codable, Equatable {
 
 enum AppCategory: String, CaseIterable, Codable {
     case social = "社交通讯", ai = "人工智能", shopping = "购物", finance = "支付理财", travel = "出行地图"
-    case lifestyle = "美食生活", video = "视频", music = "音乐音频", reading = "阅读资讯"
+    case lifestyle = "美食生活", video = "视频", music = "音乐音频", reading = "阅读资讯", notes = "效率笔记"
     case tools = "工具", games = "游戏", photography = "摄影图像"
 
     static func local(_ app: AIAppInfo) -> AppCategory? {
@@ -54,6 +54,7 @@ enum AppCategory: String, CaseIterable, Codable {
         (.ai, "ai.perplexity.app.android", ["Perplexity"]),
         (.ai, "com.poe.android", ["Poe"]),
         (.ai, "ai.x.grok", ["Grok"]),
+        (.ai, "ai.x.grok.bot", ["Grok Bot", "Grokbot"]),
         (.ai, "ai.character.app", ["Character.AI", "Character AI"]),
         (.shopping, "com.taobao.taobao", ["淘宝"]),
         (.shopping, "com.tmall.wireless", ["天猫", "手机天猫"]),
@@ -96,6 +97,11 @@ enum AppCategory: String, CaseIterable, Codable {
         (.reading, "com.kmxs.reader", ["七猫免费小说"]),
         (.reading, "com.chaozh.iReaderFree", ["掌阅"]),
         (.reading, "com.qidian.QDReader", ["起点读书"]),
+        (.notes, "notion.id", ["Notion"]),
+        (.notes, "com.yinxiang", ["印象笔记"]),
+        (.notes, "com.youdao.note", ["有道云笔记"]),
+        (.notes, "md.obsidian", ["Obsidian"]),
+        (.notes, "com.flomo.app", ["flomo", "flomo浮墨笔记"]),
         (.tools, "com.baidu.netdisk", ["百度网盘"]),
         (.tools, "com.alicloud.databox", ["阿里云盘"]),
         (.tools, "cn.wps.moffice_eng", ["WPS", "WPS Office"]),
@@ -106,7 +112,12 @@ enum AppCategory: String, CaseIterable, Codable {
     ]
 
     private static let byPackage = Dictionary(uniqueKeysWithValues: rules.map { ($0.1, $0.0) })
-    private static let byLabel = Dictionary(uniqueKeysWithValues: rules.flatMap { category, _, names in
-        names.map { ($0.lowercased(), category) }
-    })
+    // WorkBuddy has no single verified package. Match the complete product name only.
+    private static let byLabel: [String: AppCategory] = {
+        var map = Dictionary(uniqueKeysWithValues: rules.flatMap { category, _, names in
+            names.map { ($0.lowercased(), category) }
+        })
+        map["workbuddy"] = .ai
+        return map
+    }()
 }
