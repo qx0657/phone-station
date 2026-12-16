@@ -122,8 +122,36 @@ struct StorageReport {
     }
     struct Candidate: Identifiable {
         let paths: [String]
+        let modified: [Int64]
         let bytes: Int64
-        var id: String { paths[0] }
+        var id: String { paths.joined(separator: "\n") }
+        init(paths: [String], modified: [Int64] = [], bytes: Int64) {
+            self.paths = paths
+            self.modified = modified.count == paths.count ? modified : Array(repeating: 0, count: paths.count)
+            self.bytes = bytes
+        }
+        /// 时间相同则保留路径字符串较后的一份，不随目录枚举顺序变。
+        var newest: String {
+            guard !paths.isEmpty else { return "" }
+            var best = 0
+            for index in paths.indices {
+                let later = modified[index] > modified[best]
+                let tie = modified[index] == modified[best] && paths[index] > paths[best]
+                if later || tie { best = index }
+            }
+            return paths[best]
+        }
+        func keeper(using map: [String: String]) -> String {
+            for path in paths {
+                if let kept = map[path], paths.contains(kept) { return kept }
+            }
+            return newest
+        }
+    }
+    struct TrashItem: Equatable {
+        let path: String
+        let name: String
+        let bytes: Int64
     }
     struct Suggestion: Identifiable {
         let id: String
@@ -134,6 +162,55 @@ struct StorageReport {
         var mark: String {
             ["large": "doc", "apk": "shippingbox", "longVideo": "film", "duplicate": "square.on.square"][id] ?? "folder"
         }
+        var groups: Bool { id == "duplicate" }
+        var listingSource: String {
+            if groups && count > items.count { return "共 {0} 组，列出 {1} 组" }
+            if groups { return "列出 {0} 组" }
+            if count > items.count { return "共 {0} 项，列出 {1} 项" }
+            return "列出 {0} 项"
+        }
+        func listing() -> String {
+            if count > items.count {
+                return StationL10n.format(listingSource, String(count), String(items.count))
+            }
+            return StationL10n.format(listingSource, String(items.count))
+        }
+        func defaultSelection() -> (checked: Set<String>, keepers: [String: String]) {
+            if !groups { return (Set(items.flatMap(\.paths)), [:]) }
+            var checked: Set<String> = []
+            var map: [String: String] = [:]
+            for item in items {
+                let kept = item.newest
+                for path in item.paths {
+                    map[path] = kept
+                    if path != kept { checked.insert(path) }
+                }
+            }
+            return (checked, map)
+        }
+        func trashable(_ keepers: [String: String]) -> [String] {
+            if !groups { return items.flatMap(\.paths) }
+            return items.flatMap { item in
+                let kept = item.keeper(using: keepers)
+                return item.paths.filter { $0 != kept }
+            }
+        }
+        func plan(checked: Set<String>, keepers: [String: String]) -> [TrashItem] {
+            trashable(keepers).filter { checked.contains($0) && FileShare.browseAllowed($0) }.map { path in
+                let size = items.first { $0.paths.contains(path) }?.bytes ?? 0
+                let name = (path as NSString).lastPathComponent
+                return TrashItem(path: path, name: name, bytes: size)
+            }
+        }
+        func reclaim(checked: Set<String>, keepers: [String: String]) -> Int64 {
+            plan(checked: checked, keepers: keepers).reduce(0) { $0 + $1.bytes }
+        }
+    }
+    static func unfinished(_ names: [String], succeeded: [Bool]) -> [String] {
+        zip(names, succeeded).compactMap { name, ok in ok ? nil : name }
+    }
+    static func cacheNeedsOwnAppOnly(_ message: String) -> Bool {
+        message.contains("需要增强模式")
     }
     let total: Int64
     let free: Int64
@@ -154,9 +231,11 @@ struct StorageReport {
         suggestions = raw.compactMap { row in
             guard let kind = row["kind"] as? String, kind != "cache", let title = row["title"] as? String else { return nil }
             let items = (row["items"] as? [[String: Any]] ?? []).compactMap { (item) -> Candidate? in
-                let paths = ((item["path"] as? String).map { [$0] } ?? item["paths"] as? [String] ?? []).filter(FileShare.browseAllowed)
-                guard !paths.isEmpty else { return nil }
-                return Candidate(paths: paths, bytes: (item["fileBytes"] as? NSNumber ?? item["bytes"] as? NSNumber)?.int64Value ?? 0)
+                let found = Self.copies(in: item)
+                guard !found.isEmpty else { return nil }
+                if kind == "duplicate" && found.count < 2 { return nil }
+                return Candidate(paths: found.map(\.path), modified: found.map(\.modified),
+                                 bytes: Self.fileSize(kind: kind, item: item, copies: found.count))
             }
             return Suggestion(id: kind, title: title, bytes: (row["bytes"] as? NSNumber)?.int64Value ?? 0,
                               count: (row["count"] as? NSNumber)?.intValue ?? items.count, items: items)
@@ -181,12 +260,12 @@ struct StorageReport {
             for item in group.items {
                 guard item.paths.contains(path) else { items.append(item); continue }
                 changed = true
-                let kept = item.paths.filter { $0 != path }
                 if group.id == "duplicate" {
                     let fileBytes = item.bytes
-                    if kept.count >= 2 {
+                    let keptPairs = zip(item.paths, item.modified).filter { $0.0 != path }
+                    if keptPairs.count >= 2 {
                         bytes = max(0, bytes - fileBytes)
-                        items.append(Candidate(paths: kept, bytes: fileBytes))
+                        items.append(Candidate(paths: keptPairs.map(\.0), modified: keptPairs.map(\.1), bytes: fileBytes))
                     } else {
                         bytes = max(0, bytes - fileBytes * Int64(max(0, item.paths.count - 1)))
                         count = max(0, count - 1)
@@ -201,6 +280,41 @@ struct StorageReport {
             return Suggestion(id: group.id, title: group.title, bytes: bytes, count: count, items: items)
         }.sorted { $0.bytes > $1.bytes }
         return StorageReport(total: total, free: free, partial: partial, categories: categories, suggestions: next)
+    }
+
+    private static func copies(in item: [String: Any]) -> [(path: String, modified: Int64)] {
+        if let rows = item["paths"] as? [[String: Any]] {
+            let found = rows.compactMap(copy)
+            if !found.isEmpty { return found }
+        }
+        if let rows = item["paths"] as? [Any] {
+            var found: [(path: String, modified: Int64)] = []
+            for row in rows {
+                if let text = row as? String, FileShare.browseAllowed(text) {
+                    found.append((text, 0))
+                } else if let fields = row as? [String: Any], let one = copy(fields) {
+                    found.append(one)
+                }
+            }
+            if !found.isEmpty { return found }
+        }
+        if let path = item["path"] as? String, FileShare.browseAllowed(path) {
+            return [(path, (item["modified"] as? NSNumber)?.int64Value ?? 0)]
+        }
+        return []
+    }
+
+    private static func copy(_ fields: [String: Any]) -> (path: String, modified: Int64)? {
+        guard let path = fields["path"] as? String, FileShare.browseAllowed(path) else { return nil }
+        return (path, (fields["modified"] as? NSNumber)?.int64Value ?? 0)
+    }
+
+    private static func fileSize(kind: String, item: [String: Any], copies: Int) -> Int64 {
+        if let size = (item["fileBytes"] as? NSNumber)?.int64Value { return size }
+        let bytes = (item["bytes"] as? NSNumber)?.int64Value ?? 0
+        let extras = Int64(copies - 1)
+        if kind == "duplicate", extras > 0, bytes >= 0, bytes % extras == 0 { return bytes / extras }
+        return bytes
     }
 }
 
@@ -217,11 +331,16 @@ struct CleanupPage: View {
     @StationViewState private var notice = ""
     @StationViewState private var expanded: String?
     @StationViewState private var cacheMode = "standard"
+    @StationViewState private var previewedMode = "standard"
+    @StationViewState private var cacheLimited = false
     @StationViewState private var cache: [CacheItem]?
     @StationViewState private var checked: Set<String> = []
     @StationViewState private var busy = false
     @StationViewState private var confirming = false
-    @StationViewState private var file: StorageReport.Candidate?
+    @StationViewState private var picked: [String: Set<String>] = [:]
+    @StationViewState private var keepers: [String: String] = [:]
+    @StationViewState private var preparedScan: Date?
+    @StationViewState private var pending: [StorageReport.TrashItem]?
     init(station: Station) {
         self.station = station
         _clean = ObservedObject(wrappedValue: station.clean)
@@ -279,23 +398,27 @@ struct CleanupPage: View {
         }
         .libraryPageInsets()
         .task { loadScan(force: false) }
-        .onAppear { if clean.batchEnabled { station.syncCleanAccess() } }
+        .onAppear {
+            prepareIfNeeded()
+            if clean.batchEnabled { station.syncCleanAccess() }
+        }
+        .onChange(of: slot.loadedAt) { _, _ in prepareIfNeeded() }
         .alert(StationL10n.text("清理所选缓存？"), isPresented: $confirming) {
             Button(StationL10n.text("取消"), role: .cancel) {}
             Button(StationL10n.text("清理缓存"), role: .destructive) { clearCache() }
         } message: {
-            if clean.batchEnabled {
-                let bytes = clean.offer?.targets.filter { checked.contains($0.package) }.reduce(Int64(0)) { $0 + $1.estimatedBytes } ?? 0
-                Text(StationL10n.format("清理 {0} 个应用的缓存，估计 {1}，无法恢复。目标：{2}",
-                                         String(checked.count), TransferBytes.text(bytes), checked.sorted().joined(separator: "、")))
-            } else {
-                Text(StationL10n.format("清理 {0} 个应用的缓存后无法恢复。", String(checked.count)))
-            }
+            let bytes = cache?.filter { checked.contains($0.id) }.reduce(Int64(0)) { $0 + $1.bytes } ?? 0
+            Text(StationL10n.format("清理 {0} 个应用的缓存，约 {1}，不清除应用数据，无法恢复。",
+                                     String(checked.count), TransferBytes.text(bytes)))
         }
-        .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), presenting: file) { item in
+        .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { items in
             Button(StationL10n.text("取消"), role: .cancel) {}
-            Button(StationL10n.text("移入回收站"), role: .destructive) { trash(item) }
-        } message: { Text($0.paths[0]) }
+            Button(StationL10n.text("移入回收站"), role: .destructive) { trash(items) }
+        } message: { items in
+            let bytes = items.reduce(Int64(0)) { $0 + $1.bytes }
+            Text(StationL10n.format("将 {0} 项移入回收站，约 {1}。可以从「最近删除」恢复。",
+                                     String(items.count), TransferBytes.text(bytes)))
+        }
     }
     private func capacity(_ result: StorageReport) -> some View {
         let used = result.total - result.free
@@ -338,42 +461,68 @@ struct CleanupPage: View {
         }.padding(18).librarySurface()
     }
     private func suggestionRow(_ group: StorageReport.Suggestion) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                expanded = expanded == group.id ? nil : group.id
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: group.mark).foregroundStyle(.secondary).frame(width: 22)
-                    Text(StationL10n.text(group.title)).fontWeight(.medium)
-                    Text(StationL10n.format(group.id == "duplicate" ? "{0} 组" : "{0} 项", String(group.count))).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(TransferBytes.text(group.bytes)).monospacedDigit()
-                    Image(systemName: expanded == group.id ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }.padding(.horizontal, 14).padding(.vertical, 12).contentShape(Rectangle()).background { HoverWash(radius: 0) }
-            }.buttonStyle(.plain).disabled(group.items.isEmpty || busy || slot.loading)
+        let choice = live(group)
+        let plan = group.plan(checked: choice.checked, keepers: choice.keepers)
+        let trashable = group.trashable(choice.keepers)
+        let allOn = !trashable.isEmpty && trashable.allSatisfy { choice.checked.contains($0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Toggle(isOn: Binding(get: { allOn }, set: { selectAll(group, on: $0) })) {
+                    Text(StationL10n.text("全选"))
+                }
+                .toggleStyle(.checkbox).labelsHidden()
+                .accessibilityLabel(StationL10n.format("全选 {0}", StationL10n.text(group.title)))
+                .disabled(group.items.isEmpty || busy || slot.loading)
+                Button {
+                    expanded = expanded == group.id ? nil : group.id
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: group.mark).foregroundStyle(.secondary).frame(width: 22)
+                        Text(StationL10n.text(group.title)).fontWeight(.medium)
+                        Text(group.listing()).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(StationL10n.format("将释放 {0}", TransferBytes.text(group.reclaim(checked: choice.checked, keepers: choice.keepers))))
+                            .monospacedDigit()
+                        Image(systemName: expanded == group.id ? "chevron.down" : "chevron.right")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(group.items.isEmpty || busy || slot.loading)
+                Button(StationL10n.text("移入回收站")) { pending = plan }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(plan.isEmpty || busy || slot.loading)
+            }.padding(.horizontal, 14).padding(.vertical, 10).background { HoverWash(radius: 0) }
             if expanded == group.id {
                 Divider().padding(.leading, 48)
                 ForEach(Array(group.items.enumerated()), id: \.element.id) { groupIdx, item in
+                    let keeper = item.keeper(using: choice.keepers)
                     ForEach(Array(item.paths.enumerated()), id: \.element) { _, path in
                         HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text((path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                Text((path as NSString).deletingLastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            if group.groups && path == keeper {
+                                Image(systemName: "checkmark.circle").foregroundStyle(.secondary).frame(width: 18)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text((path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                    Text((path as NSString).deletingLastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                                Text(StationL10n.text("保留")).font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Toggle(isOn: Binding(get: { choice.checked.contains(path) }, set: { toggle(path, in: group, on: $0) })) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text((path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                        Text((path as NSString).deletingLastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    }
+                                }.toggleStyle(.checkbox).disabled(busy || slot.loading)
                             }
                             Spacer(minLength: 8)
+                            if group.groups && path != keeper {
+                                Button(StationL10n.text("保留这份")) { keep(path, in: item, group: group) }
+                                    .controlSize(.small).disabled(busy || slot.loading)
+                            }
                             Text(TransferBytes.text(item.bytes)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                            LibraryButton(title: "移入回收站", symbol: "trash", iconOnly: true) {
-                                file = StorageReport.Candidate(paths: [path], bytes: item.bytes)
-                            }.controlSize(.small).disabled(busy || slot.loading)
                         }.padding(.leading, 48).padding(.trailing, 14).padding(.vertical, 7)
                     }
-                    if group.id == "duplicate" && groupIdx < group.items.count - 1 {
+                    if group.groups && groupIdx < group.items.count - 1 {
                         Divider().padding(.leading, 48)
                     }
-                }
-                if group.count > group.items.count {
-                    Text(StationL10n.format("本次显示前 {0} 项", String(group.items.count)))
-                        .font(.caption).foregroundStyle(.secondary).padding(.leading, 48).padding(.bottom, 10)
                 }
             }
         }
@@ -403,7 +552,7 @@ struct CleanupPage: View {
                     }.labelsHidden().fixedSize()
                         .disabled(busy || (clean.batchEnabled && (clean.actionsHidden || clean.receipt != nil)))
                         .onChange(of: cacheMode) { _, _ in
-                            cache = nil; checked = []; notice = ""
+                            cache = nil; checked = []; notice = ""; cacheLimited = false
                             if clean.batchEnabled { clean.discardUnsentPreview() }
                         }
                     Spacer()
@@ -416,6 +565,15 @@ struct CleanupPage: View {
                         Text(StationL10n.text("没有可清理的缓存")).font(.callout).foregroundStyle(.secondary).padding(14)
                     } else {
                         VStack(spacing: 0) {
+                            Toggle(isOn: Binding(get: { cache.allSatisfy { checked.contains($0.id) } }, set: { on in
+                                checked = on ? Set(cache.map(\.id)) : []
+                            })) {
+                                Text(StationL10n.text("全选"))
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(busy || (clean.batchEnabled && (clean.readOnly || clean.actionsHidden || clean.receipt != nil)))
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            Divider().padding(.leading, 36)
                             ForEach(cache) { item in
                                 Toggle(isOn: Binding(get: { checked.contains(item.id) }, set: { value in
                                     if value { checked.insert(item.id) } else { checked.remove(item.id) }
@@ -504,62 +662,183 @@ struct CleanupPage: View {
         }
     }
     private func previewCache() {
+        cacheLimited = false
         if clean.batchEnabled {
             run {
                 station.syncCleanAccess()
-                await clean.preview(mode: cacheMode == "enhanced" ? .enhanced : .standard)
-                if let offer = clean.offer, clean.flow == .preview || clean.flow == .confirming {
-                    cache = offer.targets.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
-                    checked = []
-                } else if clean.readOnly {
-                    cache = clean.legacyRows.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
-                    checked = []
+                let wanted: CleanMode = cacheMode == "enhanced" ? .enhanced : .standard
+                await clean.preview(mode: wanted)
+                if wanted == .enhanced, clean.offer == nil, StorageReport.cacheNeedsOwnAppOnly(clean.notice) {
+                    await clean.preview(mode: .standard)
+                    cacheLimited = clean.offer != nil || (clean.readOnly && !clean.legacyRows.isEmpty)
+                }
+                showCachePreview()
+                previewedMode = clean.offer?.mode.rawValue ?? (cacheLimited ? "standard" : cacheMode)
+                if cacheLimited {
+                    notice = StationL10n.text("没有 Shizuku，只清理了本应用缓存，其余没有清理。")
                 }
             }
             return
         }
         cache = nil; checked = []
         run {
-            let reply = try await station.libraryCall(route, "storage_clean", ["action": "preview", "mode": cacheMode], timeout: 60)
-            guard let rows = reply["packages"] as? [[String: Any]] else { throw ClipboardRPC.Failure(message: "手机返回的数据不完整") }
-            cache = rows.compactMap {
-                guard let id = $0["package"] as? String, let size = $0["bytes"] as? NSNumber, size.int64Value > 0 else { return nil }
-                return CacheItem(id: id, bytes: size.int64Value)
-            }.sorted { $0.bytes > $1.bytes }
+            let wanted = cacheMode
+            do {
+                cache = try await loadLegacyCache(wanted)
+                previewedMode = wanted
+            } catch {
+                guard wanted == "enhanced", StorageReport.cacheNeedsOwnAppOnly(error.localizedDescription) else { throw error }
+                cache = try await loadLegacyCache("standard")
+                previewedMode = "standard"
+                cacheLimited = true
+                notice = StationL10n.text("没有 Shizuku，只清理了本应用缓存，其余没有清理。")
+            }
+            checked = Set(cache?.map(\.id) ?? [])
         }
     }
+    private func showCachePreview() {
+        if let offer = clean.offer, clean.flow == .preview || clean.flow == .confirming {
+            cache = offer.targets.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+            checked = Set(cache?.map(\.id) ?? [])
+        } else if clean.readOnly {
+            cache = clean.legacyRows.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
+            checked = Set(cache?.map(\.id) ?? [])
+        }
+    }
+    private func loadLegacyCache(_ mode: String) async throws -> [CacheItem] {
+        let reply = try await station.libraryCall(route, "storage_clean", ["action": "preview", "mode": mode], timeout: 60)
+        guard let rows = reply["packages"] as? [[String: Any]] else { throw ClipboardRPC.Failure(message: "手机返回的数据不完整") }
+        return rows.compactMap {
+            guard let id = $0["package"] as? String, let size = $0["bytes"] as? NSNumber, size.int64Value > 0 else { return nil }
+            return CacheItem(id: id, bytes: size.int64Value)
+        }.sorted { $0.bytes > $1.bytes }
+    }
     private func clearCache() {
-        let packages = Array(checked)
-        guard !packages.isEmpty else { return }
+        let selected = cache?.filter { checked.contains($0.id) }.map(\.id) ?? []
+        guard !selected.isEmpty else { return }
+        let limited = cacheLimited
         if clean.batchEnabled {
             run {
                 station.syncCleanAccess()
-                guard clean.stage(packages) else { return }
+                guard clean.stage(selected) else { return }
                 await clean.confirm()
                 if let receipt = clean.receipt {
                     cache = receipt.items.map { CacheItem(id: $0.package, bytes: $0.estimatedBytes) }
                 }
                 checked = []
+                notice = cacheResultNotice(limited: limited)
                 if clean.flow == .complete { rescan() }
             }
             return
         }
+        let mode = previewedMode
         run {
             defer { cache = nil; checked = [] }
-            let result = try await station.libraryCall(route, "storage_clean", ["action": "execute", "mode": cacheMode, "packages": packages, "confirm": true], timeout: 90)
+            let result = try await station.libraryCall(route, "storage_clean", ["action": "execute", "mode": mode, "packages": selected, "confirm": true], timeout: 90)
             guard let id = result["id"] as? String else { throw ClipboardRPC.Failure(message: "请刷新并核实清理结果") }
-            notice = StationL10n.format("已清理所选缓存，回执 {0}", id); rescan()
+            if limited {
+                notice = StationL10n.text("没有 Shizuku，只清理了本应用缓存，其余没有清理。")
+            } else {
+                notice = StationL10n.format("已清理所选缓存，回执 {0}", id)
+            }
+            rescan()
         }
     }
-    private func trash(_ item: StorageReport.Candidate) {
-        let path = item.paths[0]
+    private func cacheResultNotice(limited: Bool) -> String {
+        if clean.flow == .unknown || clean.receipt == nil { return clean.notice }
+        let missed = clean.receipt?.items.filter { $0.state != .complete }.map(\.package) ?? []
+        if !missed.isEmpty { return StationL10n.format("其余没有清理：{0}", missed.joined(separator: "、")) }
+        if limited { return StationL10n.text("没有 Shizuku，只清理了本应用缓存，其余没有清理。") }
+        return clean.notice
+    }
+    private func live(_ group: StorageReport.Suggestion) -> (checked: Set<String>, keepers: [String: String]) {
+        if preparedScan == slot.loadedAt, picked[group.id] != nil { return (picked[group.id] ?? [], keepers) }
+        return group.defaultSelection()
+    }
+    private func prepareIfNeeded() {
+        guard let report, let at = slot.loadedAt, preparedScan != at else { return }
+        var next: [String: Set<String>] = [:]
+        var map: [String: String] = [:]
+        for group in report.suggestions {
+            let defaults = group.defaultSelection()
+            next[group.id] = defaults.checked
+            map.merge(defaults.keepers) { _, new in new }
+        }
+        picked = next
+        keepers = map
+        pending = nil
+        preparedScan = at
+    }
+    private func selectAll(_ group: StorageReport.Suggestion, on: Bool) {
+        prepareIfNeeded()
+        picked[group.id] = on ? Set(group.trashable(keepers)) : []
+    }
+    private func toggle(_ path: String, in group: StorageReport.Suggestion, on: Bool) {
+        prepareIfNeeded()
+        var set = picked[group.id] ?? group.defaultSelection().checked
+        if on { set.insert(path) } else { set.remove(path) }
+        if group.groups, let item = group.items.first(where: { $0.paths.contains(path) }), item.keeper(using: keepers) == path {
+            set.remove(path)
+        }
+        picked[group.id] = set
+    }
+    private func keep(_ path: String, in item: StorageReport.Candidate, group: StorageReport.Suggestion) {
+        prepareIfNeeded()
+        let previous = item.keeper(using: keepers)
+        for copy in item.paths { keepers[copy] = path }
+        var set = picked[group.id] ?? []
+        set.remove(path)
+        if previous != path { set.insert(previous) }
+        picked[group.id] = set
+    }
+    /// 一项失败继续处理其余项。Android/data 与 Android/obb 不在可移入的名单里。
+    private func trash(_ items: [StorageReport.TrashItem]) {
+        guard !items.isEmpty else { return }
         run {
-            let stat = try await station.libraryStat(route, path: path)
-            guard stat.size == item.bytes else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
-            _ = try await station.libraryCall(route, "trash_put", ["path": path, "targetVersion": stat.version])
-            scans.edit("report", owner: route.cacheKey) { current in current = current.removing(path) }
-            station.library.phoneFilesChanged(route.cacheKey)
-            notice = StationL10n.format("“{0}”已移入回收站。", (path as NSString).lastPathComponent)
+            var names: [String] = []
+            var succeeded: [Bool] = []
+            var removed: [String] = []
+            for item in items {
+                names.append(item.name)
+                guard FileShare.browseAllowed(item.path) else {
+                    succeeded.append(false)
+                    continue
+                }
+                do {
+                    let stat = try await station.libraryStat(route, path: item.path)
+                    guard stat.size == item.bytes else { throw ClipboardRPC.Failure(message: "文件已变化，请刷新后再试。") }
+                    _ = try await station.libraryCall(route, "trash_put", ["path": item.path, "targetVersion": stat.version])
+                    removed.append(item.path)
+                    succeeded.append(true)
+                } catch {
+                    succeeded.append(false)
+                }
+            }
+            if !removed.isEmpty {
+                scans.edit("report", owner: route.cacheKey) { current in
+                    var next = current
+                    for path in removed { next = next.removing(path) }
+                    current = next
+                }
+                station.library.phoneFilesChanged(route.cacheKey)
+                for path in removed {
+                    for key in Array(picked.keys) {
+                        if var set = picked[key] {
+                            set.remove(path)
+                            picked[key] = set
+                        }
+                    }
+                    keepers[path] = nil
+                }
+            }
+            let failed = StorageReport.unfinished(names, succeeded: succeeded)
+            if failed.isEmpty, let only = items.count == 1 ? items.first?.name : nil {
+                notice = StationL10n.format("“{0}”已移入回收站。", only)
+            } else if failed.isEmpty {
+                notice = StationL10n.format("已将 {0} 项移入回收站。", String(removed.count))
+            } else {
+                notice = StationL10n.format("未完成：{0}", failed.joined(separator: "、"))
+            }
         }
     }
 }

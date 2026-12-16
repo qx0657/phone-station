@@ -23,6 +23,8 @@ final class StorageScan {
     static volatile long apkAgeMs = 30L * 24 * 3600 * 1000;
     static volatile long nowOverride = -1;
     static final int MAX_ITEMS = 20;
+    /** 大文件和旧安装包要能一次处理一整类。20 条不够用，仍不走进私有目录去凑数。 */
+    static final int LISTED_FILES = 200;
     static final int MAX_VISITS = 20000;
     static final int MAX_HASH_BYTES = 8 * 1024 * 1024;
 
@@ -208,15 +210,15 @@ final class StorageScan {
             notePrivate(unreachable, "Android/obb", obbBytes);
             Json suggestions = Json.arr();
             suggestions.add(cacheSuggestion());
-            suggestions.add(fileSuggestion("large", "大文件", large));
-            suggestions.add(fileSuggestion("apk", "旧安装包", apks));
+            suggestions.add(fileSuggestion("large", "大文件", large, LISTED_FILES));
+            suggestions.add(fileSuggestion("apk", "旧安装包", apks, LISTED_FILES));
             suggestions.add(duplicateSuggestion());
-            suggestions.add(fileSuggestion("longVideo", "较大的视频", videos));
+            suggestions.add(fileSuggestion("longVideo", "较大的视频", videos, MAX_ITEMS));
             Json limits = Json.arr();
             limits.add(Json.str("不浏览 Android/data 和 Android/obb 里面的文件。"));
             limits.add(Json.str("不提供一键全清。"));
             limits.add(Json.str("缓存清理不能撤销，也不读取缓存内容。"));
-            limits.add(Json.str("能撤销的删除要另走回收站，一次一项。"));
+            limits.add(Json.str("能撤销的删除走回收站。同一类勾选的文件可以一次移入，一项失败不取消其余项。"));
             return Json.obj()
                     .put("freeBytes", free)
                     .put("totalBytes", total)
@@ -256,21 +258,21 @@ final class StorageScan {
                     .put("items", items);
         }
 
-        private Json fileSuggestion(String kind, String title, List<Item> found) {
+        private Json fileSuggestion(String kind, String title, List<Item> found, int limit) {
             found.sort(Comparator.comparingLong((Item item) -> item.bytes).reversed());
             long total = 0;
             for (Item item : found) {
                 total += item.bytes;
             }
             Json items = Json.arr();
-            int shown = Math.min(found.size(), MAX_ITEMS);
+            int shown = Math.min(found.size(), limit);
             for (int i = 0; i < shown; i++) {
                 Item item = found.get(i);
                 items.add(Json.obj().put("path", item.path).put("bytes", item.bytes)
                         .put("undoable", true).put("impact", item.impact));
             }
             return Json.obj().put("kind", kind).put("title", title).put("bytes", total)
-                    .put("count", found.size()).put("truncated", found.size() > MAX_ITEMS)
+                    .put("count", found.size()).put("truncated", found.size() > limit)
                     .put("undoable", true).put("items", items);
         }
 
@@ -316,10 +318,16 @@ final class StorageScan {
                     if (paths.array().size() >= MAX_ITEMS) {
                         break;
                     }
-                    paths.add(Json.str(path.toString()));
+                    long modified = 0;
+                    try {
+                        modified = Files.getLastModifiedTime(path).toMillis();
+                    } catch (IOException error) {
+                        modified = 0;
+                    }
+                    paths.add(Json.obj().put("path", path.toString()).put("modified", modified));
                 }
                 items.add(Json.obj().put("bytes", waste).put("fileBytes", size).put("paths", paths)
-                        .put("undoable", true).put("impact", "内容相同。多出来的副本可以逐个移入回收站"));
+                        .put("undoable", true).put("impact", "内容相同。默认保留较新的一份，其余副本可以一次移入回收站"));
             }
             return Json.obj().put("kind", "duplicate").put("title", "重复文件").put("bytes", total)
                     .put("count", count).put("truncated", count > MAX_ITEMS)

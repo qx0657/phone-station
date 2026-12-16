@@ -1313,6 +1313,98 @@ struct ConnectionStatusTest {
             preconditionFailure("freeBytes > totalBytes rejected")
         } catch {}
 
+        let batch = try! StorageReport([
+            "totalBytes": 5000,
+            "freeBytes": 1000,
+            "categories": [],
+            "suggestions": [
+                ["kind": "large", "title": "大文件", "bytes": 4000, "count": 40,
+                 "items": [
+                    ["path": "/storage/emulated/0/Download/a.bin", "bytes": 30],
+                    ["path": "/storage/emulated/0/Download/b.bin", "bytes": 10],
+                 ]],
+                ["kind": "duplicate", "title": "重复文件", "bytes": 20, "count": 3,
+                 "items": [[
+                    "bytes": 20,
+                    "fileBytes": 10,
+                    "paths": [
+                        ["path": "/storage/emulated/0/Download/old.txt", "modified": 1000],
+                        ["path": "/storage/emulated/0/Download/new.txt", "modified": 5000],
+                        ["path": "/storage/emulated/0/Android/data/hidden.txt", "modified": 9000],
+                    ],
+                 ]]],
+            ],
+        ])
+        let large = batch.suggestions.first { $0.id == "large" }!
+        precondition(large.count == 40 && large.items.count == 2)
+        precondition(large.listingSource == "共 {0} 项，列出 {1} 项")
+        let selected = large.defaultSelection()
+        precondition(selected.checked == Set(large.items.flatMap(\.paths)))
+        precondition(large.reclaim(checked: selected.checked, keepers: selected.keepers) == 40)
+        let one = large.plan(checked: [large.items[0].paths[0]], keepers: [:])
+        precondition(one.count == 1 && one[0].name == "a.bin" && one[0].bytes == 30)
+        let copies = batch.suggestions.first { $0.id == "duplicate" }!
+        precondition(copies.listingSource == "共 {0} 组，列出 {1} 组")
+        precondition(copies.items.count == 1 && copies.items[0].paths.count == 2)
+        precondition(!copies.items[0].paths.contains { $0.contains("Android") })
+        precondition(copies.items[0].newest.hasSuffix("new.txt"))
+        precondition(copies.items[0].bytes == 10, "reclaim uses one file, not the waste total")
+        let kept = copies.defaultSelection()
+        precondition(kept.keepers.values.allSatisfy { $0.hasSuffix("new.txt") })
+        let planned = copies.plan(checked: kept.checked, keepers: kept.keepers)
+        precondition(planned.map(\.name) == ["old.txt"])
+        precondition(copies.reclaim(checked: kept.checked, keepers: kept.keepers) == 10)
+        var chosen = kept.keepers
+        let older = copies.items[0].paths.first { $0.hasSuffix("old.txt") }!
+        let newer = copies.items[0].newest
+        for path in copies.items[0].paths { chosen[path] = older }
+        var moved = kept.checked
+        moved.remove(older)
+        moved.insert(newer)
+        let swapped = copies.plan(checked: moved, keepers: chosen)
+        precondition(swapped.map(\.name) == ["new.txt"] && swapped.allSatisfy { !$0.path.hasSuffix("old.txt") })
+        precondition(copies.reclaim(checked: moved, keepers: chosen) == 10)
+        let legacy = try! StorageReport([
+            "totalBytes": 100,
+            "freeBytes": 40,
+            "categories": [],
+            "suggestions": [[
+                "kind": "duplicate", "title": "重复文件", "bytes": 8, "count": 1,
+                "items": [["bytes": 8, "paths": [
+                    "/storage/emulated/0/Download/a.txt",
+                    "/storage/emulated/0/Download/b.txt",
+                ]]],
+            ]],
+        ])
+        precondition(legacy.suggestions[0].listingSource == "列出 {0} 组")
+        precondition(legacy.suggestions[0].items[0].bytes == 8)
+        precondition(legacy.suggestions[0].items[0].newest.hasSuffix("b.txt"), "equal times keep the later path")
+        precondition(legacy.removing(legacy.suggestions[0].items[0].paths[0]).suggestions.isEmpty)
+        let trio = try! StorageReport([
+            "totalBytes": 100,
+            "freeBytes": 40,
+            "categories": [],
+            "suggestions": [[
+                "kind": "duplicate", "title": "重复文件", "bytes": 8, "count": 1,
+                "items": [["bytes": 8, "paths": [
+                    "/storage/emulated/0/Download/a.txt",
+                    "/storage/emulated/0/Download/b.txt",
+                    "/storage/emulated/0/Download/c.txt",
+                ]]],
+            ]],
+        ])
+        precondition(trio.suggestions[0].items[0].bytes == 4)
+        precondition(trio.suggestions[0].items[0].newest.hasSuffix("c.txt"))
+        let left = trio.removing("/storage/emulated/0/Download/b.txt")
+        precondition(left.suggestions[0].items[0].paths.map { ($0 as NSString).lastPathComponent } == ["a.txt", "c.txt"])
+        precondition(left.suggestions[0].items[0].modified == [Int64(0), Int64(0)])
+        precondition(left.suggestions[0].bytes == 4)
+        precondition(StorageReport.unfinished(["a", "b", "c"], succeeded: [true, false, true]) == ["b"])
+        precondition(StorageReport.unfinished(["a", "b"], succeeded: [false, false]) == ["a", "b"])
+        precondition(StorageReport.cacheNeedsOwnAppOnly("需要增强模式"))
+        precondition(StorageReport.cacheNeedsOwnAppOnly("清理失败：需要增强模式"))
+        precondition(!StorageReport.cacheNeedsOwnAppOnly("没有这项权限"))
+
         // PhotoPreview decode checks
         let tinyBmp = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

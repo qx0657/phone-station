@@ -27,8 +27,12 @@ final class StorageScanTest {
             Files.writeString(home.resolve("Download/a.jpg"), "photo");
             Files.writeString(home.resolve("Download/big.bin"), "0123456789");
             Files.writeString(home.resolve("Download/clip.mp4"), "0123456789");
-            Files.writeString(home.resolve("Download/same.txt"), "same");
-            Files.writeString(home.resolve("Download/same-2.txt"), "same");
+            Path same = home.resolve("Download/same.txt");
+            Path sameNewer = home.resolve("Download/same-2.txt");
+            Files.writeString(same, "same");
+            Files.writeString(sameNewer, "same");
+            Files.setLastModifiedTime(same, java.nio.file.attribute.FileTime.fromMillis(1_000));
+            Files.setLastModifiedTime(sameNewer, java.nio.file.attribute.FileTime.fromMillis(5_000));
             Path apk = home.resolve("Download/old.apk");
             Files.writeString(apk, "apk");
             Files.setLastModifiedTime(apk, java.nio.file.attribute.FileTime.fromMillis(0));
@@ -55,12 +59,28 @@ final class StorageScanTest {
             expect(scan.contains("\"kind\":\"apps\""), "apps");
             expect(scan.contains("内容不可浏览"), "unreachable");
             expect(scan.contains("不提供一键全清"), "no wipe");
+            expect(scan.contains("同一类勾选的文件可以一次移入"), "one pass per category");
+            expect(scan.contains("默认保留较新的一份"), "newer copy stays");
             Json parsed = Json.parse(scan);
             expect(category(parsed, "photos") == 5, "photo bytes");
             expect(category(parsed, "apps") == "hidden".length() + "obb".length(), "private bytes");
             expect(category(parsed, "cache") == "cache".length(), "cache bytes");
             expect(suggestion(parsed, "duplicate").get("count").longValue() >= 1, "duplicate");
             expect(scan.contains("same.txt"), "duplicate path");
+            long olderModified = -1;
+            long newerModified = -1;
+            for (Json item : suggestion(parsed, "duplicate").get("items").array()) {
+                for (Json copy : item.get("paths").array()) {
+                    if (copy.get("path").string().endsWith("/same.txt")) {
+                        olderModified = copy.get("modified").longValue();
+                    }
+                    if (copy.get("path").string().endsWith("/same-2.txt")) {
+                        newerModified = copy.get("modified").longValue();
+                    }
+                }
+            }
+            expect(olderModified == 1_000 && newerModified == 5_000, "duplicate keeps modified times");
+            listCap(root);
             expect(suggestion(parsed, "large").get("count").longValue() >= 1, "large");
             expect(suggestion(parsed, "apk").get("count").longValue() == 1, "apk");
             expect(suggestion(parsed, "longVideo").get("count").longValue() == 1, "video");
@@ -113,6 +133,32 @@ final class StorageScanTest {
             StorageClean.receiptDir = receipts;
             delete(root);
         }
+    }
+
+    private static void listCap(Path root) throws Exception {
+        Path home = root.resolve("capped");
+        Files.createDirectories(home.resolve("Download"));
+        for (int i = 0; i < 210; i++) {
+            Files.write(home.resolve("Download/big-" + i + ".bin"), new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+            Path apk = home.resolve("Download/old-" + i + ".apk");
+            Files.write(apk, new byte[] {1, 2, 3});
+            Files.setLastModifiedTime(apk, java.nio.file.attribute.FileTime.fromMillis(0));
+        }
+        Files.createDirectories(home.resolve("Android/data/other.app"));
+        Files.write(home.resolve("Android/data/other.app/secret-big.bin"), new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9});
+        Files.createDirectories(home.resolve("Android/obb/other.app"));
+        Files.write(home.resolve("Android/obb/other.app/secret-pack.bin"), new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9});
+        String scan = new FileOps(home).storageScan().emit();
+        expect(!scan.contains("secret-big") && !scan.contains("secret-pack"), "cap stays out of private trees");
+        Json parsed = Json.parse(scan);
+        Json large = suggestion(parsed, "large");
+        expect(large.get("count").longValue() == 210, "large count");
+        expect(large.get("items").array().size() == StorageScan.LISTED_FILES, "large listed");
+        expect(large.get("truncated").boolValue(), "large truncated");
+        Json apkSuggestion = suggestion(parsed, "apk");
+        expect(apkSuggestion.get("count").longValue() == 210, "apk count");
+        expect(apkSuggestion.get("items").array().size() == StorageScan.LISTED_FILES, "apk listed");
+        expect(apkSuggestion.get("truncated").boolValue(), "apk truncated");
     }
 
     private static long category(Json scan, String kind) {
