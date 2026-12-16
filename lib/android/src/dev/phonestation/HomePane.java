@@ -20,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 留白版首页。连接、主动作、双路共享和常用三行都来自同一轮投影。 */
+/** 首页。连接区直接放在页面上，常用三行仍是无框列表。 */
 final class HomePane {
     private final Activity activity;
     private final StationChrome ui;
@@ -145,66 +145,90 @@ final class HomePane {
     }
 
     private void paintConnection(RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
-        LinearLayout group = new LinearLayout(activity);
-        group.setOrientation(LinearLayout.VERTICAL);
-        paintHero(group, model);
-        paintActions(group, model, bundle);
-        root.addView(group, matchWrap());
+        paintHero(root, model);
+        paintActions(root, model, bundle);
     }
 
     private void paintHero(LinearLayout parent, RedesignContract.HomeViewModel model) {
         RedesignContract.HeroModel hero = model.hero();
-        int contentDp = contentWidthDp(viewport());
+        int contentDp = HomeHeroLayout.contentWidthDp(viewport().widthDp());
         String titleText = HomeHeroLayout.glueLastWord(StationText.translate(hero.title()));
-        TextView measure = ui.text(24);
-        measure.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        measure.setText(titleText);
-        int titleDp = (int) Math.ceil(measure.getPaint().measureText(titleText) / density());
-        HomeHeroLayout.Plan plan = HomeHeroLayout.plan(contentDp, titleDp);
-        LinearLayout titleRow = titleRow(hero, titleText, plan.singleLine());
-        if (plan.showBadge() && !HomeHeroLayout.showsIllustration()) {
-            HomeHeroView mark = new HomeHeroView(activity);
-            mark.bind(hero.badge());
-            LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
-                    ui.dp(HomeHeroLayout.BADGE_DP), ui.dp(HomeHeroLayout.BADGE_DP));
-            markParams.setMarginEnd(ui.dp(HomeHeroLayout.GAP_DP));
-            titleRow.addView(mark, 0, markParams);
-        }
-        parent.addView(titleRow, matchWrap());
-        if (hero.guidance().isPresent()) {
-            TextView guide = ui.text(13);
-            guide.setText(StationText.translate(hero.guidance().get()));
-            guide.setTextColor(ui.muted());
-            LinearLayout.LayoutParams guideParams = matchWrap();
-            guideParams.topMargin = ui.dp(2);
-            parent.addView(guide, guideParams);
-        }
+        int title24 = titleWidthDp(titleText, HomeHeroLayout.TITLE_SP);
+        int title22 = titleWidthDp(titleText, HomeHeroLayout.TITLE_COMPACT_SP);
+        HomeHeroLayout.Plan plan = HomeHeroLayout.plan(contentDp, title24, title22);
+        parent.addView(titleLayer(hero, titleText, plan), matchWrap());
         if (hero.showRoutes()) {
             parent.addView(routeRow(hero), routeRowParams());
         }
     }
 
-    private LinearLayout titleRow(RedesignContract.HeroModel hero, String titleText, boolean singleLine) {
+    private LinearLayout titleLayer(RedesignContract.HeroModel hero, String titleText, HomeHeroLayout.Plan plan) {
+        boolean beside = plan.place() == HomeHeroLayout.Place.BESIDE;
+        LinearLayout layer = new LinearLayout(activity);
+        layer.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        layer.setGravity(beside ? Gravity.CENTER_VERTICAL : Gravity.START);
+        layer.setMinimumHeight(ui.dp(48));
+        HomeHeroView art = new HomeHeroView(activity);
+        art.bind(hero.activeVisual());
+        LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(
+                ui.dp(plan.artWidthDp()), ui.dp(plan.artHeightDp()));
+        if (beside) {
+            artParams.setMarginEnd(ui.dp(HomeHeroLayout.ART_GAP_DP));
+        } else {
+            artParams.bottomMargin = ui.dp(HomeHeroLayout.ART_GAP_DP);
+        }
+        layer.addView(art, artParams);
+        LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setGravity(Gravity.CENTER_VERTICAL);
+        words.addView(titleRow(titleText, plan), matchWrap());
+        if (hero.guidance().isPresent()) {
+            TextView guide = ui.text(13);
+            guide.setText(StationText.translate(hero.guidance().get()));
+            guide.setTextColor(ui.muted());
+            guide.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams guideParams = matchWrap();
+            guideParams.topMargin = ui.dp(2);
+            words.addView(guide, guideParams);
+        }
+        layer.addView(words, beside
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                : matchWrap());
+        layer.setContentDescription(StationText.translate(hero.accessibilityLabel()));
+        layer.setClickable(true);
+        layer.setFocusable(true);
+        ui.ripple(layer);
+        layer.setOnClickListener(view -> openConnection());
+        return layer;
+    }
+
+    private LinearLayout titleRow(String titleText, HomeHeroLayout.Plan plan) {
         LinearLayout titleRow = new LinearLayout(activity);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setMinimumHeight(ui.dp(48));
-        TextView title = ui.text(24);
+        TextView title = ui.text(plan.titleSp());
         title.setText(titleText);
         title.setTextColor(activity.getColor(R.color.note_text));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setMaxLines(singleLine ? 1 : 3);
+        title.setMaxLines(plan.singleLine() ? 1 : 3);
         title.setEllipsize(null);
+        title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         ImageView arrow = new ImageView(activity);
         arrow.setImageResource(R.drawable.ic_chevron);
         arrow.setColorFilter(ui.muted(), android.graphics.PorterDuff.Mode.SRC_IN);
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        titleRow.addView(arrow, new LinearLayout.LayoutParams(ui.dp(HomeHeroLayout.ARROW_DP), ui.dp(HomeHeroLayout.ARROW_DP)));
-        titleRow.setContentDescription(StationText.translate(hero.accessibilityLabel()));
-        titleRow.setClickable(true);
-        titleRow.setOnClickListener(view -> openConnection());
+        titleRow.addView(arrow, new LinearLayout.LayoutParams(
+                ui.dp(HomeHeroLayout.ARROW_DP), ui.dp(HomeHeroLayout.ARROW_DP)));
         return titleRow;
+    }
+
+    private int titleWidthDp(String titleText, int sp) {
+        TextView measure = ui.text(sp);
+        measure.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        measure.setText(titleText);
+        return (int) Math.ceil(measure.getPaint().measureText(titleText) / density());
     }
 
     private LinearLayout routeRow(RedesignContract.HeroModel hero) {
@@ -245,7 +269,7 @@ final class HomePane {
                     ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, height)
                     : new LinearLayout.LayoutParams(0, height, 1f);
             if (!first) {
-                params.setMarginStart(ui.dp(16));
+                params.setMarginStart(ui.dp(HomeHeroLayout.ROUTE_GAP_DP));
             }
             first = false;
             routes.addView(cell, params);
@@ -255,7 +279,7 @@ final class HomePane {
 
     private LinearLayout.LayoutParams routeRowParams() {
         LinearLayout.LayoutParams params = matchWrap();
-        params.topMargin = ui.dp(HomeHeroLayout.GAP_DP);
+        params.topMargin = ui.dp(HomeHeroLayout.LAYER_GAP_DP);
         return params;
     }
 
@@ -268,7 +292,13 @@ final class HomePane {
 
     private void paintActions(LinearLayout parent, RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
         RedesignContract.ActionBarModel actions = model.actions();
-        ui.actionPairBar(parent, actionsNeedStack(actions));
+        RedesignContract.Viewport viewport = viewport();
+        LinearLayout bar = ui.actionPairBarStacked(parent,
+                HomeHeroLayout.stackActions(viewport.widthDp(), viewport.fontScale()));
+        LinearLayout.LayoutParams barParams = (LinearLayout.LayoutParams) bar.getLayoutParams();
+        barParams.topMargin = ui.dp(HomeHeroLayout.LAYER_GAP_DP);
+        barParams.bottomMargin = 0;
+        bar.setLayoutParams(barParams);
         Button primary = ui.pillButton(actions.primaryLabel(), ui.iconRes(actions.primaryIcon()), true,
                 view -> primary(actions.primaryIntent(), bundle));
         Button pause = null;
@@ -286,21 +316,10 @@ final class HomePane {
         alignActions(primary, pause);
     }
 
-    private boolean actionsNeedStack(RedesignContract.ActionBarModel actions) {
-        if (!actions.showPause()) {
-            return false;
-        }
-        TextView probe = ui.text(16);
-        float primary = probe.getPaint().measureText(StationText.translate(actions.primaryLabel()));
-        float pause = probe.getPaint().measureText(StationText.translate("暂停"));
-        int extras = ui.dp(18 + 8 + 28);
-        int gap = ui.dp(11);
-        int content = ui.dp(contentWidthDp(viewport()));
-        return primary + extras + pause + extras + gap > content;
-    }
-
     private void alignActions(Button primary, Button secondary) {
-        int height = actionHeight(primary, secondary != null);
+        boolean sideBySide = secondary != null && primary.getParent() instanceof LinearLayout
+                && ((LinearLayout) primary.getParent()).getOrientation() == LinearLayout.HORIZONTAL;
+        int height = actionHeight(primary, sideBySide);
         sizeAction(primary, height);
         if (secondary != null) {
             sizeAction(secondary, height);
@@ -314,7 +333,7 @@ final class HomePane {
         float text = primary.getPaint().measureText(primary.getText().toString());
         int extras = ui.dp(18 + 8 + 28);
         int gap = twoButtons ? ui.dp(11) : 0;
-        int content = ui.dp(contentWidthDp(viewport()));
+        int content = ui.dp(HomeHeroLayout.contentWidthDp(viewport().widthDp()));
         int primaryWidth = twoButtons ? Math.round((content - gap) * 1.75f / 2.75f) : content;
         if (text + extras > primaryWidth) {
             return Math.max(oneLine, line * 2 + ui.dp(16));
@@ -576,10 +595,6 @@ final class HomePane {
             font = 1f;
         }
         return new RedesignContract.Viewport(width, font);
-    }
-
-    private int contentWidthDp(RedesignContract.Viewport viewport) {
-        return Math.max(1, viewport.widthDp() - 2 * viewport.horizontalMarginDp());
     }
 
     private float density() {
