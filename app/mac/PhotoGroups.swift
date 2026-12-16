@@ -28,6 +28,40 @@ struct PhotoSection: Equatable {
     var items: [PhotoSourceItem]
 }
 
+enum PhotoFold {
+    /// Same metrics as the photo grid's adaptive columns. A collapsed group shows this many cells times two rows.
+    static let minimum = 125.0
+    static let maximum = 210.0
+    static let spacing = 10.0
+    static let rows = 2
+
+    static func columns(width: Double) -> Int {
+        guard width > 0 else { return 1 }
+        return max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+
+    static func collapsedCount(columns: Int) -> Int {
+        max(1, columns) * rows
+    }
+
+    /// Expanded shows every item already loaded. Collapsed keeps the first two rows.
+    static func visibleCount(loaded: Int, expanded: Bool, columns: Int) -> Int {
+        let folded = collapsedCount(columns: columns)
+        if expanded { return max(0, loaded) }
+        return min(max(0, loaded), folded)
+    }
+
+    static func canExpand(loaded: Int, total: Int, hasMore: Bool, columns: Int) -> Bool {
+        if hasMore { return true }
+        return max(loaded, total) > collapsedCount(columns: columns)
+    }
+
+    /// One group stays open. Tapping it again closes it. Tapping another replaces it.
+    static func toggle(_ current: String?, _ group: String) -> String? {
+        current == group ? nil : group
+    }
+}
+
 enum PhotoGroups {
     /// Camera, then screenshots, then WeChat, then each remaining album by its phone name.
     static func plan(_ albums: [PhotoAlbumRef]) -> [PhotoGroupPlan] {

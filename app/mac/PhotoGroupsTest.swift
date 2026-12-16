@@ -97,6 +97,23 @@ enum PhotoGroupsTest {
         precondition(first.items.isEmpty && first.outcome.replacesPage, "an empty first failure replaces the page")
         precondition(first.outcome.message == "读取照片和视频没有完成。")
         precondition(!first.outcome.message.lowercased().contains("failed"), "empty failure stays Chinese")
+
+        precondition(PhotoFold.columns(width: 0) == 1)
+        precondition(PhotoFold.columns(width: 124) == 1)
+        precondition(PhotoFold.columns(width: 125) == 1)
+        precondition(PhotoFold.columns(width: 259) == 1)
+        precondition(PhotoFold.columns(width: 260) == 2)
+        precondition(PhotoFold.columns(width: 800) == 6)
+        precondition(PhotoFold.collapsedCount(columns: 6) == 12)
+        precondition(PhotoFold.visibleCount(loaded: 40, expanded: false, columns: 6) == 12, "a folded group keeps two rows")
+        precondition(PhotoFold.visibleCount(loaded: 4, expanded: false, columns: 6) == 4, "a short group stays whole")
+        precondition(PhotoFold.visibleCount(loaded: 40, expanded: true, columns: 6) == 40, "an open group shows what is loaded")
+        precondition(!PhotoFold.canExpand(loaded: 4, total: 4, hasMore: false, columns: 6))
+        precondition(PhotoFold.canExpand(loaded: 4, total: 20, hasMore: false, columns: 6), "the title count still offers the rest")
+        precondition(PhotoFold.canExpand(loaded: 4, total: 4, hasMore: true, columns: 6))
+        precondition(PhotoFold.toggle(nil, "camera") == "camera")
+        precondition(PhotoFold.toggle("camera", "camera") == nil, "the open group closes")
+        precondition(PhotoFold.toggle("camera", "wechat") == "wechat", "one group stays open")
         print("PhotoGroupsTest ok")
     }
 }
