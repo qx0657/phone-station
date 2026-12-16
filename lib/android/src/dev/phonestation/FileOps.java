@@ -146,79 +146,8 @@ final class FileOps {
                 .put("trash", trashSummary());
     }
 
-    Json storageScan() {
-        return StorageScan.scan(policy.home, ownCache);
-    }
-
-    Json storageClean(String action, String mode, boolean confirm, java.util.List<String> packages, String id) {
-        return StorageClean.call(action, mode, confirm, packages, id, ownCache);
-    }
-
-    Json storageBatch(Json args) {
-        return StorageClean.batch(args, ownCache);
-    }
-
     Path home() {
         return policy.home;
-    }
-
-    /** The two gallery reads. Callers keep the older helpers for a single album or page. */
-    Json galleryRead(String name, Json arguments) {
-        Json request = arguments == null ? Json.obj() : arguments;
-        return MediaLibrary.serve(name, request, policy.home, payload ->
-                McpProtocol.toolOk(payload).emit().getBytes(StandardCharsets.UTF_8).length);
-    }
-
-    Json mediaAlbums() {
-        return mediaAlbums(false);
-    }
-
-    Json mediaAlbums(boolean fresh) {
-        return MediaLibrary.albums(policy.home, fresh);
-    }
-
-    Json mediaItems(String album) {
-        return MediaLibrary.items(policy.home, album);
-    }
-
-    Json mediaThumbnail(String path) {
-        return MediaLibrary.thumbnail(policy.home, path);
-    }
-
-    Json mediaDelete(String path) {
-        return MediaLibrary.delete(this, path);
-    }
-
-    Json mediaItems(String album, int offset, int limit, boolean includeAlbums) {
-        return MediaLibrary.items(policy.home, album, offset, limit, includeAlbums);
-    }
-
-    Json appsList() {
-        return AppCatalog.list();
-    }
-
-    Json appsUninstall(String packageName, String mode, boolean confirm, boolean updates) {
-        return AppCatalog.uninstall(packageName, mode, confirm, updates);
-    }
-
-    Json appsSetEnabled(String packageName, boolean enabled, String mode, boolean confirm) {
-        return AppCatalog.setEnabled(packageName, enabled, mode, confirm);
-    }
-
-    Json appsOpen(String packageName) {
-        return AppCatalog.open(packageName);
-    }
-
-    Json appsForceStop(String packageName, String mode, boolean confirm) {
-        return AppCatalog.forceStop(packageName, mode, confirm);
-    }
-
-    Json appsClear(String packageName, String mode, boolean confirm) {
-        return AppCatalog.clear(packageName, mode, confirm);
-    }
-
-    Json appsStatus(String id) {
-        return AppCatalog.status(id);
     }
 
     Json volume() {
@@ -245,7 +174,7 @@ final class FileOps {
         } catch (IOException error) {
             throw io(error);
         }
-        long at = MediaLibrary.now();
+        long at = System.currentTimeMillis();
         DirCache cache = dirCache;
         if (cache == null || !cache.path.equals(path.toString()) || cache.stamp != stamp
                 || at < cache.at || at - cache.at >= DIR_SNAPSHOT_MS) {

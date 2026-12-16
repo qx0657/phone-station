@@ -46,8 +46,6 @@ func TestGatewayBulkBytesUseDirectAndShellStaysOnAdb(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":"1","method":"ping"}`, "relay"},
 		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"files_list","arguments":{"path":"/storage/emulated/0"}}}`, "direct:file.list"},
 		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"files_stat","arguments":{"path":"/storage/emulated/0/a.jpg"}}}`, "relay"},
-		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"media_thumbnail","arguments":{"path":"/storage/emulated/0/a.jpg"}}}`, "direct:media.thumbnail"},
-		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"media_items","arguments":{"album":"all"}}}`, "direct:media.items"},
 		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"files_read","arguments":{"path":"/storage/emulated/0/a.jpg","action":"bytes"}}}`, "direct:file.readbytes"},
 		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"station_file_bytes","arguments":{"path":"/storage/emulated/0/a.jpg"}}}`, "direct:file.bytes"},
 		{`{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"shell_run","arguments":{"command":"id"}}}`, "adb:shell.exec"},

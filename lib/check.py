@@ -51,12 +51,7 @@ MAC_TESTS = {
     "ScreenRoute": ["ScreenRoute"],
     "ScreenPresentation": ["StationState", "StationRunner", "UsageCounters", "OperationContract", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
     "CameraSession": ["CameraSession", "StationRunner", "UsageCounters"],
-    "PhotoSignals": ["PhotoSignals"],
-    "AIProvider": ["OperationContract", "ClipboardProtocol", "AIProvider", "AppClassification", "AISuggestions", "AppGroups"],
     "LibraryStore": ["LibraryStore"],
-    "PhotoThumbCache": ["PhotoThumbCache"],
-    "PhotoGroups": ["PhotoGroups"],
-    "AppIconCache": ["AppIconCache"],
     "FileTransfer": ["FileShare", "FileTransfer"],
     "FileDelivery": ["OperationContract", "FileShare", "FileTransfer", "FileDelivery"],
     "InboxSnapshot": ["OperationContract", "InboxSnapshot"],
@@ -65,16 +60,9 @@ MAC_TESTS = {
     "FileDrop": ["FileShare", "FileDrop"],
     "PhoneVolume": ["FileShare", "FileDrop", "PhoneVolume"],
     "MtAccess": ["MtAccess"],
-    "DesktopPin": ["DesktopPin"],
-    "AppUninstall": ["AppUninstall", "AppBatch"],
     "OperationContract": ["OperationContract", "OperationLedger", "PhoneRoster"],
     "OperationEnvelope": ["OperationContract", "ClipboardProtocol"],
-    "CleanProtocol": ["OperationContract", "ClipboardProtocol", "CleanProtocol", "CleanSession"],
     "InstallCoordinator": ["OperationContract", "ClipboardProtocol", "FileShare", "InstallVerdict", "InstallCoordinator"],
-    # OperationContract supplies FailureLayer, which ClipboardProtocol already uses.
-    "GalleryProtocol": ["OperationContract", "GalleryProtocol", "FileShare", "ClipboardProtocol"],
-    # OperationContract supplies FailureLayer. ClipboardProtocol is the envelope parser GalleryProtocol calls.
-    "GalleryReadState": ["OperationContract", "GalleryProtocol", "GalleryReadState", "FileShare", "ClipboardProtocol", "PhotoGroups"],
 }
 # Tests with real process/event-loop timers run after heavy compilation finishes
 # so CPU saturation does not cause timing jitter.

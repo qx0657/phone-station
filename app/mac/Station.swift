@@ -16,11 +16,7 @@ final class Station: ObservableObject {
     let transfers = TransferQueue()
     let phoneFiles = PhoneFilesModel()
     let phoneVolume = PhoneVolumeController()
-    let appGroups = AppGroups()
-    lazy var aiProvider = AIProviderStore()
-    @Published var aiSection: AISection = .model
     let library = LibraryCache()
-    var pendingPhotoReview = false
     let installs: InstallCoordinator
     let activity = ActivityListModel()
     let commands: CommandSession
@@ -36,7 +32,6 @@ final class Station: ObservableObject {
     let remoteControls: RemoteControlsSession
     let pairing = WirelessPairingSession()
     let operations: OperationLedger
-    let clean: CleanSession
     private var operationFingerprint: String?
     private var workspaceNavigation = StationNavigation(home: .overview)
     private var settingsNavigation = StationNavigation(home: .settingsGeneral)
@@ -127,15 +122,8 @@ final class Station: ObservableObject {
         workspaceOpen = true
         if page != next { page = next }
     }
-    func showAI(_ section: AISection) {
-        aiSection = section
+    func showAI() {
         showWorkspace(.ai)
-    }
-
-    /// A feature tap can open settings, but saving there never replays the tap.
-    func configuredAI() -> AIProvider? {
-        guard let provider = aiProvider.active else { showAI(.model); return nil }
-        return provider
     }
 
     /// 设置窗口已经开着时 `settingsOpen` 不再变化。App 用这个回调把它提到最前。
@@ -182,7 +170,7 @@ final class Station: ObservableObject {
         case "remoteRelay": showSettings(.remoteRelay)
         case "remotePermissions": openRemotePermissions(["personal"])
         case "mcp": showSettings(.connection)
-        default: showAI(.clients)
+        default: showAI()
         }
     }
     func remoteBlocker(_ features: [RemoteFeature]) -> RemotePermissionBlocker? {
@@ -198,7 +186,6 @@ final class Station: ObservableObject {
         self.feedback = feedback
         let ledgerFolder = operationFolder ?? OperationLedger.supportFolder()
         operations = OperationLedger(folder: ledgerFolder)
-        clean = CleanSession(folder: ledgerFolder.appendingPathComponent("clean", isDirectory: true))
         installs = InstallCoordinator(folder: ledgerFolder.appendingPathComponent("installs", isDirectory: true))
         link = LinkSession(feedback: feedback)
         screen = ScreenSession(feedback: feedback)
@@ -253,28 +240,32 @@ final class Station: ObservableObject {
             guard let self, self.operations.currentOwner == owner else { return nil }
             return TransferRoute(owner: owner, endpoint: self.mcp.endpoint, token: self.mcp.token)
         }
-        clean.transport = { [weak self] name, arguments in
-            guard let self else { throw CancellationError() }
-            do {
-                return try await self.libraryCallData(self.workstationReadRoute, name, arguments, timeout: 90)
-            } catch let failure as ClipboardRPC.Failure {
-                if failure.code == "unsupported" || failure.rawCode == "unsupported" || failure.rawCode == "unknown_tool" {
-                    throw CleanCallError.unsupported
-                }
-                if failure.code == "denied" || failure.rawCode == "denied" {
-                    throw CleanCallError.denied
-                }
-                throw failure
-            }
-        }
     }
 
-    func syncCleanAccess() {
-        guard clean.batchEnabled else { return }
-        if let features = phoneFeatures, !features.allows("files.write") {
-            clean.revoke()
-        } else {
-            clean.bind(operations.currentOwner)
+    /// Install a package that is already on the phone. This does not upload it again.
+    func installPhonePackage(path: String) {
+        guard path.lowercased().hasSuffix(".apk") else { return }
+        let route = workstationReadRoute
+        let name = (path as NSString).lastPathComponent
+        guard route.available else {
+            feedback.notice = StationL10n.text("请先确认目标手机")
+            return
+        }
+        feedback.notice = StationL10n.format("正在安装 {0}", name)
+        Task { @MainActor in
+            do {
+                let data = try await libraryCallData(route, "app_install", ["path": path], timeout: 90)
+                switch InstallVerdict.judge(data) {
+                case .succeeded:
+                    feedback.notice = StationL10n.text("已安装。")
+                case .failed(_, let detail):
+                    feedback.notice = StationL10n.text(detail.isEmpty ? "安装失败" : detail)
+                case .unverified:
+                    feedback.notice = StationL10n.text("待核实")
+                }
+            } catch {
+                feedback.notice = StationL10n.text(error.localizedDescription)
+            }
         }
     }
 
@@ -313,21 +304,7 @@ final class Station: ObservableObject {
                 observe(screen); observe(files); observe(remoteControls); observe(microphone)
             case .files:
                 observe(files); observe(transfers); observe(phoneVolume)
-            case .apps:
-                observe(transfers)
                 if installs.enabled { observe(installs) }
-            case .photos:
-                break
-            case .cleanup:
-                if clean.batchEnabled {
-                    observe(clean)
-                    link.objectWillChange.sink { [weak self] _ in
-                        Task { @MainActor in self?.syncCleanAccess() }
-                    }.store(in: &pageWatch)
-                    remoteControls.objectWillChange.sink { [weak self] _ in
-                        Task { @MainActor in self?.syncCleanAccess() }
-                    }.store(in: &pageWatch)
-                }
             case .relay:
                 observe(clipboard); observe(notifications); observe(remoteControls); observe(setup)
             case .peripherals:
@@ -358,7 +335,7 @@ final class Station: ObservableObject {
                 observe(login); observe(remoteControls); observe(setup)
             case .about:
                 observe(login)
-            case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover, .editCommand:
+            case .overview, .screen, .files, .relay, .peripherals, .ai, .commands, .activity, .discover, .editCommand:
                 break
             }
         }
@@ -578,7 +555,6 @@ final class Station: ObservableObject {
         operations.onRotated = { [weak self] in
             self?.objectWillChange.send()
             self?.transfers.noteOwnerChanged()
-            self?.syncCleanAccess()
         }
         camera.allowed = { [weak self] in
             guard let self else { return false }

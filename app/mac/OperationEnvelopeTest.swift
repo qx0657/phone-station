@@ -17,11 +17,11 @@ enum OperationEnvelopeTest {
         precondition(document["schema"] as? Int == 1)
         let cases = document["cases"] as! [[String: Any]]
         let required: Set<String> = [
-            "clean-interrupt-two", "clean-duplicate-packages", "clean-old-receipt",
+            "clean-interrupt-two",
             "install-exit-zero", "install-exit-nonzero", "install-empty", "install-null-timeout",
             "install-zero-timeout", "install-bool-exit", "tool-error-unsupported",
             "rpc-error-unsupported", "move-trash-lost", "unknown-response-code",
-            "gallery-version-rejected", "audit-c-control-deadline", "malformed-reply"
+            "audit-c-control-deadline", "malformed-reply"
         ]
         let keys: Set<String> = ["id", "tool", "inputText", "replyText", "phase", "expectedLayer", "expectedState", "expectedCode", "expectedDispatches"]
         var seen = Set<String>()
@@ -42,14 +42,14 @@ enum OperationEnvelopeTest {
         }
         precondition(seen == required)
 
-        let plain = ClipboardRPC.classify(tool: "storage_clean", phase: "replied", input: "{}", reply: "{\"content\":[{\"type\":\"text\",\"text\":\"没有这个文件\"}],\"isError\":true}")
+        let plain = ClipboardRPC.classify(tool: "files_stat", phase: "replied", input: "{}", reply: "{\"content\":[{\"type\":\"text\",\"text\":\"没有这个文件\"}],\"isError\":true}")
         precondition(plain.layer == "tool" && plain.state == "rejected" && plain.code == nil && plain.message == "没有这个文件" && !plain.completed)
         let missing = ClipboardRPC.classify(tool: "app_install", phase: "replied", input: "{}", reply: "{\"content\":[],\"isError\":true}")
         precondition(missing.code == "badReply" && !missing.completed)
         let broken = ClipboardRPC.classify(tool: "app_install", phase: "replied", input: "{}", reply: "{")
         precondition(broken.code == "badReply" && !broken.completed)
-        let albums = ClipboardRPC.classify(tool: "media_albums", phase: "replied", input: "{}", reply: "{\"albums\":[]}")
-        precondition(albums.completed && albums.code == nil)
+        let items = ClipboardRPC.classify(tool: "trash_list", phase: "replied", input: "{}", reply: "{\"items\":[]}")
+        precondition(items.completed && items.code == nil)
         let ping = ClipboardRPC.classify(tool: "meta.ping", phase: "replied", input: "{}", reply: "{}")
         precondition(ping.completed && ping.code == nil)
         for sample in ["{\"exitCode\":0.0,\"timedOut\":false}", "{\"exitCode\":1e1,\"timedOut\":false}", "{\"exitCode\":\"0\",\"timedOut\":false}", "{\"exitCode\":0,\"timedOut\":false}x"] {

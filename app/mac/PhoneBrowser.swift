@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class PhoneFilesModel: ObservableObject {
@@ -265,6 +266,7 @@ struct PhoneBrowser: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 breadcrumbTrail.frame(maxWidth: .infinity, alignment: .leading)
+                placeShortcuts
                 LibrarySearch(prompt: "搜索当前文件夹", text: $query, searchFocused: $searchFocused)
                     .frame(maxWidth: 200)
                 LibraryButton(title: "发送到手机", symbol: "square.and.arrow.up", iconOnly: !showSendTitle) {
@@ -273,6 +275,12 @@ struct PhoneBrowser: View {
                 .disabled(!route.available)
                 .help(StationL10n.text("发送到手机 Download/手机工位"))
                 .background(PhoneToolbarMarkView(title: "发送到手机"))
+                LibraryButton(title: "安装 APK", symbol: "plus.rectangle.on.rectangle", iconOnly: !showSendTitle) {
+                    chooseInstall()
+                }
+                .disabled(!route.available)
+                .help(StationL10n.text("安装 APK"))
+                .background(PhoneToolbarMarkView(title: "安装 APK"))
                 LibraryButton(title: "新建文件夹", symbol: "folder.badge.plus", iconOnly: true) {
                     makingFolder = true
                     folderName = ""
@@ -474,6 +482,22 @@ struct PhoneBrowser: View {
         .help(model.phonePath)
     }
 
+    private var placeShortcuts: some View {
+        HStack(spacing: 4) {
+            placeShortcut("下载", FileShare.phoneHome + "/Download")
+            placeShortcut("相机", FileShare.phoneHome + "/DCIM/Camera")
+            placeShortcut("截图", FileShare.phoneHome + "/Pictures/Screenshots")
+            placeShortcut("微信", FileShare.phoneHome + "/Pictures/WeiXin")
+        }
+    }
+
+    private func placeShortcut(_ title: String, _ path: String) -> some View {
+        Button(StationL10n.text(title)) { model.open(path) }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(busy)
+    }
+
     private var statusStrip: some View {
         let items = station.transfers.items
         let running = items.contains { $0.state == .queued || $0.state == .sending }
@@ -560,6 +584,12 @@ struct PhoneBrowser: View {
                 Spacer(minLength: 4)
                 LibraryButton(title: "打开", symbol: entry.directory ? "folder" : "eye") { openEntry(entry) }
                     .buttonStyle(.borderedProminent).controlSize(.small).disabled(busy)
+                if !entry.directory && entry.name.lowercased().hasSuffix(".apk") {
+                    LibraryButton(title: "安装到手机", symbol: "square.and.arrow.down.on.square") {
+                        station.installPhonePackage(path: entry.path)
+                    }
+                    .controlSize(.small).disabled(busy || !route.available)
+                }
                 if !entry.directory {
                     LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { download([entry]) }
                         .controlSize(.small).disabled(busy || !route.available)
@@ -583,6 +613,9 @@ struct PhoneBrowser: View {
     @ViewBuilder private func actions(_ entry: PhoneEntry) -> some View {
         Group {
             Button(StationL10n.text("打开")) { openEntry(entry) }
+            if !entry.directory && entry.name.lowercased().hasSuffix(".apk") {
+                Button(StationL10n.text("安装到手机")) { station.installPhonePackage(path: entry.path) }
+            }
             if !entry.directory { Button(StationL10n.text("送到 Mac")) { download([entry]) } }
             Divider()
             Button(StationL10n.text("重命名")) { beginRename(entry) }
@@ -775,12 +808,20 @@ struct PhoneBrowser: View {
             }
             failed.append(contentsOf: await moveOnPhone(paths, to: folder))
         }
-        let uploads = files.filter { !FinderJunk.ignored($0.lastPathComponent) }
-        if !uploads.isEmpty {
+        let locals = files.filter { !FinderJunk.ignored($0.lastPathComponent) }
+        let packages = locals.filter { $0.pathExtension.lowercased() == "apk" }
+        let uploads = locals.filter { $0.pathExtension.lowercased() != "apk" }
+        if !locals.isEmpty {
             guard route.available else {
                 notice = StationL10n.text("手机未连接")
-                return failed + uploads.map(\.lastPathComponent)
+                return failed + locals.map(\.lastPathComponent)
             }
+        }
+        for url in packages {
+            FileDragStage.abandon(url.path)
+            if station.enqueueInstall(url) == nil { failed.append(url.lastPathComponent) }
+        }
+        if !uploads.isEmpty {
             failed.append(contentsOf: await upload(uploads, to: folder, modifiers: modifiers))
         }
         return failed
@@ -1096,6 +1137,14 @@ struct PhoneBrowser: View {
         panel.allowsMultipleSelection = true
         panel.message = StationL10n.text("发送到手机 Download/手机工位")
         if panel.runModal() == .OK { for url in panel.urls { _ = station.acceptDroppedFile(url, purpose: .place) } }
+    }
+
+    private func chooseInstall() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+        panel.message = StationL10n.text("安装 APK")
+        if panel.runModal() == .OK { for url in panel.urls { _ = station.enqueueInstall(url) } }
     }
 
     private func download(_ entries: [PhoneEntry], openAfter: Bool = false) {

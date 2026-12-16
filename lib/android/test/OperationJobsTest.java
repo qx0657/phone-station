@@ -93,7 +93,7 @@ final class OperationJobsTest {
             Files.writeString(root.resolve(mac + "." + op + ".rec"),
                     String.join("\t", "v1", mac, op, "shell", "ab", "complete", "1", "boot", "1", "2", "-"));
             AtomicInteger runs = new AtomicInteger();
-            ActivityPages pages = new ActivityPages(root, null, null, runs::incrementAndGet);
+            ActivityPages pages = new ActivityPages(root, null, runs::incrementAndGet);
             ActivityProjection.Page page = pages.detail(op);
             expect(runs.get() == 0 && page.rows().size() == 1
                     && page.rows().get(0).outcome() == ActivityProjection.Outcome.COMPLETE);

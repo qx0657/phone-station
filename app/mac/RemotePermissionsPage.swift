@@ -53,7 +53,7 @@ struct RemotePermissionsPage: View {
                     }
                     Button(StationL10n.text("重新检查授权")) { station.remoteControls.refresh() }.buttonStyle(.borderless)
                     if !station.mcp.requestAvailable {
-                        Button(StationL10n.text("打开 AI 接入")) { station.showAI(.clients) }.buttonStyle(.bordered)
+                        Button(StationL10n.text("打开 AI 接入")) { station.showAI() }.buttonStyle(.bordered)
                     }
                     Text(StationL10n.text("授权后会重新检查状态。安装、命令、截屏等操作需重新点击，不会自动补执行。"))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -27,9 +27,6 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
-
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -72,19 +69,6 @@
             android:exported="false"
             android:theme="@style/Theme.PhoneStation" />
 
-        <activity
-            android:name=".AppGroupActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity=".folder"
-            android:theme="@style/Theme.PhoneStation.Folder">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="phonestation" android:host="group" />
-            </intent-filter>
-        </activity>
         <activity android:name=".FeaturesActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".SettingsActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".ConnectionActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />

@@ -32,43 +32,6 @@ final class McpCatalog {
                 schema(new String[] {"id"}, props().put("id", text("Receipt id from trash_put or trash_list.")))));
         tools.add(tool("trash_purge", "Permanently delete one recycle-bin item. confirm must be true. Returns the same receipt id. Does not use Shizuku.", false, true,
                 schema(new String[] {"id", "confirm"}, props().put("id", text("Receipt id.")).put("confirm", bool("Must be true.")))));
-        tools.add(tool("storage_scan", "Read shared-storage usage and cleanup suggestions. Does not delete or browse Android/data contents.", true, false,
-                schema(new String[] {}, props())));
-        tools.add(tool("storage_clean", "Preview or clear app cache only. Standard mode clears this app. Enhanced mode uses Shizuku for other apps. Cache cleanup cannot be undone.", false, true,
-                schema(new String[] {}, props().put("action", text("preview, execute, or status.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true for execute.")).put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")).put("id", text("Receipt id for status.")))));
-        tools.add(tool("storage_batch", "Preview, execute, or read one cache-clean batch. Same capability and confirmation rule as storage_clean. Cleanup cannot be undone.", false, true,
-                schema(new String[] {}, props()
-                        .put("action", text("preview, execute, or status."))
-                        .put("v", integer("Must be 2."))
-                        .put("mode", text("standard or enhanced."))
-                        .put("confirm", bool("Must be true for execute."))
-                        .put("previewId", text("Preview id."))
-                        .put("batchId", text("Batch id."))
-                        .put("packages", Json.obj().put("type", "array").put("description", "Package names from the preview.")))));
-        tools.add(tool("media_albums", "List photo and video albums in shared storage. Does not enter Android/data. Omit galleryVersion or pass 1 for the current summary, with fresh defaulting to false. Integer 2 accepts only galleryVersion and fresh. Version 1 rejects snapshot and cursor. The two versions do not share fields.", true, false,
-                schema(new String[] {}, props()
-                        .put("fresh", bool("Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false."))
-                        .put("galleryVersion", integer("Optional. Omitted or 1 is the current summary. 2 requests a snapshot summary. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected. Version 1 rejects snapshot and cursor. Version 2 accepts only galleryVersion and fresh.")))));
-        tools.add(tool("media_items", "List photo and video metadata in one album, newest first. The list does not include thumbnails. Version 1 defaults are album all, offset 0, limit 200, includeAlbums false, and fresh false. Version 2 requires galleryVersion and snapshot, defaults album to all and limit to 36, and omits cursor on the first page. Version 2 rejects fresh, includeAlbums, and offset even when those values are false or 0. Version 1 rejects snapshot and cursor.", true, false,
-                schema(new String[] {}, props()
-                        .put("album", text("Album id. Version 1 uses all or a relative directory and defaults to all. Version 2 uses an id from the summary and defaults to all."))
-                        .put("fresh", bool("Version 1 only. True drops the saved snapshot after the version and arguments are valid. Defaults to false. Version 2 rejects this field."))
-                        .put("offset", integer("Version 1 only. Items to skip. Defaults to 0. Version 2 rejects this field."))
-                        .put("limit", integer("Page size. Version 1 defaults to 200. Version 2 defaults to 36. Maximum 200."))
-                        .put("includeAlbums", bool("Version 1 only. True attaches the album summary. Defaults to false. Version 2 rejects this field."))
-                        .put("galleryVersion", integer("Optional. Omitted or 1 uses offset and limit. 2 requires snapshot and pages with cursor. Any other integer is unsupported. Booleans, strings, decimals, and exponents are rejected."))
-                        .put("snapshot", text("Required for version 2. 32 lowercase hex characters. Version 1 rejects this field."))
-                        .put("cursor", text("The previous nextCursor. Omit it on the first version 2 page. Version 1 rejects this field.")))));
-        tools.add(tool("media_thumbnail", "Phone-generated PNG thumbnail. decoded is false when the original could not be decoded.", true, false, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
-        tools.add(tool("media_delete", "Move one photo or video into the recycle bin and return its receipt id. Does not permanently delete.", false, true, schema(new String[] {"path"}, props().put("path", text("Photo or video path.")))));
-        tools.add(tool("apps_list", "List installed apps. Usage time is empty when usage access is not granted. Critical packages include guardReason.", true, false, schema(new String[] {}, props())));
-        tools.add(tool("apps_pin_group", "Request a launcher shortcut for one app group. An existing shortcut is updated. A new one asks the launcher to pin it; Shizuku can tap the add button. The shortcut icon is a folder preview.", false, false,
-                schema(new String[] {"title", "packages"}, props().put("title", text("Group name.")).put("packages", Json.obj().put("type", "array").put("items", text("Package name."))))));
-        tools.add(tool("apps_uninstall", "Uninstall one ordinary app, or uninstall updates when updates is true. Without Shizuku this opens the system confirm dialog. With Shizuku it runs pm uninstall --user 0 and deletes app data; if a system confirm remains, it taps once. If it cannot tap, the phone is still waiting. Whole system packages cannot be removed. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("standard or enhanced.")).put("confirm", bool("Must be true.")).put("updates", bool("True uninstalls a system app update.")).put("action", text("status queries a receipt.")).put("id", text("Receipt id.")))));
-        tools.add(tool("apps_set_enabled", "Enhanced mode freezes or unfreezes one app through Shizuku. Standard mode is refused. Critical packages cannot be frozen. confirm must be true.", false, true, schema(new String[] {"package", "enabled", "confirm"}, props().put("package", text("Package name.")).put("enabled", bool("True unfreezes.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
-        tools.add(tool("apps_open", "Open one app that has a launcher entry. Does not use Shizuku.", false, false, schema(new String[] {"package"}, props().put("package", text("Package name.")))));
-        tools.add(tool("apps_force_stop", "Enhanced mode force-stops one app through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
-        tools.add(tool("apps_clear", "Enhanced mode clears one app's data through Shizuku. Standard mode is refused. Critical packages are refused. confirm must be true. This cannot be undone.", false, true, schema(new String[] {"package", "confirm"}, props().put("package", text("Package name.")).put("mode", text("enhanced.")).put("confirm", bool("Must be true.")))));
         tools.add(tool("activity_list", "Read receipt activity. Clipboard and notification bodies are omitted. Optional id looks up one receipt and does not run it again.", true, false, schema(new String[] {}, props().put("id", text("Receipt id.")))));
         tools.add(tool("camera_sources", "List in-app cameras. Standard mode uses CameraManager and needs confirmation on the phone. Enhanced scrcpy is not verified. No virtual camera.", true, false, schema(new String[] {}, props())));
         tools.add(tool("camera_snapshot", "Request one camera snapshot after the phone confirms. The picture is not saved by this computer call. Destination is Pictures/手机工位.", false, false, schema(new String[] {"source", "confirm"}, props().put("source", text("back or front.")).put("confirm", bool("Must be true only after the phone confirms.")).put("sourceKind", text("person, mac, or ai.")).put("sourceName", text("Who asked.")))));
@@ -115,20 +78,6 @@ final class McpCatalog {
             case "trash_put": return "station_trash_put";
             case "trash_restore": return "station_trash_restore";
             case "trash_purge": return "station_trash_purge";
-            case "storage_scan": return "station_storage_scan";
-            case "storage_clean": return "station_storage_clean";
-            case "storage_batch": return "station_storage_batch";
-            case "media_albums": return "station_media_albums";
-            case "media_items": return "station_media_items";
-            case "media_thumbnail": return "station_media_thumbnail";
-            case "media_delete": return "station_media_delete";
-            case "apps_list": return "station_apps_list";
-            case "apps_uninstall": return "station_apps_uninstall";
-            case "apps_pin_group": return "station_apps_pin_group";
-            case "apps_set_enabled": return "station_apps_set_enabled";
-            case "apps_open": return "station_apps_open";
-            case "apps_force_stop": return "station_apps_force_stop";
-            case "apps_clear": return "station_apps_clear";
             case "activity_list": return "station_activity_list";
             case "camera_sources": return "station_camera_sources";
             case "camera_snapshot": return "station_camera_snapshot";
@@ -177,20 +126,6 @@ final class McpCatalog {
             case "trash_put": return "station_trash_put";
             case "trash_restore": return "station_trash_restore";
             case "trash_purge": return "station_trash_purge";
-            case "storage_scan": return "station_storage_scan";
-            case "storage_clean": return "station_storage_clean";
-            case "storage_batch": return "station_storage_batch";
-            case "media_albums": return "station_media_albums";
-            case "media_items": return "station_media_items";
-            case "media_thumbnail": return "station_media_thumbnail";
-            case "media_delete": return "station_media_delete";
-            case "apps_list": return "station_apps_list";
-            case "apps_uninstall": return "station_apps_uninstall";
-            case "apps_pin_group": return "station_apps_pin_group";
-            case "apps_set_enabled": return "station_apps_set_enabled";
-            case "apps_open": return "station_apps_open";
-            case "apps_force_stop": return "station_apps_force_stop";
-            case "apps_clear": return "station_apps_clear";
             case "activity_list": return "station_activity_list";
             case "camera_sources": return "station_camera_sources";
             case "camera_snapshot": return "station_camera_snapshot";
@@ -246,8 +181,6 @@ final class McpCatalog {
 
     static boolean fileTool(String name) {
         return name.startsWith("station_file_") || name.startsWith("station_trash_")
-                || name.startsWith("station_storage_") || name.startsWith("storage_")
-                || name.startsWith("station_media_") || name.startsWith("media_")
                 || "station_camera_snapshot".equals(name) || "camera_snapshot".equals(name)
                 || "station_storage_summary".equals(name) || name.startsWith("files_") || name.startsWith("trash_");
     }
@@ -270,5 +203,4 @@ final class McpCatalog {
     private static Json props() { return Json.obj(); }
     private static Json text(String description) { return Json.obj().put("type", "string").put("description", description); }
     private static Json bool(String description) { return Json.obj().put("type", "boolean").put("description", description); }
-    private static Json integer(String description) { return Json.obj().put("type", "integer").put("description", description); }
 }

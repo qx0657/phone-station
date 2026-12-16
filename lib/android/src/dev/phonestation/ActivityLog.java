@@ -23,12 +23,11 @@ final class ActivityLog {
     static Json list(Path root, String id) {
         boolean lookup = id != null && !id.isEmpty();
         Path camera = CameraCatalog.receiptDir;
-        Path clean = StorageClean.receiptDir;
-        if (root == null && !directory(camera) && !directory(clean)) {
+        if (root == null && !directory(camera)) {
             return Json.obj().put("items", Json.arr()).put("listed", false)
                     .put("note", "还没有活动记录。");
         }
-        ActivityPages.Snapshot snap = new ActivityPages(root, camera, clean).load(lookup ? id : null);
+        ActivityPages.Snapshot snap = new ActivityPages(root, camera).load(lookup ? id : null);
         if (!snap.available) {
             return Json.obj().put("items", Json.arr()).put("listed", false).put("available", false)
                     .put("count", 0).put("truncated", false).put("damaged", snap.damaged)

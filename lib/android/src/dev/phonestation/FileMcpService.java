@@ -117,14 +117,9 @@ public final class FileMcpService extends Service {
             token = newToken();
             try {
                 FileOps.deviceOwnCache = getCacheDir().toPath();
-                StorageClean.useReceiptRoot(getFilesDir().toPath().resolve("clean-receipts"));
-                AppCatalog.receiptDir = getFilesDir().toPath().resolve("app-receipts");
                 ActivityLog.receiptRoot = getFilesDir().toPath().resolve("link-receipts");
                 CameraCatalog.receiptDir = getFilesDir().toPath().resolve("camera-receipts");
                 CameraCaptureHost.install(this);
-                CacheCleanHost.install(this);
-                MediaThumbnailHost.install(this);
-                AppCatalogHost.install(this);
                 FileOps files = FileOps.device();
                 files.setMediaNotice(new MediaScan(this));
                 StationBridge bridge = new StationBridge(this, files);

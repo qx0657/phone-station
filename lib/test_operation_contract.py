@@ -40,8 +40,6 @@ CODES = {
 }
 REQUIRED_IDS = {
     "clean-interrupt-two",
-    "clean-duplicate-packages",
-    "clean-old-receipt",
     "install-exit-zero",
     "install-exit-nonzero",
     "install-empty",
@@ -52,19 +50,8 @@ REQUIRED_IDS = {
     "rpc-error-unsupported",
     "move-trash-lost",
     "unknown-response-code",
-    "gallery-version-rejected",
     "audit-c-control-deadline",
     "malformed-reply",
-}
-OLD_RECEIPT_KEYS = {
-    "mode",
-    "shizuku",
-    "undoable",
-    "bytes",
-    "packages",
-    "impact",
-    "action",
-    "id",
 }
 AUDIT_B_REPLIES = {
     "install-exit-zero": '{"exitCode":0,"timedOut":false}',
@@ -170,28 +157,11 @@ class OperationContractFixtureTest(unittest.TestCase):
             self.assertNotIn(item["id"], by_id)
             by_id[item["id"]] = item
         self.assertEqual(set(by_id), REQUIRED_IDS)
-        receipt = json.loads(by_id["clean-old-receipt"]["replyText"])
-        self.assertEqual(set(receipt), OLD_RECEIPT_KEYS)
-        self.assertEqual(receipt["action"], "execute")
-        self.assertIs(receipt["undoable"], False)
-        self.assertIs(receipt["shizuku"], True)
-        self.assertEqual(receipt["mode"], "enhanced")
-        self.assertEqual(receipt["bytes"], 4)
-        self.assertEqual(receipt["id"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        self.assertEqual(receipt["packages"][0]["package"], "example.first")
         completed = {item_id for item_id, item in by_id.items() if item["expectedState"] == "completed"}
-        self.assertEqual(completed, {"clean-old-receipt", "install-exit-zero"})
+        self.assertEqual(completed, {"install-exit-zero"})
         for item_id, reply in AUDIT_B_REPLIES.items():
             self.assertEqual(by_id[item_id]["replyText"], reply)
             self.assertEqual(by_id[item_id]["tool"], "app_install")
-        self.assertEqual(
-            json.loads(by_id["clean-interrupt-two"]["inputText"])["packages"],
-            ["example.first", "example.second"],
-        )
-        self.assertEqual(
-            json.loads(by_id["clean-duplicate-packages"]["inputText"])["packages"],
-            ["example.first", "example.first"],
-        )
         self.assertIsNone(by_id["audit-c-control-deadline"]["replyText"])
         self.assertEqual(by_id["audit-c-control-deadline"]["expectedDispatches"], 0)
         self.assertEqual(by_id["tool-error-unsupported"]["expectedLayer"], "tool")
@@ -201,8 +171,6 @@ class OperationContractFixtureTest(unittest.TestCase):
         self.assertIsNone(by_id["unknown-response-code"]["expectedCode"])
         unknown = json.loads(json.loads(by_id["unknown-response-code"]["replyText"])["content"][0]["text"])
         self.assertNotIn(unknown["code"], CODES)
-        self.assertEqual(by_id["gallery-version-rejected"]["tool"], "media_albums")
-        self.assertIn("UNSUPPORTED_GALLERY_VERSION", by_id["gallery-version-rejected"]["replyText"])
         self.assertEqual(by_id["move-trash-lost"]["expectedState"], "uncertain")
         self.assertEqual(by_id["malformed-reply"]["replyText"], '{"exitCode":')
         with self.assertRaises(json.JSONDecodeError):

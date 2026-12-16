@@ -1,10 +1,8 @@
 package dev.phonestation;
 
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
-import java.util.Set;
 
-/** 安装、批次、图库和回收的信封判定。数字保留 JSON 原文，布尔不当成整数。 */
+/** 安装和回收站的信封判定。数字保留 JSON 原文，布尔不当成整数。 */
 final class OperationEnvelope {
     static final class Verdict {
         final String layer;
@@ -50,9 +48,6 @@ final class OperationEnvelope {
             return mcp(reply, bytes, dispatches);
         }
             verdict = payload(tool, reply, bytes, dispatches);
-        }
-        if (verdict.completed() && statusRead(tool, inputText)) {
-            return new Verdict(verdict.layer, verdict.state, verdict.code, verdict.rawCode, verdict.message, verdict.bytes, 0);
         }
         return verdict;
     }
@@ -110,9 +105,6 @@ final class OperationEnvelope {
 
     private static Verdict missing(String tool, String phase, String inputText, int dispatches) {
         if ("queued".equals(phase)) {
-            if (duplicatePackages(tool, inputText)) {
-                return fault("tool", "rejected", "invalid", null, "这次没有执行", 0, dispatches);
-            }
             return fault("local", "rejected", "timedOut", null, "这次没有执行", 0, dispatches);
         }
         if ("dispatched".equals(phase) && tool != null && tool.startsWith("trash_")) {
@@ -255,49 +247,8 @@ final class OperationEnvelope {
         return false;
     }
 
-    private static boolean duplicatePackages(String tool, String inputText) {
-        if (!"storage_clean".equals(tool) && !"storage_batch".equals(tool)) {
-            return false;
-        }
-        try {
-            Json input = Json.parse(inputText);
-            Json packages = input.get("packages");
-            if (packages == null || !packages.isArray()) {
-                return false;
-            }
-            Set<String> seen = new HashSet<>();
-            for (Json item : packages.array()) {
-                if (!item.isString() || !seen.add(item.string())) {
-                    return true;
-                }
-            }
-        } catch (RuntimeException error) {
-            return false;
-        }
-        return false;
-    }
-
-    private static boolean statusRead(String tool, String inputText) {
-        if (!"storage_clean".equals(tool) && !"storage_batch".equals(tool)) {
-            return false;
-        }
-        return statusAction(inputText);
-    }
-
-    private static boolean statusAction(String inputText) {
-        try {
-            Json input = Json.parse(inputText);
-            Json action = input.get("action");
-            return action != null && action.isString() && "status".equals(action.string());
-        } catch (RuntimeException error) {
-            return false;
-        }
-    }
-
     static boolean structured(String tool) {
-        return "app_install".equals(tool) || "storage_clean".equals(tool) || "storage_batch".equals(tool)
-                || "media_albums".equals(tool) || "media_items".equals(tool) || "media_thumbnail".equals(tool)
-                || "media_delete".equals(tool) || "trash_put".equals(tool) || "trash_list".equals(tool)
+        return "app_install".equals(tool) || "trash_put".equals(tool) || "trash_list".equals(tool)
                 || "trash_restore".equals(tool) || "trash_purge".equals(tool);
     }
 
@@ -307,12 +258,6 @@ final class OperationEnvelope {
         }
         switch (method) {
             case "install.run": return "app_install";
-            case "storage.clean": return "storage_clean";
-            case "storage.batch": return "storage_batch";
-            case "media.albums": return "media_albums";
-            case "media.items": return "media_items";
-            case "media.thumbnail": return "media_thumbnail";
-            case "media.delete": return "media_delete";
             case "trash.put": return "trash_put";
             case "trash.list": return "trash_list";
             case "trash.restore": return "trash_restore";
@@ -324,9 +269,6 @@ final class OperationEnvelope {
     private static String mapCode(String raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
-        }
-        if ("UNSUPPORTED_GALLERY_VERSION".equals(raw)) {
-            return "unsupported";
         }
         switch (raw) {
             case "invalid":

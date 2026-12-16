@@ -35,7 +35,7 @@
 
 目前只在荣耀 PGT-AN20 / Android 15 验证。操作前机型未知时，本地用只读 `scripts/status.sh`，远程用返回 model 的 `station_controls_status` 或对应入口；不为核实机型强行连接 adb。其他型号暂停依赖机型的设备操作，说明未验证差异；源码检查、本机构建和测试可以继续。
 
-普通文件使用 `station_file_*`；`Android/data`、`Android/obb` 和其他应用私有目录不在范围内，不能主动用 shell 绕过文件工具边界探索。`files_manage` 的 delete 与 `station_file_delete` 仍是永久删除。可恢复的删除用 `trash_put`，列出、恢复和彻底删除用 `trash_list`、`trash_restore`、`trash_purge`；彻底删除要 `confirm`。回收目录是共享存储根下的 `.phonestation-trash`。`storage_scan` 只读，不浏览 `Android/data` 内容。`storage_clean` 只清缓存；标准模式只清本应用，增强模式才经 Shizuku 清其他应用缓存，且不能撤销。`media_delete` 进回收站。`apps_list` 只读。普通应用卸载在标准模式只打开系统确认，增强模式才静默。系统应用不能整包卸载，有更新的才提供卸载更新。冻结非关键系统应用可以。关键包（android、系统界面、启动器、设置、电话、手机工位自己，以及没有它们手机会无法操作的包）直接拒绝。修改已有文件须使用本次 stat/读取取得的 targetVersion。电脑路径不能作为手机路径。
+普通文件使用 `station_file_*`；`Android/data`、`Android/obb` 和其他应用私有目录不在范围内，不能主动用 shell 绕过文件工具边界探索。`files_manage` 的 delete 与 `station_file_delete` 仍是永久删除。可恢复的删除用 `trash_put`，列出、恢复和彻底删除用 `trash_list`、`trash_restore`、`trash_purge`；彻底删除要 `confirm`。回收目录是共享存储根下的 `.phonestation-trash`。照片、应用和清理不在产品里，也没有 `storage_scan`、`storage_clean`、`storage_batch`、`media_*` 和 `apps_*`。安装任意 APK 用 `app_install`：文件页工具栏「安装 APK」、把本地 `.apk` 拖进文件页，或对手机里的 `.apk` 选「安装到手机」；脚本入口仍是 `scripts/install-apk.sh`。控制中心拖文件仍是普通传送。停应用或卸载不再做图形批量，需要时走已有终端或 shell。修改已有文件须使用本次 stat/读取取得的 targetVersion。电脑路径不能作为手机路径。
 
 没有明确操作要求时只调用读取类工具。打开文件、保持亮屏、提醒、写/交换剪贴板、通知正文接收及设置修改都须有对应要求。`station_notification_poll` 是正文接收与心跳，不是只读探测；应用白名单与系统通知使用权由用户手动选择，不替用户授权。`station_clipboard_exchange` 可能写入手机，不当只读探测，也不自动重放。
 

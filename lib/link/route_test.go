@@ -10,9 +10,6 @@ import (
 )
 
 func TestBulkRouteKeepsShellOnAdb(t *testing.T) {
-	if BulkRoute("media.thumbnail", true, true) != "direct" || BulkRoute("media.items", true, true) != "direct" {
-		t.Fatal("thumbnail page")
-	}
 	if BulkRoute("file.list", true, true) != "direct" || BulkRoute("file.list", true, false) != "" {
 		t.Fatal("directory")
 	}
@@ -28,7 +25,7 @@ func TestBulkRouteKeepsShellOnAdb(t *testing.T) {
 	if BulkRoute("file.stat", true, true) != "" || BulkRoute("meta.ping", true, true) != "" {
 		t.Fatal("control")
 	}
-	if BulkRoute("media.thumbnail", true, false) != "" || BulkRoute("shell.exec", false, true) != "" {
+	if BulkRoute("file.readbytes", true, false) != "" || BulkRoute("shell.exec", false, true) != "" {
 		t.Fatal("missing session")
 	}
 }

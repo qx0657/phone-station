@@ -6,15 +6,13 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 旧列、坏行、空文件、同一时间、超大记录、缺失目录、未知状态、相机和清理部分完成。 */
+/** 旧列、坏行、空文件、同一时间、超大记录、缺失目录、未知状态和相机回执。 */
 final class ReceiptReaderTest {
     public static void main(String[] args) throws Exception {
         formats();
         Path root = Files.createTempDirectory("receipt-reader");
         Path camera = root.resolve("camera");
-        Path clean = root.resolve("clean");
         Files.createDirectories(camera);
-        Files.createDirectories(clean);
         try {
             String mac = "0123456789abcdef0123456789abcdef";
             String older = "a".repeat(32);
@@ -23,7 +21,6 @@ final class ReceiptReaderTest {
             String transfer = "d".repeat(32);
             String batchNoise = "e".repeat(32);
             String clip = "f".repeat(32);
-            String batch = "9".repeat(32);
             long same = 5_000L;
             write(root, mac, older, "media.delete", "complete", 11, "-", same);
             write(root, mac, newer, "apps.open", "complete", 11, "-", same);
@@ -41,17 +38,11 @@ final class ReceiptReaderTest {
             Files.writeString(saved, "{\"id\":\"cam-saved\",\"state\":\"saved\",\"saved\":true}");
             Files.setLastModifiedTime(requested, FileTime.fromMillis(6_000L));
             Files.setLastModifiedTime(saved, FileTime.fromMillis(5_500L));
-            Files.writeString(clean.resolve("noise-preview.json"),
-                    "{\"schema\":2,\"request\":{\"action\":\"preview\",\"batchId\":\"" + batch + "\"},\"receipt\":{\"state\":\"complete\",\"batchId\":\"" + batch + "\",\"updatedAtMs\":99}}");
-            Files.writeString(clean.resolve("noise-status.json"),
-                    "{\"schema\":2,\"request\":{\"action\":\"status\",\"batchId\":\"" + batch + "\"},\"receipt\":{\"state\":\"complete\",\"batchId\":\"" + batch + "\",\"updatedAtMs\":98}}");
-            Files.writeString(clean.resolve(batch + ".json"),
-                    "{\"schema\":2,\"request\":{\"action\":\"execute\",\"batchId\":\"" + batch + "\"},\"receipt\":{\"state\":\"partial\",\"batchId\":\"" + batch + "\",\"updatedAtMs\":10}}");
             Path kept = root.resolve(mac + "." + transfer + ".rec");
             byte[] before = Files.readAllBytes(kept);
             FileTime stamp = Files.getLastModifiedTime(kept);
             AtomicInteger runs = new AtomicInteger();
-            ActivityPages pages = new ActivityPages(root, camera, clean, runs::incrementAndGet);
+            ActivityPages pages = new ActivityPages(root, camera, runs::incrementAndGet);
             ActivityProjection.Page page = pages.list();
             expect(page.available(), "directory can be read");
             expect(runs.get() == 0, "list does not execute");
@@ -62,14 +53,11 @@ final class ReceiptReaderTest {
                 String shown = row.id() + row.source() + row.action() + row.outcome() + row.businessId();
                 expect(!shown.contains("c2VjcmV0") && !shown.contains("secret"), "metadata only");
             }
-            expect(ids.equals(java.util.List.of(transfer, "cam-requested", "cam-saved", older, newer, unknown, clip, batch)),
+            expect(ids.equals(java.util.List.of(transfer, "cam-requested", "cam-saved", older, newer, unknown, clip)),
                     "time then id, noise dropped: " + ids);
             ActivityProjection.Row pulled = row(page, transfer);
             expect("传输".equals(pulled.action()) && pulled.outcome() == ActivityProjection.Outcome.UNKNOWN, "transfer is not success");
             expect(pulled.businessId().isEmpty(), "transfer has no business id");
-            ActivityProjection.Row partial = row(page, batch);
-            expect("storage.batch".equals(partial.action()) && batch.equals(partial.businessId())
-                    && partial.outcome() == ActivityProjection.Outcome.PARTIAL, "clean joins by batchId");
             expect(row(page, "cam-requested").outcome() == ActivityProjection.Outcome.REQUESTED, "camera requested");
             expect(row(page, "cam-saved").outcome() == ActivityProjection.Outcome.COMPLETE, "camera saved");
             expect(row(page, unknown).outcome() == ActivityProjection.Outcome.UNKNOWN, "unknown state stays");
@@ -80,7 +68,7 @@ final class ReceiptReaderTest {
             expect(pages.detail(older).rows().size() == 1 && older.equals(pages.detail(older).rows().get(0).id()), "explicit id");
             expect(java.util.Arrays.equals(before, Files.readAllBytes(kept)), "bytes stay");
             expect(stamp.equals(Files.getLastModifiedTime(kept)), "mtime stays");
-            ActivityProjection.Page gone = new ActivityPages(root.resolve("missing"), null, null, runs::incrementAndGet).list();
+            ActivityProjection.Page gone = new ActivityPages(root.resolve("missing"), null, runs::incrementAndGet).list();
             expect(!gone.available() && gone.rows().isEmpty(), "missing directory");
             expect(runs.get() == 0, "unread directory does not execute");
             System.out.println("ReceiptReaderTest ok");

@@ -11,7 +11,7 @@ import (
 var errPeer = errors.New("peer")
 
 // BulkRoute chooses the pipe for one call when adb and LAN direct may both be up.
-// Shell and install stay on adb. Directory lists, thumbnails, and file-byte calls
+// Shell and install stay on adb. Directory lists and file-byte calls
 // prefer the direct session. An empty result leaves the call on the gateway's existing mode.
 func BulkRoute(method string, localOnline, directOnline bool) string {
 	switch method {
@@ -19,7 +19,7 @@ func BulkRoute(method string, localOnline, directOnline bool) string {
 		if localOnline {
 			return "adb"
 		}
-	case "file.list", "media.thumbnail", "media.items", "file.readbytes", "file.bytes":
+	case "file.list", "file.readbytes", "file.bytes":
 		if directOnline {
 			return "direct"
 		}

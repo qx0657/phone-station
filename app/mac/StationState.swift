@@ -5,9 +5,6 @@ enum StationPage: Equatable, Hashable {
     case overview
     case screen
     case files
-    case photos
-    case apps
-    case cleanup
     case relay
     case peripherals
     case ai
@@ -28,9 +25,6 @@ enum StationPage: Equatable, Hashable {
         case .overview: return "概览"
         case .screen: return "屏幕"
         case .files: return "文件"
-        case .photos: return "照片"
-        case .apps: return "应用"
-        case .cleanup: return "清理"
         case .relay: return "接力"
         case .peripherals: return "外设"
         case .ai: return "AI 接入"
@@ -54,9 +48,6 @@ enum StationPage: Equatable, Hashable {
         case .overview: return "square.grid.2x2"
         case .screen: return "display"
         case .files: return "folder"
-        case .photos: return "photo"
-        case .apps: return "square.stack.3d.up"
-        case .cleanup: return "sparkles"
         case .relay: return "arrow.left.arrow.right"
         case .peripherals: return "cable.connector"
         case .ai: return "point.3.connected.trianglepath.dotted"

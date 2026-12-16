@@ -757,7 +757,7 @@ final class LinkReceiptTest {
             Files.writeString(file, line);
             var stamp = Files.getLastModifiedTime(file);
             byte[] bytes = Files.readAllBytes(file);
-            ActivityProjection.Page page = new ActivityPages(dir, null, null, () -> {
+            ActivityProjection.Page page = new ActivityPages(dir, null, () -> {
                 throw new AssertionError("executed");
             }).detail(op);
             if (page.rows().size() != 1 || page.rows().get(0).outcome() != ActivityProjection.Outcome.UNKNOWN

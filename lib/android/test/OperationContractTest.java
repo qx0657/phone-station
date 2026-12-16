@@ -10,11 +10,11 @@ import java.util.Set;
 /** 三端共用同一份操作夹具。预期来自文件，不在这里再抄一份真值表。 */
 final class OperationContractTest {
     private static final String[] REQUIRED = {
-            "clean-interrupt-two", "clean-duplicate-packages", "clean-old-receipt",
+            "clean-interrupt-two",
             "install-exit-zero", "install-exit-nonzero", "install-empty", "install-null-timeout",
             "install-zero-timeout", "install-bool-exit", "tool-error-unsupported",
             "rpc-error-unsupported", "move-trash-lost", "unknown-response-code",
-            "gallery-version-rejected", "audit-c-control-deadline", "malformed-reply"
+            "audit-c-control-deadline", "malformed-reply"
     };
     private static final String[] KEYS = {
             "id", "tool", "inputText", "replyText", "phase", "expectedLayer",
@@ -51,7 +51,7 @@ final class OperationContractTest {
             }
         }
         expect(seen.equals(set(REQUIRED)), "id set");
-        OperationEnvelope.Verdict plain = OperationEnvelope.classify("storage_clean", "replied", "{}",
+        OperationEnvelope.Verdict plain = OperationEnvelope.classify("files_stat", "replied", "{}",
                 "{\"content\":[{\"type\":\"text\",\"text\":\"没有这个文件\"}],\"isError\":true}");
         expect("tool".equals(plain.layer) && "rejected".equals(plain.state) && plain.code == null, "plain layer");
         expect("没有这个文件".equals(plain.message) && !plain.completed(), "plain text");
@@ -60,8 +60,8 @@ final class OperationContractTest {
         expect("badReply".equals(missingText.code) && !missingText.completed(), "no text");
         OperationEnvelope.Verdict broken = OperationEnvelope.classify("app_install", "replied", "{}", "{");
         expect("badReply".equals(broken.code) && !broken.completed(), "bad json");
-        OperationEnvelope.Verdict albums = OperationEnvelope.classify("media_albums", "replied", "{}", "{\"albums\":[]}");
-        expect(albums.completed() && albums.code == null, "empty album list");
+        OperationEnvelope.Verdict items = OperationEnvelope.classify("trash_list", "replied", "{}", "{\"items\":[]}");
+        expect(items.completed() && items.code == null, "empty trash list");
         OperationEnvelope.Verdict ping = OperationEnvelope.classify("meta.ping", "replied", "{}", "{}");
         expect(ping.completed() && ping.code == null, "legal ping");
         OperationEnvelope.Verdict decimal = OperationEnvelope.classify("app_install", "replied", "{}", "{\"exitCode\":0.0,\"timedOut\":false}");

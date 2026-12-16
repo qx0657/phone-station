@@ -89,27 +89,9 @@ class BuildInventoryTest(unittest.TestCase):
             query_after_close(unknown, {**CLOSED_WRITES, "writesEnabled": True}, copy)
 
     def test_documented_switches_match_source(self):
-        clean = (ROOT / "app/mac/CleanSession.swift").read_text()
         install = (ROOT / "app/mac/InstallCoordinator.swift").read_text()
-        storage = (ROOT / "lib/android/src/dev/phonestation/StorageClean.java").read_text()
-        self.assertIn("let batch = enabled ?? true", clean)
-        self.assertIn("batchEnabled = batch", clean)
-        self.assertNotIn("cleanBatchEnabled", clean)
         self.assertIn("self.enabled = enabled ?? true", install)
         self.assertNotIn("managedInstallEnabled", install)
-        self.assertIn("static volatile boolean writesEnabled = true;", storage)
-        self.assertIn(
-            "PRODUCTION_MODE = GalleryContract.Mode.SHARED",
-            (ROOT / "lib/android/src/dev/phonestation/GalleryWire.java").read_text(),
-        )
-        self.assertIn(
-            "toolMode = GalleryContract.Mode.SHARED",
-            (ROOT / "lib/android/src/dev/phonestation/MediaLibrary.java").read_text(),
-        )
-        self.assertIn(
-            "preference: GalleryPreference = .preferV2",
-            (ROOT / "app/mac/PhotoLibrary.swift").read_text(),
-        )
         gateway = "\n".join(path.read_text() for path in (ROOT / "lib/remote-gateway").glob("*.go"))
         self.assertNotIn("fileBackedDownloadEnabled", gateway)
         notes = (ROOT / "docs/releases.md").read_text()

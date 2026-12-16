@@ -47,7 +47,7 @@ struct SettingsView: View {
             MorePage(station: station)
         case .about:
             AboutPage(station: station)
-        case .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover, .editCommand:
+        case .overview, .screen, .files, .relay, .peripherals, .ai, .commands, .activity, .discover, .editCommand:
             EmptyView()
         }
     }

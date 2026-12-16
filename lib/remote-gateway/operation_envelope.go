@@ -53,9 +53,6 @@ func classifyOperation(tool, phase, inputText, replyText string, replyMissing bo
 	}
 		verdict = payloadVerdict(tool, value, rawBytes, dispatches)
 	}
-	if verdict.Completed() && statusRead(tool, inputText) {
-		verdict.Dispatches = 0
-	}
 	return verdict
 }
 
@@ -89,9 +86,6 @@ func badReplyEnvelope() []byte {
 
 func missingOperation(tool, phase, inputText string, dispatches int) OperationVerdict {
 	if phase == "queued" {
-		if duplicatePackages(tool, inputText) {
-			return faultVerdict("tool", "rejected", "invalid", "", "这次没有执行", 0, dispatches)
-		}
 		return faultVerdict("local", "rejected", "timedOut", "", "这次没有执行", 0, dispatches)
 	}
 	if phase == "dispatched" && strings.HasPrefix(tool, "trash_") {
@@ -283,56 +277,9 @@ func hasList(object map[string]any) bool {
 	return false
 }
 
-func duplicatePackages(tool, inputText string) bool {
-	if tool != "storage_clean" && tool != "storage_batch" {
-		return false
-	}
-	value, ok := decodeStrict(inputText)
-	if !ok {
-		return false
-	}
-	object, ok := value.(map[string]any)
-	if !ok {
-		return false
-	}
-	rows, ok := object["packages"].([]any)
-	if !ok {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, row := range rows {
-		name, ok := row.(string)
-		if !ok || seen[name] {
-			return true
-		}
-		seen[name] = true
-	}
-	return false
-}
-
-func statusRead(tool, inputText string) bool {
-	if tool != "storage_clean" && tool != "storage_batch" {
-		return false
-	}
-	return statusAction(inputText)
-}
-
-func statusAction(inputText string) bool {
-	value, ok := decodeStrict(inputText)
-	if !ok {
-		return false
-	}
-	object, ok := value.(map[string]any)
-	if !ok {
-		return false
-	}
-	action, _ := object["action"].(string)
-	return action == "status"
-}
-
 func structuredTool(tool string) bool {
 	switch tool {
-	case "app_install", "storage_clean", "storage_batch", "media_albums", "media_items", "media_thumbnail", "media_delete", "trash_put", "trash_list", "trash_restore", "trash_purge":
+	case "app_install", "trash_put", "trash_list", "trash_restore", "trash_purge":
 		return true
 	default:
 		return false
@@ -343,18 +290,6 @@ func toolName(method string) string {
 	switch method {
 	case "install.run":
 		return "app_install"
-	case "storage.clean":
-		return "storage_clean"
-	case "storage.batch":
-		return "storage_batch"
-	case "media.albums":
-		return "media_albums"
-	case "media.items":
-		return "media_items"
-	case "media.thumbnail":
-		return "media_thumbnail"
-	case "media.delete":
-		return "media_delete"
 	case "trash.put":
 		return "trash_put"
 	case "trash.list":
@@ -371,9 +306,6 @@ func toolName(method string) string {
 func mapOperationCode(raw string) (string, bool) {
 	if raw == "" {
 		return "", false
-	}
-	if raw == "UNSUPPORTED_GALLERY_VERSION" {
-		return "unsupported", true
 	}
 	switch raw {
 	case "invalid", "unsupported", "targetChanged", "denied", "busy", "timedOut", "badReply", "conflict", "notFound", "expired", "unavailable", "incomplete", "diskFull", "cancelled", "partial", "unknown":
