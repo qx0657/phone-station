@@ -17,6 +17,7 @@ enum GalleryReadStateTest {
         lateCancelAndReopen()
         emptyAndLegacy()
         cursorsAndVersion()
+        expandedFillWithoutScroll()
         print("GalleryReadStateTest ok")
     }
 
@@ -409,6 +410,38 @@ enum GalleryReadStateTest {
         same(albumOf(firstMore), "DCIM/Camera")
         same(both.state.pending.map(Self.demandAlbum), ["DCIM/Camera", "Vendor/Camera"])
         precondition(both.state.phase == .paging)
+    }
+
+    static func expandedFillWithoutScroll() {
+        let machine = Machine()
+        let opened = machine.begin(.preferV2, fresh: false)
+        _ = machine.summary(opened, library(version: .v2(snapshot: snap)))
+        let order = ["DCIM/Camera", "Vendor/Camera", "Pictures/Screenshots", "Tencent/MicroMsg"]
+        let nextA = GalleryPosition.cursor(snapshot: snap, value: cursor, expectedStart: 1)
+        for id in order {
+            guard let ticket = machine.state.active else { fail("no active request before \(id)") }
+            let next: GalleryPosition? = id == "DCIM/Camera" ? nextA : nil
+            let name = id == "Vendor/Camera" ? "b.jpg" : "a.jpg"
+            _ = machine.apply(.page(ticket, page(ticket, rows: [row(id, name)], next: next)))
+        }
+        same(machine.state.phase, .ready)
+        precondition(!machine.state.scrolled)
+        same(machine.state.later.map(\.group), ["other:其他"])
+        same(machine.apply(.loadMore("camera")), [], "a folded group does not page")
+        same(machine.apply(.loadNextGroup), [], "the next group still waits for a scroll")
+        let filled = onlySend(machine.apply(.fill("camera")))
+        same(albumOf(filled), "DCIM/Camera")
+        same(positionOf(filled), nextA)
+        precondition(!machine.state.scrolled, "opening one group does not scroll the list")
+        same(machine.state.later.map(\.group), ["other:其他"], "filling camera leaves the later group")
+        same(machine.apply(.fill("camera")), [], "the open page waits for its reply")
+        _ = machine.apply(.page(filled, page(filled, rows: [row("DCIM/Camera", "c.jpg")], next: nil)))
+        same(machine.apply(.fill("camera")), [], "a finished group does not ask again")
+        let revealed = onlySend(machine.apply(.reveal))
+        same(albumOf(revealed), "Download/Album")
+        precondition(!machine.state.scrolled, "the next folded group does not mark a scroll")
+        same(machine.apply(.reveal), [], "the next group waits until this page returns")
+        same(machine.apply(.fill("missing")), [])
     }
 
     /// Stops with `album` in flight. The first camera page stays in flight unless `continueCamera` asks for its second page.

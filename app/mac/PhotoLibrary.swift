@@ -275,6 +275,39 @@ final class PhotoLibraryModel: ObservableObject {
         await perform(read.apply(.loadMore(groupID), newID: newID))
     }
 
+    /// Legacy phones share one continuation. Newer reads page each group on its own.
+    var readsOneList: Bool { read.aggregateLegacy }
+
+    func groupContinues(_ groupID: String) -> Bool {
+        if read.aggregateLegacy { return hasLaterGroups }
+        return groups.first { $0.id == groupID }?.hasMore == true
+    }
+
+    /// One more page of the expanded group. A collapsed group does not call this.
+    func requestFill(_ groupID: String, station: Station, route: WorkstationReadRoute) {
+        guard route.available, failure.isEmpty, !driving, read.active == nil else { return }
+        remember(station, route)
+        let target = read.aggregateLegacy ? "__legacy_all__" : groupID
+        let effects = read.apply(.fill(target), newID: newID)
+        guard !effects.isEmpty else { return }
+        updateChrome()
+        Task { @MainActor in
+            await self.perform(effects)
+        }
+    }
+
+    /// The next group's first page, when the folded list still has room. This does not mark the page as scrolled.
+    func requestReveal(station: Station, route: WorkstationReadRoute) {
+        guard route.available, failure.isEmpty, !driving, read.active == nil, !read.aggregateLegacy else { return }
+        remember(station, route)
+        let effects = read.apply(.reveal, newID: newID)
+        guard !effects.isEmpty else { return }
+        updateChrome()
+        Task { @MainActor in
+            await self.perform(effects)
+        }
+    }
+
     func performFailure(station: Station, route: WorkstationReadRoute) async {
         guard route.available else { return }
         remember(station, route)
@@ -697,6 +730,8 @@ struct PhotosPage: View {
         let tiles: [PhotoTile]
         let versions: [String: String]
     }
+    @StationViewState private var expandedGroup: String?
+    @StationViewState private var tailVisible = false
     @StationViewState private var inspection: InspectionContext?
     @StationViewState private var analysis: PhotoReviewResult?
     @StationViewState private var scanID: UUID?
@@ -723,9 +758,18 @@ struct PhotosPage: View {
             if items.isEmpty { return nil }
             var copy = group
             copy.items = items
-            if !query.isEmpty { copy.count = items.count }
             return copy
         }
+    }
+
+    private var fillKey: String {
+        let id = expandedGroup ?? ""
+        let count = model.groups.first { $0.id == id }?.items.count ?? 0
+        return "\(id)|\(count)|\(model.groupContinues(id))|\(model.failure)|\(model.loading)|\(model.loadingMore)|\(model.refreshing)"
+    }
+
+    private var laterKey: String {
+        "\(model.groups.count)|\(model.hasLaterGroups)|\(model.failure)|\(model.loading)|\(model.loadingMore)|\(tailVisible)"
     }
     private var candidates: [PhotoTile] { Array(model.items.lazy.filter { $0.kind != "video" }.prefix(120)) }
 
@@ -770,37 +814,43 @@ struct PhotosPage: View {
                 LibraryMessage(symbol: "photo.on.rectangle", title: PhotoRead.emptyTitle(searching: !query.isEmpty),
                                actionTitle: query.isEmpty ? nil : "清除搜索") { query = "" }.librarySurface()
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(visibleGroups) { group in
-                            VStack(alignment: .leading, spacing: 9) {
-                                groupHeader(group)
-                                tiles(group.items, context: group.items, groupTitle: title(of: group))
-                                if group.hasMore {
-                                    Color.clear.frame(height: 24)
-                                        .onAppear { loadMore(group.id) }
-                                        .task(id: model.userScrolled) {
-                                            guard model.userScrolled else { return }
-                                            await model.loadPage(group.id, station: station, route: route)
-                                        }
+                GeometryReader { proxy in
+                    let columns = PhotoFold.columns(width: Double(proxy.size.width))
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            ForEach(visibleGroups) { group in
+                                let expanded = expandedGroup == group.id
+                                let shown = shownItems(group, columns: columns, expanded: expanded)
+                                VStack(alignment: .leading, spacing: 9) {
+                                    groupHeader(group, columns: columns, expanded: expanded)
+                                    tiles(shown, context: shown, groupTitle: title(of: group))
                                 }
                             }
+                            if query.isEmpty && model.hasLaterGroups {
+                                Color.clear.frame(height: 1)
+                                    .onAppear {
+                                        tailVisible = true
+                                        revealLater()
+                                    }
+                                    .onDisappear { tailVisible = false }
+                            }
                         }
-                        if query.isEmpty && model.hasLaterGroups {
-                            Color.clear.frame(height: 1)
-                                .onAppear { Task { await model.loadNextGroup(station: station, route: route) } }
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: PhotoScrollOffset.self, value: proxy.frame(in: .named("photo-groups")).minY)
+                            }
                         }
+                        .padding(.bottom, 6)
                     }
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: PhotoScrollOffset.self, value: proxy.frame(in: .named("photo-groups")).minY)
-                        }
+                    .coordinateSpace(name: "photo-groups")
+                    .onPreferenceChange(PhotoScrollOffset.self) { minY in
+                        if minY < -24 { model.noteScrolled(station: station, route: route) }
                     }
-                    .padding(.bottom, 6)
                 }
-                .coordinateSpace(name: "photo-groups")
-                .onPreferenceChange(PhotoScrollOffset.self) { minY in
-                    if minY < -24 { model.noteScrolled(station: station, route: route) }
+                .task(id: fillKey) { fillExpanded() }
+                .task(id: laterKey) {
+                    guard tailVisible else { return }
+                    revealLater()
                 }
             }
             if model.partial { Text(StationL10n.text("手机仅返回了部分图库。")).font(.caption).foregroundStyle(.secondary) }
@@ -903,15 +953,48 @@ struct PhotosPage: View {
         }
         .disabled(removal != nil)
     }
-    private func groupHeader(_ group: PhotoGroup) -> some View {
-        HStack(spacing: 7) {
+    private func groupHeader(_ group: PhotoGroup, columns: Int, expanded: Bool) -> some View {
+        let continues = model.groupContinues(group.id)
+        let canToggle = expanded || PhotoFold.canExpand(loaded: group.items.count, total: group.count, hasMore: continues, columns: columns)
+        return HStack(spacing: 7) {
             Text(title(of: group))
                 .font(.system(size: 14, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(String(group.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .accessibilityLabel(StationL10n.format("{0} 项", String(group.count)))
+            if canToggle {
+                Button(StationL10n.text(expanded ? "收起" : "展开")) {
+                    expandedGroup = PhotoFold.toggle(expandedGroup, group.id)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(StationL10n.text(expanded ? "收起" : "展开") + " " + title(of: group))
+            }
             Rectangle().fill(.primary.opacity(0.08)).frame(height: 1).padding(.leading, 3)
         }
         .padding(.horizontal, 7).padding(.top, 8).padding(.bottom, 3)
+    }
+
+    private func shownItems(_ group: PhotoGroup, columns: Int, expanded: Bool) -> [PhotoTile] {
+        let count = PhotoFold.visibleCount(loaded: group.items.count, expanded: expanded, columns: columns)
+        return Array(group.items.prefix(count))
+    }
+
+    private func fillExpanded() {
+        guard let id = expandedGroup, model.failure.isEmpty, !model.loading, !model.loadingMore, !model.refreshing else { return }
+        guard model.groupContinues(id) else { return }
+        model.requestFill(id, station: station, route: route)
+    }
+
+    private func revealLater() {
+        guard query.isEmpty, model.failure.isEmpty, !model.loading, !model.loadingMore else { return }
+        if model.readsOneList {
+            guard model.userScrolled else { return }
+            Task { await model.loadNextGroup(station: station, route: route) }
+            return
+        }
+        model.requestReveal(station: station, route: route)
     }
 
     private func title(of group: PhotoGroup) -> String {
@@ -921,11 +1004,6 @@ struct PhotosPage: View {
         default:
             return group.title
         }
-    }
-
-    private func loadMore(_ groupID: String) {
-        guard model.userScrolled else { return }
-        Task { await model.loadPage(groupID, station: station, route: route) }
     }
 
     private func accessibilityName(_ tile: PhotoTile) -> String {

@@ -78,6 +78,10 @@ enum GalleryEvent: Equatable {
     case scroll
     case loadNextGroup
     case loadMore(String)
+    /// The next group’s first page, without treating the list as scrolled.
+    case reveal
+    /// Further pages of one group, without treating the list as scrolled.
+    case fill(String)
     case retry
     case resume
     case expire
@@ -113,6 +117,10 @@ extension GalleryReadState: GalleryReducing {
             return loadNextGroup(newID)
         case .loadMore(let group):
             return loadMore(group, newID)
+        case .reveal:
+            return reveal(newID)
+        case .fill(let group):
+            return fill(group, newID)
         case .retry:
             return retry(newID)
         case .resume:
@@ -231,7 +239,25 @@ extension GalleryReadState: GalleryReducing {
     }
 
     private mutating func loadMore(_ group: String, _ newID: () -> UUID) -> [GalleryEffect] {
-        guard scrolled, phase != .stale, active == nil, failure == nil, pending.isEmpty,
+        return pageGroup(group, requireScroll: true, newID)
+    }
+
+    /// The folded list can bring in the next group while its tail is on screen. That does not open every later page.
+    private mutating func reveal(_ newID: () -> UUID) -> [GalleryEffect] {
+        guard phase != .stale, active == nil, failure == nil, pending.isEmpty, !later.isEmpty else { return [] }
+        let plan = later.removeFirst()
+        pending = plan.albums.filter { $0.count > 0 }.map { .first($0.id) }
+        guard !pending.isEmpty else { return [] }
+        return sendHead(newID)
+    }
+
+    /// An expanded group keeps paging until its own albums are finished.
+    private mutating func fill(_ group: String, _ newID: () -> UUID) -> [GalleryEffect] {
+        return pageGroup(group, requireScroll: false, newID)
+    }
+
+    private mutating func pageGroup(_ group: String, requireScroll: Bool, _ newID: () -> UUID) -> [GalleryEffect] {
+        guard (!requireScroll || scrolled), phase != .stale, active == nil, failure == nil, pending.isEmpty,
               let plan = plans.first(where: { $0.group == group }) else { return [] }
         let additions = plan.albums.compactMap { album -> GalleryDemand? in
             guard let row = progress[album.id], row.group == group, row.firstPageAccepted, row.next != nil else { return nil }
