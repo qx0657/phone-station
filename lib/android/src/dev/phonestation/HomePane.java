@@ -6,13 +6,10 @@ import android.content.res.Configuration;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -23,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 首页。连接区是一张卡，常用三行仍是无框列表。 */
+/** 首页。连接区直接放在页面上，常用三行仍是无框列表。 */
 final class HomePane {
     private final Activity activity;
     private final StationChrome ui;
@@ -148,44 +145,13 @@ final class HomePane {
     }
 
     private void paintConnection(RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
-        LinearLayout card = connectionCard();
-        paintHero(card, model);
-        paintActions(card, model, bundle);
-        root.addView(card, cardParams());
-    }
-
-    private LinearLayout connectionCard() {
-        LinearLayout card = new LinearLayout(activity);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(ui.dp(HomeHeroLayout.CARD_RADIUS_DP));
-        fill.setColor(activity.getColor(R.color.card));
-        card.setBackground(fill);
-        card.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        card.setClipToOutline(true);
-        if (!ui.night) {
-            float density = activity.getResources().getDisplayMetrics().density;
-            card.setElevation(ui.dp(1) + density * 0.5f);
-        }
-        int pad = ui.dp(HomeHeroLayout.CARD_PAD_DP);
-        card.setPadding(pad, pad, pad, pad);
-        return card;
-    }
-
-    private LinearLayout.LayoutParams cardParams() {
-        LinearLayout.LayoutParams params = matchWrap();
-        ViewGroup.LayoutParams raw = root.getLayoutParams();
-        if (raw instanceof ViewGroup.MarginLayoutParams) {
-            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) raw;
-            params.setMarginStart(-margins.getMarginStart());
-            params.setMarginEnd(-margins.getMarginEnd());
-        }
-        return params;
+        paintHero(root, model);
+        paintActions(root, model, bundle);
     }
 
     private void paintHero(LinearLayout parent, RedesignContract.HomeViewModel model) {
         RedesignContract.HeroModel hero = model.hero();
-        int contentDp = HomeHeroLayout.cardContentWidthDp(viewport().widthDp());
+        int contentDp = HomeHeroLayout.contentWidthDp(viewport().widthDp());
         String titleText = HomeHeroLayout.glueLastWord(StationText.translate(hero.title()));
         int title24 = titleWidthDp(titleText, HomeHeroLayout.TITLE_SP);
         int title22 = titleWidthDp(titleText, HomeHeroLayout.TITLE_COMPACT_SP);
@@ -367,7 +333,7 @@ final class HomePane {
         float text = primary.getPaint().measureText(primary.getText().toString());
         int extras = ui.dp(18 + 8 + 28);
         int gap = twoButtons ? ui.dp(11) : 0;
-        int content = ui.dp(HomeHeroLayout.cardContentWidthDp(viewport().widthDp()));
+        int content = ui.dp(HomeHeroLayout.contentWidthDp(viewport().widthDp()));
         int primaryWidth = twoButtons ? Math.round((content - gap) * 1.75f / 2.75f) : content;
         if (text + extras > primaryWidth) {
             return Math.max(oneLine, line * 2 + ui.dp(16));

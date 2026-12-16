@@ -1,13 +1,10 @@
 package dev.phonestation;
 
 /**
- * 首页连接卡的三层排法。设备图只说明电脑和手机，连接状态由标题承担。
+ * 首页连接区的三层排法。设备图只说明电脑和手机，连接状态由标题承担。
  * 空间够时图和标题同一行；先把图缩到窄宽，再不够才把图放到标题上面。
  */
 final class HomeHeroLayout {
-    static final int PAGE_SIDE_DP = 18;
-    static final int CARD_RADIUS_DP = 20;
-    static final int CARD_PAD_DP = 16;
     static final int LAYER_GAP_DP = 12;
     static final int ART_WIDTH_DP = 96;
     static final int ART_HEIGHT_DP = 72;
@@ -52,14 +49,11 @@ final class HomeHeroLayout {
         return font > 1.3f || screenWidthDp < STACK_BELOW_DP;
     }
 
-    /** 卡片内容宽。页面侧边距沿用 18dp，宽屏仍按现有页面居中。 */
-    static int cardContentWidthDp(int screenWidthDp) {
+    /** 连接区内容宽。左右与常用同一套页面边距。 */
+    static int contentWidthDp(int screenWidthDp) {
         int width = Math.max(1, screenWidthDp);
-        int side = PAGE_SIDE_DP;
-        if (width > 600) {
-            side = Math.max(side, (width - 600) / 2);
-        }
-        return Math.max(1, width - 2 * side - 2 * CARD_PAD_DP);
+        int side = new RedesignContract.Viewport(width, 1f).horizontalMarginDp();
+        return Math.max(1, width - 2 * side);
     }
 
     /** 最后一个词和它前面的词保持在同一行，避免「Mac」这类词单独折行。 */

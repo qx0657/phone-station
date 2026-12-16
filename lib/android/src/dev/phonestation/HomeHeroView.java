@@ -6,7 +6,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
-/** 首页连接卡上的扁平电脑和手机。不贴状态勾，整块不单独读屏。 */
+/** 首页连接区的扁平电脑和手机。不贴状态勾，整块不单独读屏。 */
 final class HomeHeroView extends FrameLayout {
     private final ImageView art;
 

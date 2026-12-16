@@ -3,9 +3,10 @@ package dev.phonestation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** 首页连接卡不用旧宽图，标题不把最后一个词单独折行，线路在卡内居中，空间够时设备与标题同一行。不连接手机。 */
+/** 首页连接区没有卡片底、圆角和阴影，不用旧宽图，标题不把最后一个词单独折行，两条线路居中。不连接手机。 */
 final class HomeHeroLayoutTest {
     public static void main(String[] args) throws Exception {
+        noCard();
         noLegacyArt();
         glue();
         deviceBesideTitleWhenRoom();
@@ -13,8 +14,24 @@ final class HomeHeroLayoutTest {
         stacksWhenStillTight();
         titleStaysWithArrow();
         routesStayCentered();
-        cardMetrics();
+        pageMetrics();
         System.out.println("home hero layout ok");
+    }
+
+    private static void noCard() throws Exception {
+        String pane = source("lib/android/src/dev/phonestation/HomePane.java");
+        String layout = source("lib/android/src/dev/phonestation/HomeHeroLayout.java");
+        check(pane.contains("paintHero(root, model)"), "hero on the page");
+        check(pane.contains("paintActions(root, model, bundle)"), "actions on the page");
+        check(!pane.contains("connectionCard"), "card wrapper");
+        check(!pane.contains("cardParams"), "card margins");
+        check(!pane.contains("setBackground"), "card fill");
+        check(!pane.contains("setCornerRadius"), "card radius");
+        check(!pane.contains("setElevation"), "card shadow");
+        check(!pane.contains("R.color.card"), "card color");
+        check(!pane.contains("setMarginStart(-"), "margin cancel");
+        check(!layout.contains("CARD_RADIUS"), "radius constant");
+        check(!layout.contains("CARD_PAD"), "padding constant");
     }
 
     private static void noLegacyArt() throws Exception {
@@ -56,7 +73,7 @@ final class HomeHeroLayoutTest {
     }
 
     private static void deviceBesideTitleWhenRoom() {
-        int content = HomeHeroLayout.cardContentWidthDp(360);
+        int content = HomeHeroLayout.contentWidthDp(360);
         HomeHeroLayout.Plan plan = HomeHeroLayout.plan(content, 130, 118);
         check(plan.place() == HomeHeroLayout.Place.BESIDE, "phone row");
         check(plan.artWidthDp() == HomeHeroLayout.ART_WIDTH_DP, "full art");
@@ -121,13 +138,12 @@ final class HomeHeroLayoutTest {
         check(pane.contains("stackActions("), "home uses the stack rule");
     }
 
-    private static void cardMetrics() {
-        check(HomeHeroLayout.PAGE_SIDE_DP == 18, "page side");
-        check(HomeHeroLayout.CARD_RADIUS_DP == 20, "radius");
-        check(HomeHeroLayout.CARD_PAD_DP == 16, "padding");
+    private static void pageMetrics() {
         check(HomeHeroLayout.LAYER_GAP_DP == 12, "layer gap");
-        check(HomeHeroLayout.cardContentWidthDp(360) == 292, "phone content");
-        check(HomeHeroLayout.cardContentWidthDp(800) == 568, "wide content");
+        check(HomeHeroLayout.contentWidthDp(360) == 316, "phone content");
+        check(HomeHeroLayout.contentWidthDp(800) == 756, "wide content");
+        check(HomeHeroLayout.contentWidthDp(274) == 250, "narrow content");
+        check(HomeHeroLayout.contentWidthDp(330) == 298, "mid content");
         check(!HomeHeroLayout.stackActions(360, 1f), "phone stays one row");
         check(HomeHeroLayout.stackActions(339, 1f), "narrow may stack");
         check(!HomeHeroLayout.stackActions(340, 1.3f), "boundary stays one row");
