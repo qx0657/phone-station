@@ -70,10 +70,6 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/Json.java" \
   "$here/src/dev/phonestation/ActivityProjection.java" \
   "$here/src/dev/phonestation/OperationEnvelope.java" \
-  "$here/src/dev/phonestation/GalleryContract.java" \
-  "$here/src/dev/phonestation/GalleryIndex.java" \
-  "$here/src/dev/phonestation/GallerySession.java" \
-  "$here/src/dev/phonestation/GalleryWire.java" \
   "$here/src/dev/phonestation/StationPlaces.java" \
   "$here/src/dev/phonestation/StayAwake.java" \
   "$here/src/dev/phonestation/FileTypes.java" \
@@ -127,26 +123,7 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/SendCoordinator.java" \
   "$here/src/dev/phonestation/SettingCoordinator.java" \
   "$here/src/dev/phonestation/AppMic.java" \
-  "$here/src/dev/phonestation/StorageScan.java" \
-  "$here/src/dev/phonestation/StorageClean.java" \
-  "$here/src/dev/phonestation/CleanContract.java" \
-  "$here/src/dev/phonestation/CleanStore.java" \
-  "$here/src/dev/phonestation/CleanBatch.java" \
   "$here/src/dev/phonestation/CallFailure.java" \
-  "$here/src/dev/phonestation/MediaCatalog.java" \
-  "$here/src/dev/phonestation/MediaLibrary.java" \
-  "$here/src/dev/phonestation/MediaPages.java" \
-  "$here/src/dev/phonestation/AppGuard.java" \
-  "$here/src/dev/phonestation/AppFolderLayout.java" \
-  "$here/src/dev/phonestation/AppFolderLink.java" \
-  "$here/src/dev/phonestation/AppCatalog.java" \
-  "$here/src/dev/phonestation/AppPinWait.java" \
-  "$here/src/dev/phonestation/AppPinScript.java" \
-  "$here/src/dev/phonestation/AppPinSteps.java" \
-  "$here/src/dev/phonestation/PinConfirm.java" \
-  "$here/src/dev/phonestation/AppUninstallScript.java" \
-  "$here/src/dev/phonestation/AppUninstallSession.java" \
-  "$here/src/dev/phonestation/UninstallConfirm.java" \
   "$here/src/dev/phonestation/ActivityLog.java" \
   "$here/src/dev/phonestation/ActivitySelection.java" \
   "$here/src/dev/phonestation/CameraCatalog.java" \
@@ -211,20 +188,6 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/FilePolicyTest.java" \
   "$here/test/FileOpsTest.java" \
   "$here/test/DirectoryListingTest.java" \
-  "$here/test/StorageScanTest.java" \
-  "$here/test/CleanBatchTest.java" \
-  "$here/test/CleanStoreTest.java" \
-  "$here/test/MediaLibraryTest.java" \
-  "$here/test/GalleryIndexTest.java" \
-  "$here/test/GallerySessionTest.java" \
-  "$here/test/GalleryWireTest.java" \
-  "$here/test/AppGuardTest.java" \
-  "$here/test/AppFolderLayoutTest.java" \
-  "$here/test/AppFolderLinkTest.java" \
-  "$here/test/AppCatalogTest.java" \
-  "$here/test/AppUninstallScriptTest.java" \
-  "$here/test/AppUninstallSessionTest.java" \
-  "$here/test/UninstallConfirmTest.java" \
   "$here/test/ActivityLogTest.java" \
   "$here/test/ActivitySelectionTest.java" \
   "$here/test/ReceiptReaderTest.java" \
@@ -249,11 +212,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/NotificationSyncStateTest.java" \
   "$here/test/NotificationAppPageTest.java" \
   "$here/test/MicrophoneLeaseTest.java" \
-  "$here/test/AppPinScriptTest.java" \
-  "$here/test/AppPinWaitTest.java" \
   "$here/test/LinkInviteTest.java" \
   "$here/test/LinkSealPolicyTest.java" \
-  "$here/test/PinConfirmTest.java" \
   "$here/test/SharePathsTest.java" \
   "$here/test/SharePullTest.java" \
   "$here/test/SharingStopBoundaryTest.java" \
@@ -300,20 +260,6 @@ java -cp "$work/policy" dev.phonestation.OperationContractTest
 java -cp "$work/policy" dev.phonestation.FilePolicyTest
 java -cp "$work/policy" dev.phonestation.FileOpsTest
 java -cp "$work/policy" dev.phonestation.DirectoryListingTest
-java -cp "$work/policy" dev.phonestation.StorageScanTest
-java -cp "$work/policy" dev.phonestation.CleanBatchTest
-java -cp "$work/policy" dev.phonestation.CleanStoreTest
-java -cp "$work/policy" dev.phonestation.MediaLibraryTest
-java -cp "$work/policy" dev.phonestation.GalleryIndexTest
-java -cp "$work/policy" dev.phonestation.GallerySessionTest
-java -cp "$work/policy" dev.phonestation.GalleryWireTest
-java -cp "$work/policy" dev.phonestation.AppGuardTest
-java -cp "$work/policy" dev.phonestation.AppFolderLayoutTest
-java -cp "$work/policy" dev.phonestation.AppFolderLinkTest
-java -cp "$work/policy" dev.phonestation.AppCatalogTest
-java -cp "$work/policy" dev.phonestation.AppUninstallScriptTest
-java -cp "$work/policy" dev.phonestation.AppUninstallSessionTest
-java -cp "$work/policy" dev.phonestation.UninstallConfirmTest
 java -cp "$work/policy" dev.phonestation.ActivityLogTest
 java -cp "$work/policy" dev.phonestation.ActivitySelectionTest
 java -cp "$work/policy" dev.phonestation.ReceiptReaderTest
@@ -338,11 +284,8 @@ java -cp "$work/policy" dev.phonestation.DeviceKeyReportTest
 java -cp "$work/policy" dev.phonestation.NotificationSyncStateTest
 java -cp "$work/policy" dev.phonestation.NotificationAppPageTest
 java -cp "$work/policy" dev.phonestation.MicrophoneLeaseTest
-java -cp "$work/policy" dev.phonestation.AppPinScriptTest
-java -cp "$work/policy" dev.phonestation.AppPinWaitTest
 java -cp "$work/policy:$zxing_cp" dev.phonestation.LinkInviteTest
 java -cp "$work/policy" dev.phonestation.LinkSealPolicyTest
-java -cp "$work/policy" dev.phonestation.PinConfirmTest
 java -cp "$work/policy" dev.phonestation.SharePathsTest
 java -cp "$work/policy" dev.phonestation.SharePullTest
 java -cp "$work/policy" dev.phonestation.SharingStopBoundaryTest

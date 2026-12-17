@@ -23,7 +23,7 @@ final class RemotePolicyTest {
         RemotePolicy shell = policy("shell"), screen = policy("screen"), write = policy("files.write");
         expect(shell.allows("station_terminal_input") && !shell.allows("station_screen_open"));
         expect(screen.allows("station_screen_open") && !screen.allows("station_shell_start"));
-        expect(write.allows("station_file_delete") && write.allows("station_storage_batch") && !write.allows("station_file_open"));
+        expect(write.allows("station_file_delete") && !write.allows("station_file_open"));
         mustDeny(() -> screen.requireJob(Json.obj().put("kind", "shell").put("result", "secret command output")));
         mustDeny(() -> screen.requireJob(Json.obj().put("kind", "terminal")));
         mustDeny(() -> shell.requireJob(Json.obj().put("kind", "screen.open")));

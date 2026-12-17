@@ -34,10 +34,6 @@ public final class FeaturePolicyTest {
         RemotePolicy remote = new RemotePolicy(Set.of());
         check(!remote.allows("station_notify"), "feature on must not grant remote access");
         check(FeaturePolicy.allows(true, selections, "station_notify"), "remote permission and intent remain independent");
-        check("files.write".equals(FeaturePolicy.feature("station_storage_batch")), "batch uses the clean write feature");
-        Map<String, Boolean> filesOff = new HashMap<>(selections);
-        filesOff.put("files.write", false);
-        check(!FeaturePolicy.allows(true, filesOff, "station_storage_batch"), "batch follows files.write");
         PermissionCopy.Board inactive = PermissionCopy.relevant(PermissionCopy.present(false, false, false, false, false, false, true), Set.of());
         check(inactive.missing == 0, "disabled features must not require permissions");
         PermissionCopy.Board alertOnly = PermissionCopy.relevant(PermissionCopy.present(false, false, false, false, false, false, true), Set.of("通知"));

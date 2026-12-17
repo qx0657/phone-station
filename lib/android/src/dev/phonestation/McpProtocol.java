@@ -175,12 +175,8 @@ final class McpProtocol {
         }
         if (!catalogGate) {
             if (host != null) { host.authorize(tool); }
-            try {
-                Json result = runDispatch(tool, args, files, host);
-                return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
-            } catch (StorageClean.BatchFault error) {
-                return batchError(error).emit().getBytes(StandardCharsets.UTF_8);
-            }
+            Json result = runDispatch(tool, args, files, host);
+            return toolOk(result).emit().getBytes(StandardCharsets.UTF_8);
         }
         Json params = Json.obj().put("name", tool).put("arguments", args);
         Json result = runCall(tool, params, files, host);
@@ -201,10 +197,8 @@ final class McpProtocol {
         return dispatch(tool, args, files, host);
     }
 
-    /** Photo page generation must stay off the file-mutation lock so a small read can proceed. */
     private static boolean locksFile(String tool) {
-        return McpCatalog.fileTool(tool) && !"station_media_items".equals(tool) && !"media_items".equals(tool)
-                && !"station_media_albums".equals(tool) && !"media_albums".equals(tool);
+        return McpCatalog.fileTool(tool);
     }
 
     static boolean authorized(String header, String token) {
@@ -259,10 +253,6 @@ final class McpProtocol {
             if ("device_status".equals(requested)) { return toolOk(deviceStatus(args, files, host)); }
             if ("device_list".equals(requested)) { return toolOk(deviceList(args, files, host)); }
             return toolOk(dispatch(name, args, files, host));
-        } catch (GalleryContract.Fault error) {
-            return toolError(error);
-        } catch (StorageClean.BatchFault error) {
-            return batchError(error);
         } catch (FileFailure error) {
             return toolError(error.getMessage());
         } catch (IllegalArgumentException error) {
@@ -425,52 +415,6 @@ final class McpProtocol {
         }
         if ("station_storage_summary".equals(name)) {
             return files.summary();
-        }
-        if ("station_storage_scan".equals(name)) {
-            return files.storageScan();
-        }
-        if ("station_storage_clean".equals(name)) {
-            return files.storageClean(optional(args, "action"), optional(args, "mode"),
-                    boolOrFalse(args, "confirm"), stringList(args, "packages"), optional(args, "id"));
-        }
-        if ("station_storage_batch".equals(name)) {
-            return files.storageBatch(args);
-        }
-        if ("station_media_albums".equals(name) || "station_media_items".equals(name)) {
-            return files.galleryRead(name, args);
-        }
-        if ("station_media_thumbnail".equals(name)) {
-            return "jpeg".equals(optional(args, "format"))
-                    ? MediaLibrary.preview(files.home(), required(args, "path")) : files.mediaThumbnail(required(args, "path"));
-        }
-        if ("station_media_delete".equals(name)) {
-            files.checkSource(required(args, "path"), version(args));
-            return files.mediaDelete(required(args, "path"));
-        }
-        if ("station_apps_list".equals(name)) {
-            return AppCatalog.list(optional(args, "icons"), stringList(args, "packages"), optionalInt(args, "offset", 0), optionalInt(args, "limit", Integer.MAX_VALUE));
-        }
-        if ("station_apps_pin_group".equals(name)) {
-            return AppCatalog.pin(required(args, "title"), stringList(args, "packages"));
-        }
-        if ("station_apps_uninstall".equals(name)) {
-            if ("status".equals(optional(args, "action"))) {
-                return files.appsStatus(required(args, "id"));
-            }
-            return files.appsUninstall(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"), boolOrFalse(args, "updates"));
-        }
-        if ("station_apps_set_enabled".equals(name)) {
-            return files.appsSetEnabled(required(args, "package"), requiredBool(args, "enabled"),
-                    optional(args, "mode"), boolOrFalse(args, "confirm"));
-        }
-        if ("station_apps_open".equals(name)) {
-            return files.appsOpen(required(args, "package"));
-        }
-        if ("station_apps_force_stop".equals(name)) {
-            return files.appsForceStop(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
-        }
-        if ("station_apps_clear".equals(name)) {
-            return files.appsClear(required(args, "package"), optional(args, "mode"), boolOrFalse(args, "confirm"));
         }
         if ("station_activity_list".equals(name)) {
             return ActivityLog.list(ActivityLog.receiptRoot, optional(args, "id"));
@@ -729,97 +673,6 @@ final class McpProtocol {
                 true,
                 false,
                 schema(new String[0], Json.obj())));
-        tools.add(tool(
-                "station_storage_scan",
-                "只读扫描共享存储。返回应用、照片、视频、音频、文档、缓存、其他的大小，以及缓存、大文件、旧安装包、重复文件和较大视频的建议。Android/data 和 Android/obb 只报大小，不返回里面的路径。不需要 Shizuku，标准模式和增强模式都能用。不删除任何文件。",
-                true,
-                false,
-                schema(new String[0], Json.obj())));
-        tools.add(tool(
-                "station_storage_clean",
-                "只清缓存，不读缓存内容。action 为 preview 时列出将要清理的应用，不删除。execute 必须 confirm 为 true，并且 packages 是这次预览里的应用，返回回执 id。status 按 id 查询回执。标准模式只清本应用缓存，不需要 Shizuku。增强模式才经 Shizuku 清其他应用缓存。缓存清理不能撤销。没有一键全清。",
-                false,
-                true,
-                schema(new String[0], Json.obj()
-                        .put("action", text("preview、execute 或 status。"))
-                        .put("mode", text("standard 或 enhanced。"))
-                        .put("confirm", bool("execute 时必须为 true。"))
-                        .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。"))
-                        .put("id", text("status 要查的回执编号。")))));
-        tools.add(tool(
-                "station_storage_batch",
-                "按批次清理缓存。v 必须为 2。preview 只列出目标，execute 必须 confirm 为 true，status 按 batchId 查询。与清理缓存同一能力和确认限制。不能撤销，没有一键全清。",
-                false,
-                true,
-                schema(new String[0], Json.obj()
-                        .put("action", text("preview、execute 或 status。"))
-                        .put("v", integer("必须为 2。", 2, 2))
-                        .put("mode", text("standard 或 enhanced。"))
-                        .put("confirm", bool("execute 时必须为 true。"))
-                        .put("previewId", text("预览编号。"))
-                        .put("batchId", text("批次编号。"))
-                        .put("packages", Json.obj().put("type", "array").put("description", "要清理的应用包名，必须来自同一次预览。")))));
-        tools.add(tool("station_media_albums",
-                "只读从 MediaStore 读取相册摘要，不递归遍历共享存储。fresh 为 true 时放弃这一页缓存再读。galleryVersion 省略或为 1 时沿用现有摘要，默认 fresh 为 false。整数 2 只接受 galleryVersion 和 fresh，要求快照摘要。版本 1 拒绝 snapshot 和 cursor。两个版本不能混用字段。不进入 Android、Android/data、Android/obb 和回收站。不需要 Shizuku，标准模式和增强模式都能用。",
-                true, false, schema(new String[0], Json.obj()
-                        .put("fresh", bool("为 true 时，在版本和参数都有效之后放弃图库快照再读。默认 false。"))
-                        .put("galleryVersion", Json.obj().put("type", "integer").put("description",
-                                "可选整数。省略或 1 是现有摘要。2 读取带快照的摘要。其他整数不支持。布尔、字符串、小数和指数都拒绝。版本 1 拒绝 snapshot 和 cursor。版本 2 只接受 galleryVersion 和 fresh。")))));
-        tools.add(tool("station_media_items",
-                "只读按时间列出一个相册里的照片和视频，返回路径、名称和时间等元数据，不在列表里嵌缩略图。缩略图用 station_media_thumbnail 一张一张取。版本 1 默认 album 为 all、offset 为 0、limit 为 200、includeAlbums 为 false、fresh 为 false。版本 2 必须带 galleryVersion 和 snapshot，默认 album 为 all、limit 为 36，首页省略 cursor。版本 2 即使 fresh、includeAlbums 为 false 或 offset 为 0 也拒绝。版本 1 拒绝 snapshot 和 cursor。不需要 Shizuku，标准模式和增强模式都能用。",
-                true, false, schema(new String[0], Json.obj()
-                        .put("album", text("相册 id。版本 1 为 all 或相对目录，默认 all。版本 2 为摘要里的 id，默认 all。"))
-                        .put("fresh", bool("仅版本 1。为 true 时，在版本和参数都有效之后放弃图库快照。默认 false。版本 2 拒绝此字段。"))
-                        .put("offset", integer("仅版本 1。跳过的条数，默认 0。版本 2 拒绝此字段。", 0, Long.MAX_VALUE))
-                        .put("limit", integer("这一页最多多少条。版本 1 默认并最大 200。版本 2 默认 36，最大 200。", 1, MediaLibrary.MAX_ITEMS))
-                        .put("includeAlbums", bool("仅版本 1。为 true 时附上相册摘要。默认 false。版本 2 拒绝此字段。"))
-                        .put("galleryVersion", Json.obj().put("type", "integer").put("description",
-                                "可选整数。省略或 1 使用 offset 和 limit。2 必须带 snapshot，并用 cursor 翻页。其他整数不支持。布尔、字符串、小数和指数都拒绝。"))
-                        .put("snapshot", text("版本 2 必填，32 位小写十六进制。版本 1 拒绝此字段。"))
-                        .put("cursor", text("上一页原样返回的 nextCursor。版本 2 首页省略。版本 1 拒绝此字段。")))));
-        tools.add(tool("station_media_thumbnail",
-                "由手机生成缩略图。format 为 jpeg 时返回 base64，默认 PNG 返回 png。解不了原图时返回占位，decoded 为 false。不读取 Android/data。不需要 Shizuku。",
-                true, false, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
-        tools.add(tool("station_media_delete",
-                "把一张照片或一个视频移入回收站，不永久删除。返回回收项编号 id。不需要 Shizuku，标准模式和增强模式都能用。",
-                false, true, schema(new String[] {"path"}, Json.obj().put("path", text("照片或视频路径。")))));
-        tools.add(tool("station_apps_list",
-                "只读列出应用的名称、包名、版本、是否系统应用、是否有系统更新、安装包大小、启用状态和图标。用量统计拿不到时 lastUsed 为空。关键包带 guardReason。不需要 Shizuku。",
-                true, false, schema(new String[0], Json.obj())));
-        tools.add(tool("station_apps_pin_group", "把一个应用分组固定到手机桌面。已经固定的只更新。新的会请求桌面添加；Shizuku 可用时点掉确认窗里的添加。", false, false,
-                schema(new String[] {"title", "packages"}, Json.obj().put("title", text("分组名称"))
-                        .put("packages", Json.obj().put("type", "array").put("items", text("应用包名"))))));
-        tools.add(tool("station_apps_uninstall",
-                "卸载一个普通应用，或在 updates 为 true 时卸载系统应用的更新。confirm 必须为 true。没有 Shizuku 时只打开系统确认。Shizuku 已授权时执行 pm uninstall --user 0，不保留数据；没卸掉且系统确认还在时点一次。点不到就停，并说明手机还在等确认。不能整包卸载系统应用。关键包拒绝。返回回执 id。action 为 status 时按 id 查询，不卸载。",
-                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
-                        .put("package", text("应用包名。"))
-                        .put("mode", text("standard 或 enhanced。"))
-                        .put("confirm", bool("必须为 true。"))
-                        .put("updates", bool("true 时只卸载系统应用的更新。"))
-                        .put("action", text("status 时只查询回执。"))
-                        .put("id", text("回执编号。")))));
-        tools.add(tool("station_apps_set_enabled",
-                "增强模式经 Shizuku 冻结或解冻应用。标准模式拒绝。关键包拒绝冻结，已冻结的关键包可以解冻。confirm 必须为 true。返回回执 id。不读取应用私有数据。",
-                false, true, schema(new String[] {"package", "enabled", "confirm"}, Json.obj()
-                        .put("package", text("应用包名。"))
-                        .put("enabled", bool("true 解冻，false 冻结。"))
-                        .put("mode", text("必须是 enhanced。"))
-                        .put("confirm", bool("必须为 true。")))));
-        tools.add(tool("station_apps_open",
-                "在手机上打开一个有桌面入口的应用。不需要 Shizuku，也不需要 confirm。打不开时说明原因。",
-                false, false, schema(new String[] {"package"}, Json.obj().put("package", text("应用包名。")))));
-        tools.add(tool("station_apps_force_stop",
-                "增强模式经 Shizuku 强行停止一个应用。标准模式拒绝。关键包拒绝。confirm 必须为 true。返回回执 id。",
-                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
-                        .put("package", text("应用包名。"))
-                        .put("mode", text("必须是 enhanced。"))
-                        .put("confirm", bool("必须为 true。")))));
-        tools.add(tool("station_apps_clear",
-                "增强模式经 Shizuku 清除一个应用的数据。标准模式拒绝。关键包拒绝。confirm 必须为 true。不能撤销。返回回执 id。",
-                false, true, schema(new String[] {"package", "confirm"}, Json.obj()
-                        .put("package", text("应用包名。"))
-                        .put("mode", text("必须是 enhanced。"))
-                        .put("confirm", bool("必须为 true。")))));
         tools.add(tool("station_activity_list",
                 "只读列出已有回执。来源是人、Mac 名或 AI 客户端名。剪贴板正文和通知正文不入库。带 id 时只查这一张，不重新执行。不需要 Shizuku。",
                 true, false, schema(new String[0], Json.obj().put("id", text("回执编号。省略则列出最近的记录。")))));
@@ -1008,21 +861,6 @@ final class McpProtocol {
     static Json toolError(String message) {
         return Json.obj()
                 .put("content", Json.arr().add(textContent(Json.obj().put("error", message).emit())))
-                .put("isError", true);
-    }
-
-    /** Gallery business failure. The text object carries the stable code from the fixed map. */
-    static Json toolError(GalleryContract.Fault error) {
-        return GalleryWire.failure(error == null ? null : error.code);
-    }
-
-    private static Json batchError(StorageClean.BatchFault error) {
-        Json inner = Json.obj().put("error", error.getMessage()).put("code", error.code);
-        if (error.batchId != null) {
-            inner.put("batchId", error.batchId);
-        }
-        return Json.obj()
-                .put("content", Json.arr().add(textContent(inner.emit())))
                 .put("isError", true);
     }
 

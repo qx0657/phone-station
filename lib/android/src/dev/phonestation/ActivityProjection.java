@@ -9,9 +9,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 interface ActivityProjection {
@@ -26,7 +24,7 @@ interface ActivityProjection {
     }
 }
 
-/** 活动页只读投影。清理按 batchId 关联，传输完成不等于业务成功。 */
+/** 活动页只读投影。传输完成不等于业务成功。 */
 final class ActivityPages implements ActivityProjection.Reader {
     static final int LIMIT = 100;
     static final long MAX_BYTES = 1024L * 1024L;
@@ -39,17 +37,15 @@ final class ActivityPages implements ActivityProjection.Reader {
 
     private final Path receipts;
     private final Path camera;
-    private final Path clean;
     private final Runnable execute;
 
-    ActivityPages(Path receipts, Path camera, Path clean) {
-        this(receipts, camera, clean, () -> { });
+    ActivityPages(Path receipts, Path camera) {
+        this(receipts, camera, () -> { });
     }
 
-    ActivityPages(Path receipts, Path camera, Path clean, Runnable execute) {
+    ActivityPages(Path receipts, Path camera, Runnable execute) {
         this.receipts = receipts;
         this.camera = camera;
-        this.clean = clean;
         this.execute = execute;
     }
 
@@ -96,7 +92,6 @@ final class ActivityPages implements ActivityProjection.Reader {
             }
         }
         damaged += camera(rows, id, lookup);
-        damaged += clean(rows, id, lookup);
         rows.sort(Comparator.comparingLong((Listed item) -> item.row.timeMs()).reversed()
                 .thenComparing(item -> item.row.id()));
         return new Snapshot(List.copyOf(rows), damaged, true);
@@ -187,67 +182,6 @@ final class ActivityPages implements ActivityProjection.Reader {
         } catch (IOException error) {
             return damaged + 1;
         }
-        return damaged;
-    }
-
-    private int clean(List<Listed> rows, String id, boolean lookup) {
-        if (clean == null || !Files.isDirectory(clean, LinkOption.NOFOLLOW_LINKS)) {
-            return 0;
-        }
-        int damaged = 0;
-        Map<String, Listed> joined = new LinkedHashMap<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(clean, "*.json")) {
-            for (Path file : stream) {
-                if (Files.isSymbolicLink(file)) {
-                    continue;
-                }
-                try {
-                    Json parsed = Json.parse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-                    if (parsed.get("schema") == null || parsed.get("schema").longValue() != 2) {
-                        damaged++;
-                        continue;
-                    }
-                    Json request = parsed.get("request");
-                    Json receipt = parsed.get("receipt");
-                    String action = request.get("action").string();
-                    if ("preview".equals(action) || "status".equals(action)) {
-                        continue;
-                    }
-                    if (!"execute".equals(action)) {
-                        damaged++;
-                        continue;
-                    }
-                    String batchId = receipt.get("batchId").string();
-                    if (batchId.isEmpty()) {
-                        damaged++;
-                        continue;
-                    }
-                    Json requested = request.get("batchId");
-                    if (requested != null && !batchId.equals(requested.string())) {
-                        damaged++;
-                        continue;
-                    }
-                    if (lookup && !id.equals(batchId)) {
-                        continue;
-                    }
-                    String state = receipt.get("state").string();
-                    long time = receipt.get("updatedAtMs") == null
-                            ? Files.getLastModifiedTime(file).toMillis()
-                            : receipt.get("updatedAtMs").longValue();
-                    Listed row = new Listed(new ActivityProjection.Row(batchId, "Mac", "storage.batch", time,
-                            outcome(state), batchId), "mac", state, false);
-                    Listed prior = joined.get(batchId);
-                    if (prior == null || time >= prior.row.timeMs()) {
-                        joined.put(batchId, row);
-                    }
-                } catch (RuntimeException | IOException error) {
-                    damaged++;
-                }
-            }
-        } catch (IOException error) {
-            return damaged + 1;
-        }
-        rows.addAll(joined.values());
         return damaged;
     }
 

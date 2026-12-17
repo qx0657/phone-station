@@ -27,11 +27,11 @@ func TestOperationContractFixture(t *testing.T) {
 	}
 	required := map[string]bool{}
 	for _, id := range []string{
-		"clean-interrupt-two", "clean-duplicate-packages", "clean-old-receipt",
+		"clean-interrupt-two",
 		"install-exit-zero", "install-exit-nonzero", "install-empty", "install-null-timeout",
 		"install-zero-timeout", "install-bool-exit", "tool-error-unsupported",
 		"rpc-error-unsupported", "move-trash-lost", "unknown-response-code",
-		"gallery-version-rejected", "audit-c-control-deadline", "malformed-reply",
+		"audit-c-control-deadline", "malformed-reply",
 	} {
 		required[id] = false
 	}
@@ -84,7 +84,7 @@ func TestOperationContractFixture(t *testing.T) {
 			t.Fatalf("missing %s", id)
 		}
 	}
-	plain := classifyOperation("storage_clean", "replied", "{}", `{"content":[{"type":"text","text":"没有这个文件"}],"isError":true}`, false)
+	plain := classifyOperation("files_stat", "replied", "{}", `{"content":[{"type":"text","text":"没有这个文件"}],"isError":true}`, false)
 	if plain.Layer != "tool" || plain.State != "rejected" || plain.HasCode || plain.Message != "没有这个文件" || plain.Completed() {
 		t.Fatal(plain)
 	}
@@ -96,9 +96,9 @@ func TestOperationContractFixture(t *testing.T) {
 	if broken.Code != "badReply" || broken.Completed() {
 		t.Fatal(broken)
 	}
-	albums := classifyOperation("media_albums", "replied", "{}", `{"albums":[]}`, false)
-	if !albums.Completed() || albums.HasCode {
-		t.Fatal(albums)
+	items := classifyOperation("trash_list", "replied", "{}", `{"items":[]}`, false)
+	if !items.Completed() || items.HasCode {
+		t.Fatal(items)
 	}
 	ping := classifyOperation("meta.ping", "replied", "{}", `{}`, false)
 	if !ping.Completed() || ping.HasCode {
@@ -116,25 +116,25 @@ func TestOperationContractFixture(t *testing.T) {
 	if string(admitToolResult("meta.ping", []byte("{}"))) != "{}" || string(admitToolResult("meta.ping", nil)) != "{}" {
 		t.Fatal("admit ping")
 	}
-	if string(admitToolResult("media.albums", []byte(`{"albums":[]}`))) != `{"albums":[]}` {
-		t.Fatal("admit albums")
+	if string(admitToolResult("trash.list", []byte(`{"items":[]}`))) != `{"items":[]}` {
+		t.Fatal("admit trash")
 	}
 }
 
 func TestStructuredReplyDoesNotHidePing(t *testing.T) {
 	g := testGateway("ws://127.0.0.1:9/v2/link", nil)
 	g.linkLocal = true
-	albums := 0
+	listed := 0
 	g.linkCall = func(ctx context.Context, op, method string, body []byte) (string, []byte, error) {
 		switch method {
 		case "meta.ping":
 			return "complete", []byte("{}"), nil
 		case "install.run":
 			return "complete", nil, nil
-		case "media.albums":
-			albums++
-			if albums == 1 {
-				return "complete", []byte(`{"albums":[]}`), nil
+		case "trash.list":
+			listed++
+			if listed == 1 {
+				return "complete", []byte(`{"items":[]}`), nil
 			}
 			return "failed", []byte(`{"error":"没有完成"}`), nil
 		default:
@@ -150,11 +150,11 @@ func TestStructuredReplyDoesNotHidePing(t *testing.T) {
 	if install.Code != 200 || !bytesContains(install.Body.Bytes(), "badReply") {
 		t.Fatal(install.Code, install.Body.String())
 	}
-	albumsReply := callGateway(g, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
-	if albumsReply.Code != 200 || !bytesContains(albumsReply.Body.Bytes(), `"albums":[]`) || bytesContains(albumsReply.Body.Bytes(), "badReply") {
-		t.Fatal(albumsReply.Code, albumsReply.Body.String())
+	trashReply := callGateway(g, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"trash_list","arguments":{}}}`)
+	if trashReply.Code != 200 || !bytesContains(trashReply.Body.Bytes(), `"items":[]`) || bytesContains(trashReply.Body.Bytes(), "badReply") {
+		t.Fatal(trashReply.Code, trashReply.Body.String())
 	}
-	failed := callGateway(g, `{"jsonrpc":"2.0","id":"f","method":"tools/call","params":{"name":"media_albums","arguments":{}}}`)
+	failed := callGateway(g, `{"jsonrpc":"2.0","id":"f","method":"tools/call","params":{"name":"trash_list","arguments":{}}}`)
 	if failed.Code != 200 || bytesContains(failed.Body.Bytes(), "badReply") || !bytesContains(failed.Body.Bytes(), "没有完成") || bytesContains(failed.Body.Bytes(), `"result"`) {
 		t.Fatal(failed.Code, failed.Body.String())
 	}

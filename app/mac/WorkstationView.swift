@@ -4,7 +4,7 @@ struct WorkstationView: View {
     @ObservedObject var station: Station
 
     private let pages: [StationPage] = [
-        .overview, .screen, .files, .photos, .apps, .cleanup, .relay, .peripherals, .ai, .commands, .activity, .discover
+        .overview, .screen, .files, .relay, .peripherals, .ai, .commands, .activity, .discover
     ]
 
     var body: some View {
@@ -43,12 +43,6 @@ struct WorkstationView: View {
             ScreenWorkspace(station: station)
         case .files:
             FilesWorkspace(station: station)
-        case .photos:
-            PhotosPage(station: station).id(station.workstationReadRoute)
-        case .apps:
-            AppsPage(station: station).id(station.workstationReadRoute)
-        case .cleanup:
-            CleanupPage(station: station).id(station.workstationReadRoute)
         case .relay:
             RelayPage(station: station)
         case .peripherals:

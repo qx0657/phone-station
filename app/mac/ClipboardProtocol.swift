@@ -475,7 +475,7 @@ enum ClipboardRPC {
         return Data(text.utf8)
     }
 
-    /// 工具信封上的字符串码。JSON-RPC 的 data.code 走另一条构造，不能当成图库版本拒绝。
+    /// 工具信封上的字符串码。JSON-RPC 的 data.code 走另一条构造。
     static func failure(fromToolText text: String) -> Failure {
         let fields = OperationReading.toolFields(text)
         return Failure(message: fields.message, code: fields.rawCode, layer: .tool, rawCode: fields.rawCode, fromTool: true)
@@ -488,8 +488,7 @@ enum ClipboardRPC {
     static func structuredTool(_ name: String) -> Bool {
         let bare = name.hasPrefix("station_") ? String(name.dropFirst("station_".count)) : name
         switch bare {
-        case "app_install", "storage_clean", "storage_batch", "media_albums", "media_items", "media_thumbnail", "media_delete",
-             "trash_put", "trash_list", "trash_restore", "trash_purge":
+        case "app_install", "trash_put", "trash_list", "trash_restore", "trash_purge":
             return true
         default:
             return false
@@ -524,10 +523,8 @@ enum OperationReading {
     static func classify(tool: String, phase: String, input: String, reply: String?) -> OperationVerdict {
         let count = reply?.utf8.count ?? 0
         let dispatches = phase == "queued" ? 0 : 1
-        let verdict: OperationVerdict
         guard let reply else {
-            verdict = missing(tool: tool, phase: phase, input: input, dispatches: dispatches)
-            return statusRead(tool, input) && verdict.completed ? replacing(verdict, dispatches: 0) : verdict
+            return missing(tool: tool, phase: phase, input: input, dispatches: dispatches)
         }
         guard let node = JSONParser(reply).parse() else {
             return fault("payload", "uncertain", "badReply", nil, "结果无法读取", count, dispatches)
@@ -538,8 +535,7 @@ enum OperationReading {
         if let object = node.objectValue, object["content"]?.arrayValue != nil {
             return mcp(object, count, dispatches)
         }
-        let body = payload(tool, node, count, dispatches)
-        return statusRead(tool, input) && body.completed ? replacing(body, dispatches: 0) : body
+        return payload(tool, node, count, dispatches)
     }
 
     static func toolFields(_ text: String) -> (message: String, rawCode: String?) {
@@ -553,7 +549,6 @@ enum OperationReading {
 
     static func mapCode(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        if raw == "UNSUPPORTED_GALLERY_VERSION" { return "unsupported" }
         switch raw {
         case "invalid", "unsupported", "targetChanged", "denied", "busy", "timedOut", "badReply", "conflict", "notFound",
              "expired", "unavailable", "incomplete", "diskFull", "cancelled", "partial", "unknown":
@@ -569,9 +564,6 @@ enum OperationReading {
 
     private static func missing(tool: String, phase: String, input: String, dispatches: Int) -> OperationVerdict {
         if phase == "queued" {
-            if duplicatePackages(tool, input) {
-                return fault("tool", "rejected", "invalid", nil, "这次没有执行", 0, dispatches)
-            }
             return fault("local", "rejected", "timedOut", nil, "这次没有执行", 0, dispatches)
         }
         if phase == "dispatched", tool.hasPrefix("trash_") {
@@ -652,26 +644,6 @@ enum OperationReading {
 
     private static func hasList(_ object: [String: JSONNode]) -> Bool {
         object.values.contains { $0.arrayValue != nil }
-    }
-
-    private static func duplicatePackages(_ tool: String, _ input: String) -> Bool {
-        guard tool == "storage_clean" || tool == "storage_batch", let packages = JSONParser(input).parse()?.objectValue?["packages"]?.arrayValue else { return false }
-        var seen = Set<String>()
-        for item in packages {
-            guard let name = item.stringValue else { return true }
-            if !seen.insert(name).inserted { return true }
-        }
-        return false
-    }
-
-    private static func statusRead(_ tool: String, _ input: String) -> Bool {
-        (tool == "storage_clean" || tool == "storage_batch") && JSONParser(input).parse()?.objectValue?["action"]?.stringValue == "status"
-    }
-
-    private static func replacing(_ verdict: OperationVerdict, dispatches: Int) -> OperationVerdict {
-        var copy = verdict
-        copy.dispatches = dispatches
-        return copy
     }
 
     private static func fault(_ layer: String, _ state: String, _ code: String?, _ raw: String?, _ message: String, _ bytes: Int, _ dispatches: Int) -> OperationVerdict {

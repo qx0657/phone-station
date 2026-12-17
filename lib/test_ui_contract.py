@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 
 PAGES = (
-    "overview", "screen", "files", "photos", "apps", "cleanup", "relay",
+    "overview", "screen", "files", "relay",
     "peripherals", "ai", "commands", "activity", "discover", "editCommand",
     "connection", "stationPair", "remoteRelay", "features", "remotePermissions",
     "settingsGeneral", "about",
@@ -108,12 +108,7 @@ class UiContractTests(unittest.TestCase):
         activity = (ROOT / "app/mac/ActivityList.swift").read_text()
         for code, label in LABELS.items():
             self.assertIn(f'case "{code}": state = "{label}"', activity)
-        workspace = (ROOT / "app/mac/StorageWorkspace.swift").read_text()
-        self.assertIn('case .pending, .running, .unknown: return "待核实"', workspace)
-        start = workspace.index('StationL10n.format("已完成 {0}，未执行 {1}，待核实 {2}"')
-        block = workspace[start:workspace.index("private func rescan", start)]
-        self.assertIn('StationL10n.text("核对")', block)
-        self.assertNotIn("重试", block)
+        self.assertNotIn("重试", activity)
 
     def test_declared_solid_pairs_meet_text_contrast(self):
         colors = palette()

@@ -1489,9 +1489,7 @@ func safeToReplay(body []byte) bool {
 			"station_file_list", "station_file_stat", "station_file_read_text", "station_file_read_bytes",
 			"station_file_search", "station_file_search_text",
 			"device_list", "device_status", "files_list", "files_stat", "files_read", "files_grep", "clipboard_read", "task_status",
-			"station_storage_scan", "storage_scan", "station_trash_list", "trash_list",
-			"station_media_albums", "media_albums", "station_media_items", "media_items",
-			"station_media_thumbnail", "media_thumbnail", "station_apps_list", "apps_list",
+			"station_trash_list", "trash_list",
 			"station_activity_list", "activity_list", "station_camera_sources", "camera_sources":
 			return true
 		}

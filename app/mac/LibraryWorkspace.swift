@@ -151,8 +151,8 @@ struct LibraryReadError: View {
         VStack(spacing: 8) {
             LibraryMessage(symbol: "exclamationmark.circle", title: "暂时无法读取", detail: message,
                            actionTitle: actionTitle, action: retry).fixedSize(horizontal: false, vertical: true)
-            if actionTitle != PhotoRead.permissionAction {
-                Button(StationL10n.text(PhotoRead.permissionAction)) { station.showSettings(.connection) }.buttonStyle(.link)
+            if actionTitle != "查看连接与权限" {
+                Button(StationL10n.text("查看连接与权限")) { station.showSettings(.connection) }.buttonStyle(.link)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

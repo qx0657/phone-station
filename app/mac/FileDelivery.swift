@@ -487,6 +487,12 @@ private final class DownloadBridge: NSObject, URLSessionDownloadDelegate, @unche
         if let error {
             try? FileManager.default.removeItem(at: dest)
             let http = task.response as? HTTPURLResponse
+            let declared = task.countOfBytesExpectedToReceive > 0 ? task.countOfBytesExpectedToReceive : localExpected
+            let received = max(task.countOfBytesReceived, localWritten)
+            if declared > 0, received < declared {
+                resume(.failure(FileTransfer.Failure.incomplete))
+                return
+            }
             if http?.statusCode == 200, localExpected > localWritten {
                 resume(.failure(FileTransfer.Failure.incomplete))
                 return

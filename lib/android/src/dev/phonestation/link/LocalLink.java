@@ -30,8 +30,6 @@ import java.util.function.LongSupplier;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import dev.phonestation.SharePaths;
@@ -46,21 +44,6 @@ public final class LocalLink {
     public static final String PATH = "/v2/link";
     public static final String ADDRESS = "ws://127.0.0.1:8765/v2/link";
     static final int FRAME_LIMIT = LinkFrame.HEADER + LinkFrame.MAIN_PAYLOAD;
-    /** The next gallery frame ends that connection instead of being written. */
-    public static volatile boolean failNextGalleryWrite;
-    /** While set, a gallery writer leaves frames queued so a test can fill the two slots. */
-    public static volatile boolean pauseGalleryWrite;
-    public static final Object galleryPause = new Object();
-    /** Sum of bytes by which a dropped gallery frame exceeded the link limit. */
-    public static final AtomicInteger galleryOverflow = new AtomicInteger();
-
-    /** Lets paused gallery writers continue. */
-    public static void resumeGalleryWrites() {
-        pauseGalleryWrite = false;
-        synchronized (galleryPause) {
-            galleryPause.notifyAll();
-        }
-    }
 
     private LocalLink() {}
 
@@ -363,12 +346,6 @@ public final class LocalLink {
         private boolean offerBanned;
         private OfferSlot offerSlot;
         private int offerShareWrites;
-        private final Object galleryLock = new Object();
-        private final LinkedHashMap<String, Runnable> galleryCancel = new LinkedHashMap<>();
-        private final ArrayBlockingQueue<byte[]> galleryOut = new ArrayBlockingQueue<>(2);
-        private final AtomicInteger galleryWriteCount = new AtomicInteger();
-        private volatile boolean galleryStopped;
-        private volatile Thread galleryWriter;
         private volatile boolean ready;
         private volatile boolean ended;
 
@@ -442,7 +419,7 @@ public final class LocalLink {
             return new Result(msg.state, body);
         }
 
-        /** Writes one call and returns before the result. A gallery fixture uses it to fill one connection. */
+        /** Writes one call and returns before the result. */
         public void writeCall(String op, String method, byte[] params) throws Exception {
             if (!fromMac) {
                 throw new IllegalStateException("mac");
@@ -452,11 +429,6 @@ public final class LocalLink {
             }
             ensureSeal();
             writeMessage(Msg.call(op, method, params));
-        }
-
-        /** Gallery frames this connection has written. A disconnect does not add to the count. */
-        public int galleryWrites() {
-            return galleryWriteCount.get();
         }
 
         /** 按原编号读回执，不提交，也不执行。 */
@@ -890,7 +862,6 @@ public final class LocalLink {
 
         private void finish() {
             ended = true;
-            stopGallery();
             if (events != null) {
                 events.unbind(sessionKey);
             }
@@ -1043,14 +1014,6 @@ public final class LocalLink {
                 String op = msg.op;
                 String chosen = method;
                 dev.phonestation.SharePull.execute(() -> answerShare(chosen, op, args));
-                return;
-            }
-            if ("media.items".equals(method) || "media.albums".equals(method)) {
-                // Return to the read loop. The page thread reads the gallery and writes on its own queue.
-                byte[] args = params;
-                String op = msg.op;
-                String chosen = method;
-                submitGallery(op, () -> job.run(chosen, args));
                 return;
             }
             LinkReceipts.Receipt receipt = receipts.submit(mac, msg.op, method, params, () -> job.run(method, params));
@@ -1208,136 +1171,6 @@ public final class LocalLink {
         private void writeMessage(byte[] payload) throws IOException {
             synchronized (ioLock) {
                 writeLocked(payload);
-            }
-        }
-
-        private void submitGallery(String op, Callable<byte[]> work) {
-            ensureGalleryWriter();
-            AtomicBoolean delivered = new AtomicBoolean();
-            Runnable cancel = dev.phonestation.MediaPages.submit(
-                    work,
-                    body -> deliverGallery(op, "complete", body, delivered),
-                    error -> deliverGallery(op, "failed", dev.phonestation.CallFailure.body(error), delivered));
-            boolean cancelNow;
-            synchronized (galleryLock) {
-                cancelNow = !delivered.get() && (galleryStopped || ended);
-                if (!delivered.get() && !galleryStopped && !ended) {
-                    galleryCancel.put(op, cancel);
-                }
-            }
-            if (cancelNow) {
-                cancel.run();
-            }
-        }
-
-        private void deliverGallery(String op, String state, byte[] body, AtomicBoolean delivered) {
-            synchronized (galleryLock) {
-                if (!delivered.compareAndSet(false, true)) {
-                    return;
-                }
-                galleryCancel.remove(op);
-                if (galleryStopped || ended) {
-                    return;
-                }
-            }
-            if (!offerGallery(galleryFrame(op, state, body))) {
-                failGallery();
-            }
-        }
-
-        private byte[] galleryFrame(String op, String state, byte[] body) {
-            byte[] frame = Msg.result(op, state, body);
-            if (frame.length <= LinkFlow.MAX_MESSAGE) {
-                return frame;
-            }
-            galleryOverflow.addAndGet(frame.length - LinkFlow.MAX_MESSAGE);
-            return Msg.result(op, "complete", dev.phonestation.MediaPages.resultTooLarge());
-        }
-
-        private boolean offerGallery(byte[] frame) {
-            synchronized (galleryLock) {
-                if (galleryStopped || ended) {
-                    return true;
-                }
-                return galleryOut.offer(frame);
-            }
-        }
-
-        private void ensureGalleryWriter() {
-            synchronized (galleryLock) {
-                if (galleryWriter != null || galleryStopped || ended) {
-                    return;
-                }
-                Thread thread = new Thread(this::drainGallery, "local-link-gallery");
-                thread.setDaemon(true);
-                galleryWriter = thread;
-                thread.start();
-            }
-        }
-
-        private void drainGallery() {
-            try {
-                while (!galleryStopped) {
-                    synchronized (galleryPause) {
-                        while (pauseGalleryWrite && !galleryStopped) {
-                            galleryPause.wait(50);
-                        }
-                    }
-                    if (galleryStopped) {
-                        return;
-                    }
-                    byte[] frame = galleryOut.poll(50, TimeUnit.MILLISECONDS);
-                    if (frame == null) {
-                        continue;
-                    }
-                    if (galleryStopped) {
-                        return;
-                    }
-                    if (failNextGalleryWrite) {
-                        failNextGalleryWrite = false;
-                        failGallery();
-                        return;
-                    }
-                    writeMessage(frame);
-                    galleryWriteCount.incrementAndGet();
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            } catch (Exception error) {
-                failGallery();
-            }
-        }
-
-        private void failGallery() {
-            stopGallery();
-            wire.close();
-        }
-
-        private void stopGallery() {
-            List<Runnable> pending;
-            Thread writer;
-            synchronized (galleryLock) {
-                if (galleryStopped) {
-                    return;
-                }
-                galleryStopped = true;
-                pending = new ArrayList<>(galleryCancel.values());
-                galleryCancel.clear();
-                galleryOut.clear();
-                writer = galleryWriter;
-            }
-            if (writer != null) {
-                writer.interrupt();
-            }
-            synchronized (galleryPause) {
-                galleryPause.notifyAll();
-            }
-            for (Runnable cancel : pending) {
-                try {
-                    cancel.run();
-                } catch (RuntimeException ignored) {
-                    // Cancelling one read must not keep the others.
-                }
             }
         }
 

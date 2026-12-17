@@ -19,8 +19,6 @@ public final class ShellUserService extends Binder {
     static final int EXECUTE = IBinder.FIRST_CALL_TRANSACTION;
     /** 进程内列目录。不启动 sh，也不执行命令。 */
     static final int LIST = IBinder.FIRST_CALL_TRANSACTION + 1;
-    /** 卸一个普通应用。命令没卸掉时，在这个进程里点系统确认。 */
-    static final int UNINSTALL = IBinder.FIRST_CALL_TRANSACTION + 2;
     static final int DESTROY = 16_777_115;
     private final int ownerUid;
     private final DirectoryListing.Snapshot snapshot = new DirectoryListing.Snapshot();
@@ -41,7 +39,7 @@ public final class ShellUserService extends Binder {
             System.exit(0);
             return true;
         }
-        if (code != EXECUTE && code != LIST && code != UNINSTALL) {
+        if (code != EXECUTE && code != LIST) {
             return super.onTransact(code, data, reply, flags);
         }
         data.enforceInterface(DESCRIPTOR);
@@ -50,9 +48,6 @@ public final class ShellUserService extends Binder {
         }
         if (code == LIST) {
             return list(data, reply);
-        }
-        if (code == UNINSTALL) {
-            return directUninstall(data, reply);
         }
         Json result;
         try {
@@ -74,20 +69,6 @@ public final class ShellUserService extends Binder {
             result = Json.obj().put("error", "无法启动或读取 shell；请核实操作结果");
         } catch (IllegalArgumentException error) {
             result = Json.obj().put("error", error.getMessage());
-        }
-        reply.writeNoException();
-        reply.writeString(result.emit());
-        return true;
-    }
-
-    private boolean directUninstall(Parcel data, Parcel reply) {
-        String packageName = data.readString();
-        Json result;
-        int uid = Process.myUid();
-        if (uid != 2000 && uid != 0) {
-            result = Json.obj().put("error", "执行服务没有 shell/root 身份");
-        } else {
-            result = AppUninstallSession.run(packageName);
         }
         reply.writeNoException();
         reply.writeString(result.emit());
