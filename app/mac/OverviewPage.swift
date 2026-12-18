@@ -5,22 +5,22 @@ struct OverviewPage: View {
 
     var body: some View {
         StationPageScroll {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: StationSpace.xl) {
                 VStack(spacing: 0) {
                     DeviceOverview(station: station)
                     ScreenActionRow(station: station, includesFiles: true)
-                        .padding(8)
+                        .padding(StationSpace.xs)
                         .background(StationPalette.tile)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.09))
                         .allowsHitTesting(false)
                 }
                 StationOperationFeedback(station: station)
                 if station.remoteControls.pendingCapture != nil {
-                    HStack {
+                    HStack(spacing: StationSpace.xs) {
                         Button(StationL10n.text(station.remoteControls.captureRecoveryTitle)) { station.remoteControls.recoverCapture() }
                         Button(StationL10n.text("放弃并清理")) { station.remoteControls.discardCapture() }
                     }
@@ -32,49 +32,60 @@ struct OverviewPage: View {
                     Button { station.showWorkspace(.screen) } label: {
                         Label(StationL10n.format("{0} 个最近的截图或录屏", "\(station.files.recentFiles.count)"),
                               systemImage: "photo.on.rectangle")
+                            .stationText(.body)
                     }
                     .buttonStyle(.link)
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 40)
-            .padding(.bottom, 28)
+            .stationPageContent(top: 36, bottom: StationSpace.xl)
         }
     }
 
     @ViewBuilder private var attention: some View {
         let issues = station.health.issues
         if !station.isPhonePaused && (!issues.isEmpty || station.health.failure != nil) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(StationL10n.text("需要处理")).stationFont(size: 17, weight: .semibold)
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: StationSpace.xs) {
+                    Text(StationL10n.text("需要处理"))
+                        .stationText(.sectionTitle)
                         .accessibilityAddTraits(.isHeader)
                     if !issues.isEmpty {
-                        Text(issues.count.formatted()).stationFont(size: 13, weight: .medium)
-                            .foregroundStyle(StationPalette.secondaryInk).monospacedDigit()
+                        Text(issues.count.formatted())
+                            .stationText(.label)
+                            .foregroundStyle(StationPalette.secondaryInk)
+                            .monospacedDigit()
                     }
                 }
                 ForEach(issues) { issue in
                     Button { station.openIssue(issue) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "exclamationmark.circle").foregroundStyle(StationPalette.caution)
+                        HStack(spacing: StationSpace.sm) {
+                            Image(systemName: "exclamationmark.circle")
+                                .font(.system(size: 14, weight: .regular))
+                                .frame(width: StationMetrics.rowIconWidth)
+                                .foregroundStyle(StationPalette.caution)
                                 .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(StationL10n.text(issue.title)).stationFont(size: 14, weight: .medium)
-                                Text(StationL10n.text(issue.detail)).stationFont(size: 12).foregroundStyle(StationPalette.secondaryInk)
+                            VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                                Text(StationL10n.text(issue.title))
+                                    .stationText(.bodyMedium)
+                                Text(StationL10n.text(issue.detail))
+                                    .stationText(.caption)
+                                    .foregroundStyle(StationPalette.secondaryInk)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                                .foregroundStyle(StationPalette.secondaryInk).accessibilityHidden(true)
+                            Spacer(minLength: StationSpace.xs)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(StationPalette.secondaryInk)
+                                .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, StationSpace.sm)
                         .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressFadeStyle())
-                    .background(StationPalette.caution.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-                    .background { HoverWash(radius: 8) }
+                    .background(StationPalette.caution.opacity(0.07), in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                    .background { HoverWash(radius: StationRadius.sm) }
                 }
                 if let failure = station.health.failure {
                     StationRows.navigationRow(failure, symbol: "exclamationmark.circle", needsAttention: true) {
@@ -92,15 +103,15 @@ private struct DeviceOverview: View {
 
     var body: some View {
         let connection = station.workstationConnection
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 9) {
+        HStack(spacing: StationSpace.lg) {
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
                 DeskDeviceMenu(station: station)
                 Text(detail(connection))
-                    .stationFont(size: 13)
+                    .stationText(.body)
                     .foregroundStyle(StationPalette.deviceInk.opacity(0.83))
                     .fixedSize(horizontal: false, vertical: true)
                 deviceActions(connection)
-                .padding(.top, 5)
+                    .padding(.top, StationSpace.xxs)
             }
             Spacer(minLength: 0)
             if textFactor <= 1.25 {
@@ -109,39 +120,40 @@ private struct DeviceOverview: View {
             }
         }
         .foregroundStyle(StationPalette.deviceInk)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 23)
+        .padding(.horizontal, StationSpace.xl)
+        .padding(.vertical, StationSpace.lg)
         .background(StationPalette.deviceSurface)
     }
 
     @ViewBuilder private func deviceActions(_ connection: WorkstationConnection) -> some View {
-        let buttons = HStack(spacing: 8) {
+        let buttons = HStack(spacing: StationSpace.xs) {
             Button {
                 if connection.phase == .paused { station.openFeatures() }
                 else { station.showSettings(.connection) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: StationSpace.xxs) {
                     Text(StationL10n.text(connection.phase == .paused ? "查看恢复方法" : "连接设置"))
-                        .stationFont(size: 12, weight: .medium)
-                    Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .semibold))
+                        .stationText(.label)
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 10, weight: .semibold))
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous))
             }
             .buttonStyle(.plain)
             findPhoneButton
         }
         if textFactor > 1.25 {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
                 buttons
                 if connection.phase == .online, let battery = station.link.battery {
                     DeskBattery(reading: battery)
                 }
             }
         } else {
-            HStack(spacing: 14) {
+            HStack(spacing: StationSpace.sm) {
                 buttons
                 if connection.phase == .online, let battery = station.link.battery {
                     DeskBattery(reading: battery)
@@ -156,17 +168,17 @@ private struct DeviceOverview: View {
         return Button {
             station.remoteControls.setFindPhone(!ringing)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: StationSpace.xxs) {
                 Image(systemName: ringing ? "bell.fill" : "bell.badge")
                     .font(.system(size: 11, weight: .medium))
                     .accessibilityHidden(true)
                 Text(StationL10n.text(ringing ? "停止响铃" : "找手机"))
-                    .stationFont(size: 12, weight: .medium)
+                    .stationText(.label)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, 6)
             .background(ringing ? StationPalette.caution.opacity(0.32) : .white.opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 6))
+                        in: RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -227,7 +239,7 @@ struct DeskBattery: View {
         } icon: {
             Image(systemName: reading.charging ? "battery.100.bolt" : "battery.\(level)percent")
         }
-        .stationFont(size: 12)
+        .stationText(.caption)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reading.charging
             ? StationL10n.format("电量 {0}%，充电中", "\(reading.percent)")
@@ -240,18 +252,24 @@ struct TransferList: View {
 
     var body: some View {
         if !queue.items.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(StationL10n.text("传到手机")).font(.headline)
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
+                Text(StationL10n.text("传到手机"))
+                    .stationText(.label)
+                    .foregroundStyle(.secondary)
                 ForEach(queue.items) { item in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.displayName).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: StationSpace.xs) {
+                        VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                            Text(item.displayName)
+                                .stationText(.body)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Text(detail(item))
-                                .font(.caption.monospacedDigit())
+                                .stationText(.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: StationSpace.xs)
                         action(item)
                     }
                     .accessibilityElement(children: .combine)
@@ -306,15 +324,15 @@ struct RelayPage: View {
     @ObservedObject var station: Station
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
             Picker(StationL10n.text("接力"), selection: $station.relayTab) {
                 Text(StationL10n.text("剪贴板")).tag(RelayTab.clipboard)
                 Text(StationL10n.text("通知")).tag(RelayTab.notifications)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
+            .padding(.horizontal, StationSpace.pageHorizontal)
+            .padding(.top, StationSpace.xxs)
             if station.relayTab == .clipboard {
                 ClipboardPage(station: station, clipboard: station.clipboard)
             } else {
@@ -400,7 +418,7 @@ struct PeripheralsPage: View {
 
     var body: some View {
         StationPageScroll {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: StationSpace.md) {
                 VStack(spacing: 0) {
                     microphone
                     StationRows.groupDivider
@@ -409,9 +427,7 @@ struct PeripheralsPage: View {
                 .elevatedGroup()
                 StationOperationFeedback(station: station)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            .stationPageContent()
         }
     }
 
@@ -426,50 +442,54 @@ struct PeripheralsPage: View {
         }()
         let symbol = offer.iconSecondary ? Color.secondary
             : (microphone.status == .receiving ? StationPalette.connected : blocked ? StationPalette.caution : Color.primary)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+        return VStack(alignment: .leading, spacing: StationSpace.xs) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: microphone.status == .receiving ? "mic.fill" : "mic")
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(symbol)
-                    .frame(width: 20)
+                    .frame(width: StationMetrics.rowIconWidth)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     let status = offer.status ?? microphone.subtitle
                     Text(StationL10n.text("手机工位麦克风"))
+                        .stationText(.body)
                         .background(PeripheralControlMark(name: "手机工位麦克风"))
                     Text(StationL10n.text(status))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .stationText(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .background(PeripheralControlMark(name: status))
                     if !offer.detail.isEmpty {
                         Text(StationL10n.text(offer.detail))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .stationText(.caption)
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .background(PeripheralControlMark(name: offer.detail))
                     }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: StationSpace.xs)
                 if offer.showsActions { microphoneAction(hideConnectionSettings: offer.hidesConnectionSettings) }
             }
             if offer.showsModes {
                 captureChoices
             }
         }
-        .padding(10)
+        .padding(.horizontal, StationSpace.sm)
+        .padding(.vertical, 10)
     }
 
     /// A property of this microphone, not a page switch. Radios stay in the title column.
     private var captureChoices: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: StationSpace.xxs) {
             Text(StationL10n.text("收音内容"))
-                .font(.caption)
+                .stationText(.label)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 6)
-                .padding(.bottom, 2)
             ForEach(MicrophoneCaptureMode.allCases, id: \.self) { mode in
                 captureChoice(mode)
             }
         }
-        .padding(.leading, 24)
+        .padding(.leading, StationMetrics.rowSubtitleLeading - 6)
         .background(PeripheralControlMark(name: "收音内容"))
         .background(PeripheralControlMark(name: "原样收音"))
         .background(PeripheralControlMark(name: "抑制外放"))
@@ -491,31 +511,32 @@ struct PeripheralsPage: View {
         return Button {
             station.microphone.setMode(mode)
         } label: {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: StationSpace.xs) {
                 Image(systemName: selected ? "circle.inset.filled" : "circle")
                     .font(.system(size: 12))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                     .frame(width: 16, height: 16)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     Text(StationL10n.text(mode.title))
+                        .stationText(.body)
                     Text(StationL10n.text(mode.detail))
-                        .font(.caption)
+                        .stationText(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 5)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
         .focused($focusedCapture, equals: mode)
-        .background { HoverWash(radius: 6) }
+        .background { HoverWash(radius: StationRadius.sm) }
         .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .strokeBorder(focusedCapture == mode ? Color.accentColor : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }
@@ -563,9 +584,9 @@ struct DiscoverPage: View {
 
     var body: some View {
         StationPageScroll {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: StationSpace.md) {
                 Text(StationL10n.text("一些不常使用但有趣的工位玩法。"))
-                    .font(.subheadline)
+                    .stationText(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {
@@ -583,9 +604,7 @@ struct DiscoverPage: View {
                 }
                 StationOperationFeedback(station: station)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            .stationPageContent()
         }
     }
 }

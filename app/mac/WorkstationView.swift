@@ -24,7 +24,7 @@ struct WorkstationView: View {
                         }
                     }
                     pageContent
-                        .padding(.top, station.page.isWorkspaceNested ? 20 : 0)
+                        .padding(.top, station.page.isWorkspaceNested ? StationSpace.lg : 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -77,39 +77,40 @@ struct DeskRail<Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Label {
-                Text(StationL10n.text(title)).stationFont(size: 16, weight: .semibold)
+                Text(StationL10n.text(title))
+                    .stationText(.sectionTitle)
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: mark)
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(StationPalette.deviceInk)
-                    .frame(width: 31, height: 31)
-                    .background(StationPalette.deviceSurface, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(width: 32, height: 32)
+                    .background(StationPalette.deviceSurface, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 47)
-            .padding(.bottom, 22)
+            .padding(.horizontal, StationSpace.md)
+            .padding(.top, 44)
+            .padding(.bottom, StationSpace.lg)
 
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(pages, id: \.self) { page in
                         DeskDestination(title: page.title, mark: page.mark, selected: page == current) { choose(page) }
-                            .padding(.top, [.screen, .relay, .ai, .activity, .discover].contains(page) ? 7 : 0)
+                            .padding(.top, [.screen, .relay, .ai, .activity, .discover].contains(page) ? StationSpace.xs : 0)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, StationSpace.sm)
                 .padding(.vertical, 2)
             }
             .frame(maxHeight: .infinity)
 
             footer()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, StationSpace.sm)
         }
-        .frame(width: min(258, max(208, 208 * textFactor)))
+        .frame(width: min(StationMetrics.sidebarMaxWidth, max(StationMetrics.sidebarMinWidth, StationMetrics.sidebarMinWidth * textFactor)))
         .background(StationPalette.rail)
-        .overlay(alignment: .trailing) { Divider().accessibilityHidden(true) }
+        .overlay(alignment: .trailing) { StationRows.verticalDivider.accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
     }
 }
@@ -123,31 +124,31 @@ struct DeskDestination: View {
 
     var body: some View {
         Button(action: choose) {
-            HStack(spacing: 10) {
+            HStack(spacing: StationSpace.xs) {
                 Image(systemName: mark)
                     .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                    .frame(width: 20)
+                    .frame(width: StationMetrics.rowIconWidth)
                     .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .stationFont(size: 14, weight: selected ? .semibold : .regular)
+                    .stationText(.body, weight: selected ? .semibold : .regular)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.78))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, StationSpace.sm)
             .padding(.vertical, 6)
-            .frame(minHeight: 33)
+            .frame(minHeight: StationMetrics.sidebarItemHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
         .focused($focused)
         .background {
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .fill(Color.primary.opacity(selected ? 0.085 : 0))
-            HoverWash(radius: 7)
+            HoverWash(radius: StationRadius.sm)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }
@@ -160,16 +161,16 @@ struct DeskPageHeading<Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .firstTextBaseline, spacing: StationSpace.md) {
             Text(StationL10n.text(title))
-                .stationFont(size: 26, weight: .semibold)
+                .stationText(.pageTitle)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             accessory()
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, StationSpace.pageHorizontal)
         .padding(.top, 32)
-        .padding(.bottom, 20)
+        .padding(.bottom, StationSpace.lg)
     }
 }
 
@@ -199,10 +200,10 @@ struct DeskDeviceMenu: View {
     }
 
     private var name: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StationSpace.xxs) {
             if compact { Image(systemName: "iphone").accessibilityHidden(true) }
             Text(StationL10n.text(station.workstationDeviceName))
-                .stationFont(size: compact ? 12 : 31, weight: compact ? .medium : .semibold)
+                .stationText(compact ? .label : .deviceTitle)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(compact ? Color.secondary : StationPalette.deviceInk)

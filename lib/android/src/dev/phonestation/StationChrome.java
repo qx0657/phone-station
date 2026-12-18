@@ -33,12 +33,25 @@ import android.view.inputmethod.EditorInfo;
 final class StationChrome {
     static final class Metrics {
         static final int pagePad = 18;
-        static final int cardGap = 14;
+        static final int cardGap = 12;
+        static final int cardPad = 16;
+        static final int dialogPad = 20;
+        static final int heroSp = 26;
+        static final int pageTitleSp = 22;
         static final int titleSp = 20;
         static final int bodySp = 16;
         static final int captionSp = 14;
-        static final int heroSp = 26;
+        static final int codeSp = 13;
+        static final int microSp = 12;
         static final int touch = 48;
+        static final int factMin = 48;
+        static final int primaryButton = 52;
+        static final int rowMin = 56;
+        static final int listRowMin = 60;
+        static final int tallRowMin = 68;
+        static final int cardRadius = 16;
+        static final int controlRadius = 12;
+        static final int chipRadius = 10;
 
         private Metrics() {}
     }
@@ -134,7 +147,7 @@ final class StationChrome {
         if (!night) {
             card.setElevation(dp(1) + activity.getResources().getDisplayMetrics().density * 0.5f);
         }
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setPadding(dp(Metrics.cardPad), dp(Metrics.cardPad), dp(Metrics.cardPad), dp(Metrics.cardPad));
         LinearLayout.LayoutParams params = matchWrap();
         if (column.getChildCount() > 0) {
             params.topMargin = dp(Metrics.cardGap);
@@ -201,9 +214,9 @@ final class StationChrome {
     /** 分组标题右侧的总开关；标题可换行，开关始终保留独立点击空间。 */
     Switch groupSwitch(LinearLayout card, String label, String controlLabel) {
         LinearLayout line = row();
-        line.setMinimumHeight(dp(60));
-        line.setPadding(dp(16), dp(6), dp(8), 0);
-        TextView title = text(20);
+        line.setMinimumHeight(dp(Metrics.rowMin));
+        line.setPadding(dp(Metrics.cardPad), dp(4), dp(8), 0);
+        TextView title = text(Metrics.titleSp);
         title.setText(StationText.translate(label));
         title.setTypeface(medium);
         title.setIncludeFontPadding(false);
@@ -216,7 +229,7 @@ final class StationChrome {
         toggle.setId(View.generateViewId());
         toggle.setContentDescription(StationText.translate(controlLabel));
         toggle.setMinimumWidth(dp(54));
-        toggle.setMinimumHeight(dp(48));
+        toggle.setMinimumHeight(dp(Metrics.touch));
         toggle.setSplitTrack(false);
         tintSwitch(toggle);
         title.setLabelFor(toggle.getId());
@@ -231,19 +244,19 @@ final class StationChrome {
 
     void back(String label) {
         LinearLayout bar = row();
-        bar.setMinimumHeight(dp(48));
+        bar.setMinimumHeight(dp(Metrics.touch));
         bar.setPadding(0, dp(2), 0, dp(2));
         FrameLayout hit = new FrameLayout(activity);
-        hit.setMinimumWidth(dp(48));
-        hit.setMinimumHeight(dp(48));
+        hit.setMinimumWidth(dp(Metrics.touch));
+        hit.setMinimumHeight(dp(Metrics.touch));
         ImageView mark = glyph(R.drawable.ic_back, 22, ink());
         hit.addView(mark, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
         hit.setContentDescription(StationText.translate("返回"));
         hit.setClickable(true);
         hit.setOnClickListener(view -> activity.finish());
         ripple(hit);
-        bar.addView(hit, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = text(22);
+        bar.addView(hit, new LinearLayout.LayoutParams(dp(Metrics.touch), dp(Metrics.touch)));
+        TextView title = text(Metrics.pageTitleSp);
         title.setText(StationText.translate(label));
         title.setTypeface(medium);
         title.setIncludeFontPadding(false);
@@ -257,7 +270,7 @@ final class StationChrome {
 
     void homeHeader(String label, View.OnClickListener settings) {
         LinearLayout bar = row();
-        TextView title = text(22);
+        TextView title = text(Metrics.pageTitleSp);
         title.setText(StationText.translate(label));
         title.setTypeface(medium);
         heading(title);
@@ -268,13 +281,13 @@ final class StationChrome {
         settingsButton.setScaleType(ImageView.ScaleType.CENTER);
         settingsButton.setPadding(0, 0, 0, 0);
         settingsButton.setBackground(null);
-        settingsButton.setMinimumWidth(dp(48));
-        settingsButton.setMinimumHeight(dp(48));
+        settingsButton.setMinimumWidth(dp(Metrics.touch));
+        settingsButton.setMinimumHeight(dp(Metrics.touch));
         settingsButton.setContentDescription(StationText.translate("设置"));
         settingsButton.setTooltipText(StationText.translate("设置"));
         settingsButton.setOnClickListener(settings);
         ripple(settingsButton);
-        bar.addView(settingsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        bar.addView(settingsButton, new LinearLayout.LayoutParams(dp(Metrics.touch), dp(Metrics.touch)));
         column.addView(bar, matchWrap());
     }
 
@@ -303,11 +316,11 @@ final class StationChrome {
     Button textAction(String label, View.OnClickListener click) {
         Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         button.setText(StationText.translate(label));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.captionSp);
         button.setTextColor(ink());
         button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
+        button.setMinHeight(dp(Metrics.touch));
+        button.setMinimumHeight(dp(Metrics.touch));
         button.setOnClickListener(click);
         return button;
     }
@@ -317,7 +330,7 @@ final class StationChrome {
     }
 
     Mark mark(int iconRes) {
-        Badge badge = badge(36, 11, iconRes, 20);
+        Badge badge = badge(36, Metrics.chipRadius, iconRes, 20);
         return new Mark(badge.plate, badge.icon, badge.fill);
     }
 
@@ -326,15 +339,15 @@ final class StationChrome {
         LinearLayout line = row();
         boolean stacked = stackedRows();
         if (stacked) { line.setOrientation(LinearLayout.VERTICAL); line.setGravity(Gravity.START); }
-        line.setMinimumHeight(dp(46));
-        line.setPadding(dp(16), dp(6), dp(16), dp(6));
-        TextView name = text(16);
+        line.setMinimumHeight(dp(Metrics.factMin));
+        line.setPadding(dp(Metrics.cardPad), dp(8), dp(Metrics.cardPad), dp(8));
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(label));
         name.setIncludeFontPadding(false);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         line.addView(name, stacked ? matchWrap() : nameParams);
-        TextView value = text(15);
+        TextView value = text(Metrics.captionSp);
         value.setIncludeFontPadding(false);
         value.setGravity(stacked ? Gravity.START : Gravity.END);
         if (stacked) { value.setPadding(0, dp(4), 0, 0); }
@@ -347,18 +360,18 @@ final class StationChrome {
     /** 只读状态。没有底托，避免看起来能点。 */
     Fact fact(LinearLayout card, int iconRes, String label) {
         LinearLayout line = row();
-        line.setMinimumHeight(dp(46));
-        line.setPadding(dp(16), 0, dp(16), 0);
+        line.setMinimumHeight(dp(Metrics.factMin));
+        line.setPadding(dp(Metrics.cardPad), 0, dp(Metrics.cardPad), 0);
         ImageView icon = glyph(iconRes, 22, muted());
         line.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(label));
         name.setIncludeFontPadding(false);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nameParams.setMarginStart(dp(14));
+        nameParams.setMarginStart(dp(12));
         line.addView(name, nameParams);
-        TextView value = text(15);
+        TextView value = text(Metrics.captionSp);
         value.setIncludeFontPadding(false);
         value.setGravity(Gravity.END);
         line.addView(value, wrap());
@@ -373,10 +386,10 @@ final class StationChrome {
     Control switchRow(LinearLayout card, int iconRes, String label, boolean localize) {
         Mark mark = mark(iconRes);
         LinearLayout line = row();
-        line.setMinimumHeight(dp(56));
+        line.setMinimumHeight(dp(Metrics.rowMin));
         line.setPadding(dp(14), 0, dp(8), 0);
         line.addView(mark.plate, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(localize ? StationText.translate(label) : label);
         name.setIncludeFontPadding(false);
         // Let long names grow with the user's font size.
@@ -388,7 +401,7 @@ final class StationChrome {
         toggle.setId(View.generateViewId());
         toggle.setContentDescription(localize ? StationText.translate(label) : label);
         toggle.setMinimumWidth(dp(54));
-        toggle.setMinimumHeight(dp(48));
+        toggle.setMinimumHeight(dp(Metrics.touch));
         toggle.setSplitTrack(false);
         tintSwitch(toggle);
         name.setLabelFor(toggle.getId());
@@ -409,7 +422,7 @@ final class StationChrome {
         line.setMinimumHeight(dp(Metrics.touch));
         line.setPadding(dp(8), 0, dp(8), dp(8));
         TextView previous = pageAction("上一页");
-        TextView label = text(14);
+        TextView label = text(Metrics.captionSp);
         label.setGravity(Gravity.CENTER);
         label.setTextColor(muted());
         TextView next = pageAction("下一页");
@@ -423,7 +436,7 @@ final class StationChrome {
     }
 
     private TextView pageAction(String label) {
-        TextView view = text(16);
+        TextView view = text(Metrics.bodySp);
         view.setMinHeight(dp(Metrics.touch));
         view.setGravity(Gravity.CENTER);
         view.setText(StationText.translate(label));
@@ -457,16 +470,16 @@ final class StationChrome {
 
     void issueRow(LinearLayout parent, String title, String detail, View.OnClickListener click) {
         LinearLayout line = row();
-        line.setMinimumHeight(dp(56));
-        line.setPadding(dp(16), dp(10), dp(14), dp(10));
+        line.setMinimumHeight(dp(Metrics.rowMin));
+        line.setPadding(dp(Metrics.cardPad), dp(10), dp(14), dp(10));
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(title));
         name.setTypeface(medium);
         name.setTextColor(waiting());
         words.addView(name, matchWrap());
-        TextView explanation = text(14);
+        TextView explanation = text(Metrics.captionSp);
         explanation.setText(StationText.translate(detail));
         explanation.setTextColor(muted());
         explanation.setLineSpacing(0, 1.2f);
@@ -498,10 +511,10 @@ final class StationChrome {
         mark.fill.setColor(color(R.color.well));
         mark.icon.setColorFilter(ink(), PorterDuff.Mode.SRC_IN);
         LinearLayout line = row();
-        line.setMinimumHeight(dp(56));
+        line.setMinimumHeight(dp(Metrics.rowMin));
         line.setPadding(dp(14), 0, dp(10), 0);
         line.addView(mark.plate, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(label));
         name.setIncludeFontPadding(false);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
@@ -512,14 +525,14 @@ final class StationChrome {
         words.setPadding(0, dp(10), 0, dp(10));
         words.addView(name, matchWrap());
         if (subtitle != null) {
-            TextView detail = text(14);
+            TextView detail = text(Metrics.captionSp);
             detail.setText(StationText.translate(subtitle));
             detail.setTextColor(muted());
             detail.setPadding(0, dp(4), 0, 0);
             words.addView(detail, matchWrap());
         }
         line.addView(words, nameParams);
-        TextView value = text(15);
+        TextView value = text(Metrics.captionSp);
         value.setIncludeFontPadding(false);
         value.setGravity(stacked ? Gravity.START : Gravity.END);
         if (!stacked) {
@@ -551,14 +564,14 @@ final class StationChrome {
     }
 
     TextView address(LinearLayout card) {
-        TextView view = text(13);
+        TextView view = text(Metrics.codeSp);
         view.setTypeface(Typeface.MONOSPACE);
         view.setTextColor(muted());
         view.setIncludeFontPadding(false);
         view.setTextIsSelectable(true);
-        view.setPadding(dp(10), dp(8), dp(10), dp(8));
+        view.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable chip = new GradientDrawable();
-        chip.setCornerRadius(dp(10));
+        chip.setCornerRadius(dp(Metrics.chipRadius));
         chip.setColor(color(R.color.page));
         view.setBackground(chip);
         LinearLayout.LayoutParams params = matchWrap();
@@ -570,11 +583,11 @@ final class StationChrome {
     }
 
     TextView paragraph(LinearLayout parent, String value) {
-        TextView view = text(14);
+        TextView view = text(Metrics.captionSp);
         view.setText(StationText.translate(value));
         view.setTextColor(muted());
         view.setLineSpacing(0, 1.2f);
-        view.setPadding(dp(16), dp(8), dp(16), dp(12));
+        view.setPadding(dp(Metrics.cardPad), dp(8), dp(Metrics.cardPad), dp(12));
         parent.addView(view, matchWrap());
         return view;
     }
@@ -582,19 +595,19 @@ final class StationChrome {
     EditText field(LinearLayout parent, String label, String hint, boolean secret) {
         LinearLayout group = new LinearLayout(activity);
         group.setOrientation(LinearLayout.VERTICAL);
-        group.setPadding(dp(16), dp(10), dp(16), dp(8));
-        TextView title = text(14);
+        group.setPadding(dp(Metrics.cardPad), dp(10), dp(Metrics.cardPad), dp(8));
+        TextView title = text(Metrics.captionSp);
         title.setText(StationText.translate(label));
         title.setTypeface(medium);
         group.addView(title, matchWrap());
         EditText input = new EditText(activity);
         input.setId(View.generateViewId());
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
         input.setTextColor(ink());
         input.setHintTextColor(muted());
         input.setHint(StationText.translate(hint));
         input.setSingleLine(true);
-        input.setMinimumHeight(dp(48));
+        input.setMinimumHeight(dp(Metrics.touch));
         input.setInputType(secret ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -610,8 +623,8 @@ final class StationChrome {
         Button button = new Button(activity);
         button.setText(StationText.translate(label));
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        int height = primary ? 52 : Metrics.touch;
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
+        int height = primary ? Metrics.primaryButton : Metrics.touch;
         button.setMinHeight(dp(height));
         button.setMinimumHeight(dp(height));
         if (primary) {
@@ -624,8 +637,8 @@ final class StationChrome {
         }
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = matchWrap();
-        params.setMarginStart(dp(16));
-        params.setMarginEnd(dp(16));
+        params.setMarginStart(dp(Metrics.cardPad));
+        params.setMarginEnd(dp(Metrics.cardPad));
         params.topMargin = dp(8);
         params.bottomMargin = dp(8);
         parent.addView(button, params);
@@ -633,12 +646,12 @@ final class StationChrome {
     }
 
     Notice notice(LinearLayout card) {
-        TextView view = text(14);
+        TextView view = text(Metrics.captionSp);
         view.setIncludeFontPadding(false);
         view.setLineSpacing(0f, 1.25f);
         view.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(dp(12));
+        fill.setCornerRadius(dp(Metrics.controlRadius));
         view.setBackground(fill);
         view.setVisibility(View.GONE);
         LinearLayout.LayoutParams params = matchWrap();
@@ -977,12 +990,13 @@ final class StationChrome {
     }
 
     TextView sectionLabel(LinearLayout parent, String title) {
-        TextView view = text(13);
+        TextView view = text(Metrics.captionSp);
         view.setText(StationText.translate(title));
+        view.setTypeface(medium);
         view.setTextColor(muted());
         heading(view);
         LinearLayout.LayoutParams params = matchWrap();
-        params.topMargin = dp(14);
+        params.topMargin = dp(16);
         params.bottomMargin = dp(4);
         parent.addView(view, params);
         return view;
@@ -1014,10 +1028,10 @@ final class StationChrome {
         Button button = new Button(activity);
         button.setText(StationText.translate(label));
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        button.setMinHeight(dp(52));
-        button.setMinimumHeight(dp(52));
-        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.bodySp);
+        button.setMinHeight(dp(Metrics.primaryButton));
+        button.setMinimumHeight(dp(Metrics.primaryButton));
+        button.setPadding(dp(16), 0, dp(16), 0);
         int foreground = primary ? color(R.color.on_held) : color(R.color.note_text);
         Drawable mark = activity.getDrawable(icon);
         if (mark != null) {
@@ -1028,7 +1042,7 @@ final class StationChrome {
             button.setCompoundDrawablePadding(dp(8));
         }
         GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(dp(16));
+        fill.setCornerRadius(dp(Metrics.cardRadius));
         fill.setColor(primary ? color(R.color.held) : color(R.color.well));
         button.setBackground(fill);
         button.setTextColor(foreground);
@@ -1039,7 +1053,7 @@ final class StationChrome {
             params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (actionBar.getChildCount() > 0) {
-                params.topMargin = dp(11);
+                params.topMargin = dp(Metrics.cardGap);
             }
         } else if (actionBar.getChildCount() == 0) {
             params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1049,7 +1063,7 @@ final class StationChrome {
             firstParams.weight = 1.75f;
             first.setLayoutParams(firstParams);
             params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            params.setMarginStart(dp(11));
+            params.setMarginStart(dp(Metrics.cardGap));
         }
         actionBar.addView(button, params);
         return button;
@@ -1059,7 +1073,7 @@ final class StationChrome {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(dp(16));
+        fill.setCornerRadius(dp(Metrics.cardRadius));
         fill.setColor(color(R.color.rose));
         box.setBackground(fill);
         box.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
@@ -1082,19 +1096,19 @@ final class StationChrome {
                     ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
         }
         LinearLayout row = row();
-        row.setMinimumHeight(dp(70));
+        row.setMinimumHeight(dp(Metrics.tallRowMin));
         row.setPadding(dp(12), dp(8), dp(8), dp(8));
         row.addView(glyph(icon, 22, color(R.color.error)), new LinearLayout.LayoutParams(dp(22), dp(22)));
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(10), 0, dp(8), 0);
-        TextView name = text(14);
+        words.setPadding(dp(12), 0, dp(8), 0);
+        TextView name = text(Metrics.captionSp);
         name.setText(StationText.translate(title));
         name.setTypeface(medium);
         name.setTextColor(color(R.color.note_text));
         words.addView(name, matchWrap());
         if (subtitle != null && !subtitle.isEmpty()) {
-            TextView detail = text(12);
+            TextView detail = text(Metrics.microSp);
             detail.setText(StationText.translate(subtitle));
             detail.setTextColor(muted());
             detail.setPadding(0, dp(2), 0, 0);
@@ -1104,14 +1118,14 @@ final class StationChrome {
         Button button = new Button(activity);
         button.setText(StationText.translate(actionLabel));
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.captionSp);
         button.setMinWidth(dp(64));
         button.setMinimumWidth(dp(64));
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
+        button.setMinHeight(dp(Metrics.touch));
+        button.setMinimumHeight(dp(Metrics.touch));
         button.setPadding(dp(8), 0, dp(8), 0);
         GradientDrawable chip = new GradientDrawable();
-        chip.setCornerRadius(dp(10));
+        chip.setCornerRadius(dp(Metrics.chipRadius));
         chip.setColor(color(R.color.error));
         button.setBackground(chip);
         button.setTextColor(color(R.color.on_held));
@@ -1128,10 +1142,10 @@ final class StationChrome {
         Button button = new Button(activity);
         button.setText(StationText.translate(label));
         button.setAllCaps(false);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, Metrics.captionSp);
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        button.setMinHeight(dp(54));
-        button.setMinimumHeight(dp(54));
+        button.setMinHeight(dp(Metrics.rowMin));
+        button.setMinimumHeight(dp(Metrics.rowMin));
         button.setPadding(dp(14), dp(8), dp(12), dp(8));
         int ink = color(R.color.waiting);
         Drawable mark = activity.getDrawable(icon);
@@ -1149,7 +1163,7 @@ final class StationChrome {
         button.setCompoundDrawablesRelative(mark, null, arrow, null);
         button.setCompoundDrawablePadding(dp(8));
         GradientDrawable fill = new GradientDrawable();
-        fill.setCornerRadius(dp(14));
+        fill.setCornerRadius(dp(Metrics.controlRadius));
         fill.setColor(color(R.color.soft));
         button.setBackground(fill);
         button.setTextColor(ink);
@@ -1176,27 +1190,27 @@ final class StationChrome {
         LinearLayout line = new LinearLayout(activity);
         line.setOrientation(large ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         line.setGravity(large ? Gravity.CENTER_VERTICAL : Gravity.CENTER_VERTICAL);
-        line.setMinimumHeight(dp(61));
+        line.setMinimumHeight(dp(Metrics.listRowMin));
         line.setPadding(0, dp(8), 0, dp(8));
         LinearLayout body = row();
         body.addView(glyph(icon, 21, ink()), new LinearLayout.LayoutParams(dp(21), dp(21)));
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(12), 0, dp(8), 0);
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(title));
         name.setTextColor(color(R.color.note_text));
         name.setTypeface(medium);
         words.addView(name, matchWrap());
         if (sub != null && !sub.isEmpty()) {
-            TextView detail = text(13);
+            TextView detail = text(Metrics.captionSp);
             detail.setText(StationText.translate(sub));
             detail.setTextColor(muted());
             detail.setPadding(0, dp(2), 0, 0);
             words.addView(detail, matchWrap());
         }
         body.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView end = text(13);
+        TextView end = text(Metrics.captionSp);
         end.setText(tail == null ? "" : StationText.translate(tail));
         end.setTextColor(tailColor);
         end.setGravity(Gravity.END);
@@ -1243,18 +1257,18 @@ final class StationChrome {
 
     OptionLine optionLine(LinearLayout parent, int icon, String title, String hint, int hintColor, boolean showDivider) {
         LinearLayout line = row();
-        line.setMinimumHeight(dp(61));
+        line.setMinimumHeight(dp(Metrics.listRowMin));
         line.setPadding(0, dp(8), 0, dp(8));
         line.addView(glyph(icon, 21, ink()), new LinearLayout.LayoutParams(dp(21), dp(21)));
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(12), 0, dp(8), 0);
-        TextView name = text(16);
+        TextView name = text(Metrics.bodySp);
         name.setText(StationText.translate(title));
         name.setTextColor(color(R.color.note_text));
         name.setTypeface(medium);
         words.addView(name, matchWrap());
-        TextView detail = text(13);
+        TextView detail = text(Metrics.captionSp);
         detail.setText(hint == null ? "" : StationText.translate(hint));
         detail.setTextColor(hintColor);
         detail.setPadding(0, dp(2), 0, 0);
@@ -1262,7 +1276,7 @@ final class StationChrome {
         line.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch toggle = new Switch(activity);
         toggle.setMinimumWidth(dp(54));
-        toggle.setMinimumHeight(dp(48));
+        toggle.setMinimumHeight(dp(Metrics.touch));
         toggle.setSplitTrack(false);
         toggle.setContentDescription(StationText.translate(title));
         tintSwitch(toggle);
@@ -1278,7 +1292,7 @@ final class StationChrome {
         iconTabs = true;
         tabs.removeAllViews();
         tabs.setBackgroundColor(color(R.color.nav));
-        tabs.setMinimumHeight(dp(57));
+        tabs.setMinimumHeight(dp(Metrics.rowMin));
         tabLabels = labels.clone();
         tabButtons = new Button[0];
         tabRoots = new View[labels.length];
@@ -1289,7 +1303,7 @@ final class StationChrome {
             LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setMinimumHeight(dp(57));
+            item.setMinimumHeight(dp(Metrics.rowMin));
             item.setPadding(0, dp(4), 0, dp(4));
             FrameLayout capsule = new FrameLayout(activity);
             GradientDrawable fill = new GradientDrawable();
@@ -1299,7 +1313,7 @@ final class StationChrome {
             ImageView icon = glyph(index < icons.length ? icons[index] : 0, 22, muted());
             capsule.addView(icon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
             item.addView(capsule, new LinearLayout.LayoutParams(dp(56), dp(30)));
-            TextView caption = text(12);
+            TextView caption = text(Metrics.microSp);
             caption.setText(StationText.translate(labels[index]));
             caption.setGravity(Gravity.CENTER);
             caption.setPadding(0, dp(2), 0, 0);

@@ -145,7 +145,7 @@ final class PhoneStationApp: NSObject, NSApplicationDelegate {
         panel.delegate = self
         let host = NSHostingController(rootView: ControlCenter(station: station, quickCommands: quickCommands))
         host.sizingOptions = .preferredContentSize
-        panel.contentSize = NSSize(width: 360, height: 420)
+        panel.contentSize = NSSize(width: StationMetrics.controlCenterWidth, height: 420)
         panel.contentViewController = host
         popover = panel
         workspaceSubscription = station.$workspaceOpen.dropFirst().sink { [weak self] open in

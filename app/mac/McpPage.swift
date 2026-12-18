@@ -16,33 +16,29 @@ private struct McpClientsPage: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 680 && textFactor <= 1.25
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: StationSpace.lg) {
                     StationOperationFeedback(station: station)
                     if wide {
                         HStack(alignment: .top, spacing: 0) {
                             PhoneMcpBlock(station: station, mt: station.mt)
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .padding(.trailing, 32)
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(width: 1)
+                                .padding(.trailing, StationSpace.xl)
+                            StationRows.verticalDivider
                                 .accessibilityHidden(true)
                             MtAccessBlock(access: station.mt, stationEndpoint: station.mcp.endpoint, stationToken: station.mcp.token)
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .padding(.leading, 32)
+                                .padding(.leading, StationSpace.xl)
                         }
-                        .frame(minHeight: max(0, geo.size.height - 28), alignment: .top)
+                        .frame(minHeight: max(0, geo.size.height - StationSpace.pageHorizontal), alignment: .top)
                     } else {
-                        VStack(alignment: .leading, spacing: 32) {
+                        VStack(alignment: .leading, spacing: StationSpace.xl) {
                             PhoneMcpBlock(station: station, mt: station.mt)
                             StationRows.groupDivider
                             MtAccessBlock(access: station.mt, stationEndpoint: station.mcp.endpoint, stationToken: station.mcp.token)
                         }
                     }
                 }
-                .padding(.horizontal, 32)
-                .padding(.top, 4)
-                .padding(.bottom, 32)
+                .stationPageContent()
                 .frame(width: geo.size.width, alignment: .topLeading)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -58,19 +54,18 @@ private struct McpClientsPage: View {
 private struct PhoneMcpBlock: View {
     @ObservedObject var station: Station
     @ObservedObject var mt: MtAccessSession
-    @Environment(\.stationTextFactor) private var textFactor
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: StationSpace.md) {
+            HStack(alignment: .center, spacing: StationSpace.sm) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     Text(StationL10n.text("手机工位"))
-                        .stationFont(size: 18, weight: .semibold)
+                        .stationText(.subpageTitle)
                     Text(StationL10n.text(serviceStatus))
-                        .stationFont(size: 13)
+                        .stationText(.caption)
                         .foregroundStyle(StationPalette.secondaryInk)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: StationSpace.xs)
                 Toggle(StationL10n.text("手机工位 MCP"), isOn: Binding(get: { serviceOn }, set: { want in
                     if want { station.mcp.start() }
                     else if station.canOperate { station.mcp.stop() }
@@ -84,21 +79,21 @@ private struct PhoneMcpBlock: View {
             AddressPlate {
                 if station.mcp.requestAvailable {
                     Text(station.mcp.endpoint)
-                        .font(.system(size: (16 * textFactor).rounded(), design: .monospaced))
+                        .stationText(.codeAddress)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Text(StationL10n.text(idleCopy))
-                        .stationFont(size: 15)
+                        .stationText(.body)
                         .foregroundStyle(StationPalette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if station.mcp.requestAvailable {
-                HStack(spacing: 16) {
-                    AccessPlateButton(title: copiedConfig, primary: configIsPrimary, isDefault: configIsPrimary) {
+                HStack(spacing: StationSpace.md) {
+                    StationActionButton(title: copiedConfig, prominent: configIsPrimary, isDefault: configIsPrimary) {
                         station.mcp.copyStationConfig()
                     }
                     Button(station.mcp.copied == .endpoint ? StationL10n.text("已复制") : StationL10n.text("复制地址")) {
@@ -112,21 +107,21 @@ private struct PhoneMcpBlock: View {
                     .disabled(station.mcp.token.isEmpty)
                     Spacer(minLength: 0)
                 }
-                .stationFont(size: 13)
+                .stationText(.body)
             } else if station.isPhonePaused {
-                AccessPlateButton(title: "查看恢复方法", primary: true) { station.openFeatures() }
+                StationActionButton(title: "查看恢复方法", prominent: true) { station.openFeatures() }
             }
             Button { station.openFeatures() } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: StationSpace.xxs) {
                     Text(StationL10n.text("能力与授权"))
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(StationPalette.secondaryInk)
             }
             .buttonStyle(.borderless)
-            .stationFont(size: 13)
+            .stationText(.body)
             .help(StationL10n.text("文件、命令、屏幕和通知。删除进回收站。"))
             .accessibilityHint(StationL10n.text("文件、命令、屏幕和通知。删除进回收站。"))
         }
@@ -172,7 +167,6 @@ private struct MtAccessBlock: View {
     @ObservedObject var access: MtAccessSession
     let stationEndpoint: String
     let stationToken: String
-    @Environment(\.stationTextFactor) private var textFactor
     @FocusState private var addressFocused: Bool
     @StationViewState private var confirm: Confirm?
 
@@ -184,14 +178,14 @@ private struct MtAccessBlock: View {
     private var stationReady: Bool { !stationEndpoint.isEmpty && !stationToken.isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.md) {
+            HStack(alignment: .firstTextBaseline, spacing: StationSpace.sm) {
                 Text(StationL10n.text("MT 管理器"))
-                    .stationFont(size: 18, weight: .semibold)
-                Spacer(minLength: 8)
+                    .stationText(.subpageTitle)
+                Spacer(minLength: StationSpace.xs)
                 if let mark {
                     Text(mark)
-                        .stationFont(size: 13)
+                        .stationText(.caption)
                         .foregroundStyle(StationPalette.secondaryInk)
                         .multilineTextAlignment(.trailing)
                 }
@@ -200,12 +194,12 @@ private struct MtAccessBlock: View {
                 TextField("", text: Binding(get: { access.draftAddress }, set: { access.editAddress($0) }),
                           prompt: Text(StationL10n.text("粘贴 MT 显示的局域网地址")).foregroundStyle(StationPalette.secondaryInk))
                     .textFieldStyle(.plain)
-                    .font(.system(size: (16 * textFactor).rounded(), design: .monospaced))
+                    .stationText(.codeAddress)
                     .focused($addressFocused)
                     .disabled(access.phase == .checking)
                     .accessibilityLabel(StationL10n.text("MT 地址"))
             }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
                 if !access.phoneReady {
                     note("先识别到这台手机，再保存 MT 地址。", caution: true)
                 } else if access.showsSuggestionNote {
@@ -213,58 +207,63 @@ private struct MtAccessBlock: View {
                 }
                 if access.showsResult, case .down(let reason) = access.phase {
                     Text(reasonText(reason))
-                        .stationFont(size: 13)
+                        .stationText(.caption)
                         .foregroundStyle(StationPalette.caution)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let offer = access.lanReplacement {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: StationSpace.xxs) {
                         Button(StationL10n.text("改用现在的局域网地址")) { access.useCurrentLanHost() }
-                            .buttonStyle(.borderless).stationFont(size: 13)
+                            .buttonStyle(.borderless)
+                            .stationText(.body)
                         Text(offer)
-                            .font(.system(size: (13 * textFactor).rounded(), design: .monospaced))
+                            .stationText(.code)
                             .foregroundStyle(StationPalette.secondaryInk)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if access.tokenOpen {
-                    Text(StationL10n.text("MT 令牌")).stationFont(size: 12).foregroundStyle(StationPalette.secondaryInk)
-                    SecureField("", text: Binding(get: { access.draftToken }, set: { access.editToken($0) }),
-                                prompt: Text(StationL10n.text(access.hasToken ? "已保存，留空则保留" : "可选 · 保存到 Mac 钥匙串")))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: (14 * textFactor).rounded()))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                        }
-                        .accessibilityLabel(StationL10n.text("MT 令牌"))
+                    VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                        Text(StationL10n.text("MT 令牌"))
+                            .stationText(.label)
+                            .foregroundStyle(StationPalette.secondaryInk)
+                        SecureField("", text: Binding(get: { access.draftToken }, set: { access.editToken($0) }),
+                                    prompt: Text(StationL10n.text(access.hasToken ? "已保存，留空则保留" : "可选 · 保存到 Mac 钥匙串")))
+                            .textFieldStyle(.plain)
+                            .stationText(.body)
+                            .padding(.horizontal, StationSpace.sm)
+                            .padding(.vertical, StationSpace.xs)
+                            .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                            }
+                            .accessibilityLabel(StationL10n.text("MT 令牌"))
+                    }
                 }
                 if !access.notice.isEmpty {
                     note(access.notice, caution: true)
                 }
             }
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: StationSpace.xs) {
                     actionButtons
-                    Spacer(minLength: 8)
+                    Spacer(minLength: StationSpace.xs)
                 }
-                VStack(alignment: .leading, spacing: 10) { actionButtons }
+                VStack(alignment: .leading, spacing: StationSpace.xs) { actionButtons }
             }
             .disabled(access.phase == .checking)
             if access.savedAddress != nil || access.hasToken {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { quietLinks }
-                    VStack(alignment: .leading, spacing: 6) { quietLinks }
+                    HStack(spacing: StationSpace.md) { quietLinks }
+                    VStack(alignment: .leading, spacing: StationSpace.xs) { quietLinks }
                 }
                 .buttonStyle(.borderless)
-                .stationFont(size: 13)
+                .stationText(.body)
             }
             Text(StationL10n.text("同一局域网。APK 反编译和 ZIP 只在这一路，删除不进手机工位的回收站。"))
-                .stationFont(size: 13)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -296,18 +295,18 @@ private struct MtAccessBlock: View {
     }
 
     @ViewBuilder private var actionButtons: some View {
-        AccessPlateButton(title: "检查这个地址", primary: access.checkIsPrimary, enabled: access.canCheckDraft,
-                          isDefault: access.checkIsPrimary) { access.checkDraft() }
+        StationActionButton(title: "检查这个地址", prominent: access.checkIsPrimary, enabled: access.canCheckDraft,
+                            isDefault: access.checkIsPrimary) { access.checkDraft() }
         if !access.tokenOpen {
-            AccessPlateButton(title: access.hasToken ? "更换令牌" : "使用令牌", primary: false) { access.revealToken() }
+            StationActionButton(title: access.hasToken ? "更换令牌" : "使用令牌", prominent: false) { access.revealToken() }
         }
         if access.savedAddress != nil {
-            AccessPlateButton(title: copied(.mtConfig, "复制 MT 配置"), primary: mtCopyIsPrimary, isDefault: mtCopyIsPrimary) {
+            StationActionButton(title: copied(.mtConfig, "复制 MT 配置"), prominent: mtCopyIsPrimary, isDefault: mtCopyIsPrimary) {
                 access.copyMtConfig()
             }
         }
         if access.savedAddress != nil && stationReady {
-            AccessPlateButton(title: copied(.config, "复制两路接入配置"), primary: false) {
+            StationActionButton(title: copied(.config, "复制两路接入配置"), prominent: false) {
                 access.copyConfig(stationEndpoint: stationEndpoint, stationToken: stationToken)
             }
         }
@@ -337,7 +336,7 @@ private struct MtAccessBlock: View {
 
     private func note(_ key: String, caution: Bool) -> some View {
         Text(StationL10n.text(key))
-            .stationFont(size: 13)
+            .stationText(.caption)
             .foregroundStyle(caution ? StationPalette.caution : StationPalette.secondaryInk)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -358,51 +357,13 @@ private struct AddressPlate<Content: View>: View {
 
     var body: some View {
         content()
-            .padding(.horizontal, 18)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-            .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, StationSpace.md)
+            .padding(.vertical, StationSpace.md)
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous)
                     .strokeBorder(focused ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: focused ? 2 : 1)
             }
-    }
-}
-
-private struct AccessPlateButton: View {
-    let title: String
-    var primary: Bool
-    var enabled: Bool = true
-    var isDefault: Bool = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(StationL10n.text(title))
-                .stationFont(size: 13, weight: .semibold)
-                .foregroundStyle(primary ? StationPalette.primaryActionForeground : Color.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(
-                    primary ? StationPalette.primaryActionBackground : Color.primary.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressFadeStyle())
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.55)
-        .modifier(AccessDefaultShortcut(enabled: isDefault && enabled))
-    }
-}
-
-private struct AccessDefaultShortcut: ViewModifier {
-    var enabled: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled {
-            content.keyboardShortcut(.defaultAction)
-        } else {
-            content
-        }
     }
 }

@@ -65,7 +65,7 @@ final class StationDrawer {
         heading.addView(dismiss, square());
         destinations.addView(heading);
         ui.hairline(destinations, 20);
-        TextView section = ui.text(14);
+        TextView section = ui.text(StationChrome.Metrics.captionSp);
         section.setText(StationText.translate("设置"));
         section.setTextColor(ui.muted());
         section.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(6));
@@ -332,12 +332,12 @@ final class StationDrawer {
         LinearLayout row = new LinearLayout(ui.activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(ui.dp(56));
+        row.setMinimumHeight(ui.dp(StationChrome.Metrics.rowMin));
         return row;
     }
 
     private TextView title(String text) {
-        TextView title = ui.text(20);
+        TextView title = ui.text(StationChrome.Metrics.titleSp);
         title.setText(StationText.translate(text));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setAccessibilityHeading(true);
@@ -357,6 +357,6 @@ final class StationDrawer {
         return button;
     }
 
-    private LinearLayout.LayoutParams square() { return new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)); }
+    private LinearLayout.LayoutParams square() { return new LinearLayout.LayoutParams(ui.dp(StationChrome.Metrics.touch), ui.dp(StationChrome.Metrics.touch)); }
     private static LinearLayout.LayoutParams weighted() { return new LinearLayout.LayoutParams(0, -2, 1f); }
 }

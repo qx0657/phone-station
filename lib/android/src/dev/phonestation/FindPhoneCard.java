@@ -23,8 +23,8 @@ import android.widget.TextView;
 
 /** The same non-modal stop control in the app window and in an authorized system overlay. */
 final class FindPhoneCard extends LinearLayout {
-    static final int SIDE = 18;
-    static final int BOTTOM = 16;
+    static final int SIDE = StationChrome.Metrics.pagePad;
+    static final int BOTTOM = StationChrome.Metrics.cardPad;
     static final int MAX_WIDTH = 480;
     private final TextView countdown;
     private final Button stop;
@@ -36,17 +36,18 @@ final class FindPhoneCard extends LinearLayout {
         int surface = context.getColor(R.color.card);
         int primary = context.getColor(R.color.held);
         int onPrimary = context.getColor(R.color.on_held);
-        int inset = dp(16);
+        int inset = dp(StationChrome.Metrics.cardPad);
         setOrientation(VERTICAL);
         setPadding(inset, inset, inset, inset);
-        setBackground(shape(Color.argb(235, Color.red(surface), Color.green(surface), Color.blue(surface)), 20));
+        setBackground(shape(Color.argb(235, Color.red(surface), Color.green(surface), Color.blue(surface)),
+                StationChrome.Metrics.cardRadius));
         setElevation(dp(8));
         setAccessibilityPaneTitle(StationText.translate("找手机"));
 
         LinearLayout heading = new LinearLayout(context);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout badge = new FrameLayout(context);
-        badge.setBackground(shape(context.getColor(R.color.well), 11));
+        badge.setBackground(shape(context.getColor(R.color.well), StationChrome.Metrics.chipRadius));
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         ImageView glyph = new ImageView(context);
         glyph.setImageResource(R.drawable.ic_find_phone);
@@ -58,12 +59,12 @@ final class FindPhoneCard extends LinearLayout {
 
         LinearLayout copy = new LinearLayout(context);
         copy.setOrientation(VERTICAL);
-        TextView title = label(20, context.getColor(R.color.note_text));
+        TextView title = label(StationChrome.Metrics.titleSp, context.getColor(R.color.note_text));
         title.setText(StationText.translate("正在响铃找手机"));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setAccessibilityHeading(true);
         copy.addView(title);
-        countdown = label(14, context.getColor(R.color.muted));
+        countdown = label(StationChrome.Metrics.captionSp, context.getColor(R.color.muted));
         countdown.setFontFeatureSettings("tnum");
         LayoutParams countdownSize = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         countdownSize.topMargin = dp(4);
@@ -80,20 +81,20 @@ final class FindPhoneCard extends LinearLayout {
         stop.setText(buttonText);
         stop.setContentDescription(stopLabel);
         stop.setAllCaps(false);
-        stop.setTextSize(16);
+        stop.setTextSize(StationChrome.Metrics.bodySp);
         stop.setTextColor(onPrimary);
         stop.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         stop.setGravity(Gravity.CENTER);
         stop.setPadding(dp(12), dp(10), dp(12), dp(10));
-        stop.setMinimumHeight(dp(56));
-        stop.setMinHeight(dp(56));
+        stop.setMinimumHeight(dp(StationChrome.Metrics.rowMin));
+        stop.setMinHeight(dp(StationChrome.Metrics.rowMin));
         stop.setStateListAnimator(null);
         stop.setBackgroundTintList(null);
         stop.setBackground(new RippleDrawable(ColorStateList.valueOf((onPrimary & 0x00ffffff) | 0x33000000),
-                shape(primary, 12), shape(Color.WHITE, 12)));
+                shape(primary, StationChrome.Metrics.controlRadius), shape(Color.WHITE, StationChrome.Metrics.controlRadius)));
         stop.setOnClickListener(view -> stopRinging.run());
         LayoutParams action = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        action.topMargin = dp(14);
+        action.topMargin = dp(StationChrome.Metrics.cardGap);
         addView(stop, action);
     }
 

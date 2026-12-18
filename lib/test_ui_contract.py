@@ -169,6 +169,74 @@ class UiContractTests(unittest.TestCase):
         dialog = (ROOT / "app/mac/StationDialog.swift").read_text()
         self.assertIn('focused = choices.isEmpty ? "cancel" : selected', dialog)
 
+    def test_shared_mac_design_scale(self):
+        design = (ROOT / "app/mac/StationDesign.swift").read_text()
+        for expected in (
+            "case .deviceTitle: return 28",
+            "case .pageTitle: return 24",
+            "case .subpageTitle: return 18",
+            "case .sectionTitle: return 15",
+            "case .body, .bodyMedium, .bodyStrong, .codeAddress: return 13",
+            "case .label, .caption, .code: return 12",
+            "case .micro, .microStrong: return 11",
+            "static let pageHorizontal: CGFloat = 28",
+            "static let rowMinHeight: CGFloat = 40",
+            "static let rowInsetLeading: CGFloat = 44",
+            "static let controlCenterWidth: CGFloat = 360",
+        ):
+            self.assertIn(expected, design)
+        raw_text_font = re.compile(
+            r"\.font\(\.(?:largeTitle|title2|title3|title|headline|subheadline|body|callout|footnote|caption2|caption)\b"
+        )
+        skip = {"StationDesign.swift", "MakeIcon.swift", "FileDrag.swift"}
+        for path in sorted((ROOT / "app/mac").glob("*.swift")):
+            if path.name in skip or path.name.endswith("Test.swift"):
+                continue
+            text = path.read_text()
+            self.assertNotIn(".stationFont(", text, f"{path.name} bypasses StationType")
+            self.assertIsNone(raw_text_font.search(text), f"{path.name} uses raw SwiftUI text font")
+            lines = text.splitlines()
+            for index, line in enumerate(lines):
+                if ".font(.system(" not in line:
+                    continue
+                context = "\n".join(lines[max(0, index - 2):index + 1])
+                self.assertIn("Image(systemName:", context, f"{path.name}:{index + 1} uses raw .font(.system) outside SF Symbol")
+
+    def test_shared_android_chrome_metrics(self):
+        chrome = (ROOT / "lib/android/src/dev/phonestation/StationChrome.java").read_text()
+        for expected in (
+            "static final int pagePad = 18;",
+            "static final int cardGap = 12;",
+            "static final int cardPad = 16;",
+            "static final int dialogPad = 20;",
+            "static final int heroSp = 26;",
+            "static final int pageTitleSp = 22;",
+            "static final int titleSp = 20;",
+            "static final int bodySp = 16;",
+            "static final int captionSp = 14;",
+            "static final int codeSp = 13;",
+            "static final int microSp = 12;",
+            "static final int touch = 48;",
+            "static final int factMin = 48;",
+            "static final int primaryButton = 52;",
+            "static final int rowMin = 56;",
+            "static final int listRowMin = 60;",
+            "static final int tallRowMin = 68;",
+            "static final int cardRadius = 16;",
+            "static final int controlRadius = 12;",
+            "static final int chipRadius = 10;",
+        ):
+            self.assertIn(expected, chrome)
+        raw_text_sp = re.compile(r"\btext\(\s*\d+\s*\)|setTextSize\([^)]*\b\d+\b")
+        surfaces = (
+            "StationChrome.java", "StationDialog.java", "FindPhoneCard.java", "StationDrawer.java",
+            "MainActivity.java", "HomePane.java", "CapabilityPane.java", "HistoryPane.java",
+            "ConnectionActivity.java", "McpHelpActivity.java", "PermissionActivity.java", "AlertToneActivity.java",
+        )
+        for name in surfaces:
+            source = (ROOT / "lib/android/src/dev/phonestation" / name).read_text()
+            self.assertIsNone(raw_text_sp.search(source), f"{name} hardcodes text sp instead of StationChrome.Metrics")
+
 
 if __name__ == "__main__":
     unittest.main()

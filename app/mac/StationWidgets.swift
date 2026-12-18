@@ -7,35 +7,9 @@ import SwiftUI
 typealias StationViewState<Value> = SwiftUI.State<Value>
 
 enum StationChrome {
-    static let cardRadius: CGFloat = 12
+    static let cardRadius: CGFloat = StationRadius.md
     /// Control-center cells have no resting plate, so this is stronger than the 6% row wash.
     static let controlHoverAlpha: CGFloat = 0.10
-}
-
-private struct StationTextFactorKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 1
-}
-
-extension EnvironmentValues {
-    var stationTextFactor: CGFloat {
-        get { self[StationTextFactorKey.self] }
-        set { self[StationTextFactorKey.self] = newValue }
-    }
-}
-
-private struct StationScaledFont: ViewModifier {
-    @Environment(\.stationTextFactor) private var factor
-    var base: CGFloat
-    var weight: Font.Weight = .regular
-    func body(content: Content) -> some View {
-        content.font(.system(size: (base * factor).rounded(), weight: weight))
-    }
-}
-
-extension View {
-    func stationFont(size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        modifier(StationScaledFont(base: size, weight: weight))
-    }
 }
 
 enum StationPalette {
@@ -93,17 +67,26 @@ enum StationPalette {
 
 enum StationRows {
     static func connectionRow(_ title: String, symbol: String, status: String, online: Bool, checking: Bool = false) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(StationL10n.text(title)).font(.subheadline)
-            Spacer(minLength: 8)
+        HStack(spacing: StationSpace.sm) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .regular))
+                .frame(width: StationMetrics.rowIconWidth)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(StationL10n.text(title))
+                .stationText(.body)
+            Spacer(minLength: StationSpace.xs)
             if checking { ProgressView().controlSize(.mini).accessibilityHidden(true) }
-            Text(StationL10n.text(status)).font(.system(size: 12, weight: online ? .medium : .regular))
+            Text(StationL10n.text(status))
+                .stationText(.caption, weight: online ? .medium : .regular)
                 .foregroundStyle(online ? StationPalette.connected : checking ? StationPalette.caution : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-        }.padding(.horizontal, 12).padding(.vertical, 11)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.updatesFrequently)
+        }
+        .padding(.horizontal, StationSpace.sm)
+        .padding(.vertical, StationSpace.xs)
+        .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     static var groupDivider: some View {
@@ -112,11 +95,16 @@ enum StationRows {
             .frame(height: 1)
     }
 
+    static var verticalDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(width: 1)
+    }
+
     static func sectionTitle(_ title: String) -> some View {
         Text(StationL10n.text(title))
-            .stationFont(size: 12, weight: .medium)
+            .stationText(.label)
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 2)
     }
 
     static func subpageHeader(_ title: String, backTitle: String, back: @escaping () -> Void) -> some View {
@@ -127,50 +115,51 @@ enum StationRows {
                               detailLineLimit: Int? = nil, needsAttention: Bool = false,
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: symbol)
-                    .frame(width: 18)
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: StationMetrics.rowIconWidth)
                     .foregroundStyle(needsAttention ? StationPalette.caution : Color.secondary)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     Text(StationL10n.text(title))
+                        .stationText(.body)
                     if let detail {
                         Text(StationL10n.text(detail))
-                            .stationFont(size: 10)
+                            .stationText(.caption)
                             .foregroundStyle(needsAttention ? StationPalette.caution : Color.secondary)
                             .lineLimit(detailLineLimit)
                             .fixedSize(horizontal: false, vertical: true)
                             .help(StationL10n.text(detail))
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: StationSpace.xs)
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, detail == nil ? 9 : 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, StationSpace.xs)
+            .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 0) }
-        .stationFont(size: 13)
+        .background { HoverWash(radius: StationRadius.sm) }
     }
 
     static func toggleRow(_ title: String, symbol: String, subtitle: String? = nil,
                           isOn: Binding<Bool>, enabled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: StationSpace.xxs) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: symbol)
-                    .font(.body)
-                    .frame(width: 18)
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: StationMetrics.rowIconWidth)
                     .foregroundStyle(isOn.wrappedValue ? Color.primary : Color.secondary)
                     .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .stationFont(size: 13)
-                Spacer(minLength: 8)
+                    .stationText(.body)
+                Spacer(minLength: StationSpace.xs)
                 Toggle(StationL10n.text(title), isOn: isOn)
                     .toggleStyle(.switch)
                     .labelsHidden()
@@ -180,25 +169,25 @@ enum StationRows {
             }
             if let subtitle {
                 Text(StationL10n.text(subtitle))
-                    .stationFont(size: 10)
+                    .stationText(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 28)
+                    .padding(.leading, StationMetrics.rowSubtitleLeading)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, StationSpace.sm)
+        .padding(.vertical, StationSpace.xs)
+        .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
         .opacity(enabled ? 1 : 0.4)
     }
 
     static func feedbackBanner(_ text: String, busy: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: StationSpace.xs) {
             if busy {
                 ProgressView().controlSize(.small)
             }
             Text(StationL10n.text(text))
-                .font(.subheadline)
+                .stationText(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -224,26 +213,26 @@ private struct StationSubpageHeader: View {
     @FocusState private var backFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             Button(action: back) {
-                HStack(spacing: 5) {
+                HStack(spacing: StationSpace.xxs) {
                     Image(systemName: "chevron.left")
-                        .stationFont(size: 11, weight: .semibold)
+                        .font(.system(size: 11, weight: .semibold))
                         .accessibilityHidden(true)
                     Text(backTitle)
-                        .stationFont(size: 12)
+                        .stationText(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
-                .padding(.vertical, 5)
+                .padding(.vertical, StationSpace.xxs)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressFadeStyle())
             .focused($backFocused)
-            .background(HoverWash(radius: 6))
+            .background(HoverWash(radius: StationRadius.xs))
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous)
                     .strokeBorder(backFocused ? Color.accentColor : .clear, lineWidth: 2)
                     .allowsHitTesting(false)
             }
@@ -251,14 +240,14 @@ private struct StationSubpageHeader: View {
             .help(StationL10n.format("返回{0}", backTitle))
             .accessibilityLabel(StationL10n.format("返回{0}", backTitle))
             Text(StationL10n.text(title))
-                .stationFont(size: 18, weight: .semibold)
+                .stationText(.subpageTitle)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 18)
+        .padding(.horizontal, StationSpace.pageHorizontal)
+        .padding(.top, StationSpace.sm)
+        .padding(.bottom, StationSpace.md)
     }
 }
 
@@ -267,13 +256,18 @@ struct StationOperationFeedback: View {
     @ObservedObject var station: Station
     var body: some View {
         if let text = station.feedbackText {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: StationSpace.xs) {
                 StationRows.feedbackBanner(text, busy: station.feedback.activity != nil)
                 if station.feedback.activity == nil, station.feedback.notice != nil {
                     Button { station.feedback.notice = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
-                            .frame(width: 22, height: 22).contentShape(Rectangle())
-                    }.buttonStyle(.borderless).help(StationL10n.text("收起操作反馈")).accessibilityLabel(StationL10n.text("收起操作反馈"))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(StationL10n.text("收起操作反馈"))
+                    .accessibilityLabel(StationL10n.text("收起操作反馈"))
                 }
             }
         }
@@ -370,7 +364,7 @@ struct StationDialogOverlay<Content: View>: View {
                     .accessibilityHidden(true)
                 StationDialogContent(kind: dialog, appearance: station.appearance,
                     removeRemote: { station.mcp.unpairRemote() }, cancel: { station.dialog = nil })
-                    .id(dialog).padding(16)
+                    .id(dialog).padding(StationSpace.md)
             }
         }
         .environment(\.locale, station.appearance.locale)
@@ -386,6 +380,76 @@ extension View {
     func elevatedGroup() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// Standard page content margins shared across workspace and Settings pages.
+    func stationPageContent(top: CGFloat = StationSpace.xxs, bottom: CGFloat = StationSpace.xl) -> some View {
+        padding(.horizontal, StationSpace.pageHorizontal)
+            .padding(.top, top)
+            .padding(.bottom, bottom)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Shared high-contrast primary and quiet secondary action button used on Screen and AI Access.
+struct StationActionButton: View {
+    let title: String
+    var symbol: String? = nil
+    var prominent: Bool = true
+    var compact: Bool = false
+    var enabled: Bool = true
+    var isDefault: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: StationSpace.xxs) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: compact ? 11 : 12, weight: prominent ? .semibold : .medium))
+                        .accessibilityHidden(true)
+                }
+                Text(StationL10n.text(title))
+                    .stationText(compact ? .label : (prominent ? .bodyStrong : .bodyMedium),
+                                 weight: prominent ? .semibold : .medium)
+            }
+            .foregroundStyle(prominent ? StationPalette.primaryActionForeground : Color.primary)
+            .padding(.horizontal, compact ? StationSpace.sm : StationSpace.md)
+            .padding(.vertical, compact ? 6 : StationSpace.xs)
+            .frame(minHeight: compact ? StationMetrics.compactButtonHeight : StationMetrics.buttonHeight)
+            .background(
+                prominent ? StationPalette.primaryActionBackground : StationPalette.tile,
+                in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+            )
+            .overlay {
+                if !prominent {
+                    RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFadeStyle())
+        .background {
+            if !prominent {
+                HoverWash(radius: StationRadius.sm, enabled: enabled)
+            }
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .modifier(StationDefaultActionShortcut(enabled: isDefault && enabled))
+    }
+}
+
+private struct StationDefaultActionShortcut: ViewModifier {
+    var enabled: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content.keyboardShortcut(.defaultAction)
+        } else {
+            content
+        }
+    }
 }
 
 struct ActionTile: View {
@@ -398,23 +462,23 @@ struct ActionTile: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: StationSpace.xs) {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(active ? tint : Color.primary)
-                    .frame(width: 21)
+                    .frame(width: StationMetrics.rowIconWidth)
                     .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .stationFont(size: 13, weight: .medium)
+                    .stationText(.bodyMedium)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .padding(.horizontal, StationSpace.xs)
+            .padding(.vertical, StationSpace.xs)
+            .frame(maxWidth: .infinity, minHeight: StationMetrics.actionTileHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 7, enabled: enabled) }
+        .background { HoverWash(radius: StationRadius.sm, enabled: enabled) }
         .disabled(!enabled)
         .opacity(enabled || active ? 1 : 0.55)
     }
@@ -566,24 +630,48 @@ final class HoverWashView: NSView {
 struct PhoneAppInstallControls: View {
     @ObservedObject var station: Station
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             Button { station.setup.install() } label: {
-                Label(StationL10n.text("安装或更新手机应用"), systemImage: "arrow.down.app")
-                    .stationFont(size: 13).padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(PressFadeStyle())
-                .disabled(station.feedback.activity != nil || !station.featureAllows("shell") || !station.featureAllows("files.read") || !station.featureAllows("files.write") || (station.link.serial == nil && station.remoteBlocker([.install]) != nil))
+                HStack(spacing: StationSpace.sm) {
+                    Image(systemName: "arrow.down.app")
+                        .font(.system(size: 14, weight: .regular))
+                        .frame(width: StationMetrics.rowIconWidth)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(StationL10n.text("安装或更新手机应用"))
+                        .stationText(.body)
+                }
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, StationSpace.xs)
+                .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressFadeStyle())
+            .background { HoverWash(radius: StationRadius.sm) }
+            .disabled(station.feedback.activity != nil || !station.featureAllows("shell") || !station.featureAllows("files.read") || !station.featureAllows("files.write") || (station.link.serial == nil && station.remoteBlocker([.install]) != nil))
             if station.link.serial == nil, let blocker = station.remoteBlocker([.install]) {
-                RemotePermissionHint(station: station, blocker: blocker).padding(12)
+                RemotePermissionHint(station: station, blocker: blocker)
+                    .padding(.horizontal, StationSpace.sm)
+                    .padding(.vertical, StationSpace.xs)
             }
             if let id = station.setup.installJobID {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(StationL10n.text("上次安装任务")).font(.caption).foregroundStyle(.secondary)
-                    Text(StationL10n.text(id)).font(.caption.monospaced()).textSelection(.enabled)
-                    HStack {
-                        Button(StationL10n.text("查询原任务")) { station.setup.queryInstall() }.disabled(station.feedback.activity != nil)
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                    Text(StationL10n.text("上次安装任务"))
+                        .stationText(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(StationL10n.text(id))
+                        .stationText(.code)
+                        .textSelection(.enabled)
+                    HStack(spacing: StationSpace.sm) {
+                        Button(StationL10n.text("查询原任务")) { station.setup.queryInstall() }
+                            .disabled(station.feedback.activity != nil)
                         Button(StationL10n.text("复制编号")) { station.setup.copyInstallJobID() }
-                    }.buttonStyle(.borderless)
-                }.padding(10)
+                    }
+                    .buttonStyle(.borderless)
+                    .stationText(.caption)
+                }
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, StationSpace.xs)
             }
         }
     }

@@ -121,7 +121,7 @@ final class CapabilityPane {
     }
 
     private void TextViewFallback() {
-        android.widget.TextView body = ui.text(14);
+        android.widget.TextView body = ui.text(StationChrome.Metrics.captionSp);
         body.setText(StationText.translate("暂时无法确认"));
         body.setTextColor(ui.muted());
         root.addView(body, new LinearLayout.LayoutParams(-1, -2));

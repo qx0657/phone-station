@@ -117,11 +117,11 @@ public final class AlertToneActivity extends StationActivity {
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setMinimumHeight(ui.dp(52));
+        line.setMinimumHeight(ui.dp(StationChrome.Metrics.rowMin));
         line.setPadding(ui.dp(8), 0, ui.dp(12), 0);
         line.setTag(label);
 
-        TextView name = ui.text(16);
+        TextView name = ui.text(StationChrome.Metrics.bodySp);
         name.setText(stored == null || AlertSoundPlan.SILENT_TOKEN.equals(stored) ? StationText.translate(label) : label);
         name.setIncludeFontPadding(false);
         name.setMaxLines(1);
@@ -141,9 +141,9 @@ public final class AlertToneActivity extends StationActivity {
         Button listen = new Button(this);
         listen.setText(StationText.translate("试听"));
         listen.setAllCaps(false);
-        listen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        listen.setMinHeight(ui.dp(48));
-        listen.setMinimumHeight(ui.dp(48));
+        listen.setTextSize(TypedValue.COMPLEX_UNIT_SP, StationChrome.Metrics.captionSp);
+        listen.setMinHeight(ui.dp(StationChrome.Metrics.touch));
+        listen.setMinimumHeight(ui.dp(StationChrome.Metrics.touch));
         listen.setOnClickListener(view -> preview(stored));
         LinearLayout.LayoutParams listenParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -176,7 +176,7 @@ public final class AlertToneActivity extends StationActivity {
         name.setTypeface(medium);
         check.setVisibility(View.VISIBLE);
         GradientDrawable wash = new GradientDrawable();
-        wash.setCornerRadius(ui.dp(12));
+        wash.setCornerRadius(ui.dp(StationChrome.Metrics.controlRadius));
         wash.setColor((ui.held() & 0x00FFFFFF) | 0x16000000);
         line.setBackground(wash);
     }

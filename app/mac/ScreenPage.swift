@@ -36,29 +36,24 @@ struct ScreenWorkspace: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 660 && textFactor <= 1.25
             if wide {
-                HStack(alignment: .top, spacing: 20) {
+                HStack(alignment: .top, spacing: StationSpace.lg) {
                     stageColumn(lockedHeight: nil)
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(width: 1)
+                    StationRows.verticalDivider
                         .accessibilityHidden(true)
                     ScreenCaptureGallery(station: station, compact: false)
                         .frame(width: 264)
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 2)
-                .padding(.bottom, 22)
+                .padding(.horizontal, StationSpace.pageHorizontal)
+                .padding(.bottom, StationSpace.lg)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             } else {
                 StationPageScroll {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: StationSpace.lg) {
                         stageColumn(lockedHeight: 440)
                         StationRows.groupDivider
                         ScreenCaptureGallery(station: station, compact: true)
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.top, 2)
-                    .padding(.bottom, 24)
+                    .stationPageContent(top: 0, bottom: StationSpace.xl)
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
@@ -68,7 +63,7 @@ struct ScreenWorkspace: View {
     }
 
     private func stageColumn(lockedHeight: CGFloat?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
             ScreenStageWell(station: station)
                 .frame(maxWidth: .infinity, maxHeight: lockedHeight == nil ? .infinity : nil)
                 .frame(minHeight: lockedHeight == nil ? 340 : nil)
@@ -89,26 +84,26 @@ private struct ScreenStageWell: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous)
                 .fill(StationPalette.stageWell)
             stageCenter
-                .padding(.horizontal, 20)
+                .padding(.horizontal, StationSpace.lg)
                 .padding(.top, 38)
-                .padding(.bottom, 18)
+                .padding(.bottom, StationSpace.md)
             VStack {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     topLeftBadge
-                    Spacer(minLength: 8)
+                    Spacer(minLength: StationSpace.xs)
                     securityHintButton
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, StationSpace.sm)
             .padding(.vertical, 10)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.lg, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 .allowsHitTesting(false)
         }
@@ -118,16 +113,16 @@ private struct ScreenStageWell: View {
         if station.screen.isRecording {
             recordingChip
         } else if let label = activePillLabel {
-            HStack(spacing: 6) {
+            HStack(spacing: StationSpace.xxs) {
                 Circle()
                     .fill(Color.primary.opacity(0.65))
                     .frame(width: 6, height: 6)
                 Text(StationL10n.text(label))
-                    .stationFont(size: 11, weight: .medium)
+                    .stationText(.micro, weight: .medium)
                     .foregroundStyle(StationPalette.secondaryInk)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, StationSpace.xs)
+            .padding(.vertical, StationSpace.xxs)
             .background(Color.primary.opacity(0.05), in: Capsule())
             .overlay {
                 Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
@@ -156,31 +151,31 @@ private struct ScreenStageWell: View {
         Button {
             showingSecurityNote.toggle()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: StationSpace.xxs) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .medium))
                 Text(StationL10n.text("安全界面保护"))
-                    .stationFont(size: 11)
+                    .stationText(.micro)
             }
             .foregroundStyle(StationPalette.secondaryInk.opacity(0.85))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .padding(.horizontal, StationSpace.xs)
+            .padding(.vertical, StationSpace.xxs)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 6) }
+        .background { HoverWash(radius: StationRadius.xs) }
         .popover(isPresented: $showingSecurityNote, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: StationSpace.xxs) {
                 Text(StationL10n.text("安全界面保护"))
-                    .stationFont(size: 12, weight: .semibold)
+                    .stationText(.label, weight: .semibold)
                     .foregroundStyle(.primary)
                 Text(StationL10n.text("密码、金融等受保护页面会受 Android 系统限制显示黑屏。"))
-                    .stationFont(size: 12)
+                    .stationText(.caption)
                     .foregroundStyle(StationPalette.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(width: 232, alignment: .leading)
-            .padding(12)
+            .padding(StationSpace.sm)
             .fixedSize()
         }
         .help(StationL10n.text("密码、金融等受保护页面会受 Android 系统限制显示黑屏。"))
@@ -200,10 +195,10 @@ private struct ScreenStageWell: View {
                 detail: station.screen.remoteReadOnly
                     ? "画面已在桌面独立窗口中保持运行。这次只看画面。"
                     : "画面已在桌面独立窗口中保持运行，可一边使用其他应用一边操作手机。") {
-                ScreenPrimaryButton(title: "收回此页", symbol: "arrow.down.backward.square") {
+                StationActionButton(title: "收回此页", symbol: "arrow.down.backward.square", prominent: true, compact: true) {
                     station.screen.attachMirror()
                 }
-                ScreenSecondaryButton(title: "提到前台") {
+                StationActionButton(title: "提到前台", prominent: false, compact: true) {
                     station.screen.focusMirrorWindow()
                 }
             }
@@ -211,10 +206,10 @@ private struct ScreenStageWell: View {
             DetachedWindowCard(
                 title: "正在外部投屏窗口中显示",
                 detail: "本地 scrcpy 窗口独立运行，可继续在这里截图或录屏。") {
-                ScreenPrimaryButton(title: "提到前台", symbol: "macwindow") {
+                StationActionButton(title: "提到前台", symbol: "macwindow", prominent: true, compact: true) {
                     station.screen.focusMirrorWindow()
                 }
-                ScreenSecondaryButton(title: "关闭投屏") {
+                StationActionButton(title: "关闭投屏", prominent: false, compact: true) {
                     station.screen.stopMirror()
                 }
             }
@@ -232,24 +227,24 @@ private struct ScreenStageWell: View {
     }
 
     private var connectingScreen: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StationSpace.xs) {
             ProgressView()
                 .controlSize(.small)
             Text(StationL10n.text("正在连接画面…"))
-                .stationFont(size: 13, weight: .semibold)
+                .stationText(.bodyStrong)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
             Text(StationL10n.text(connectingDetail))
-                .stationFont(size: 11)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            ScreenSecondaryButton(title: "取消") {
+            StationActionButton(title: "取消", prominent: false, compact: true) {
                 station.screen.stopMirror()
             }
-            .padding(.top, 4)
+            .padding(.top, StationSpace.xxs)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StationSpace.md)
     }
 
     private var connectingDetail: String {
@@ -264,41 +259,41 @@ private struct ScreenStageWell: View {
     }
 
     private var recordingOnlyScreen: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StationSpace.xs) {
             Image(systemName: "record.circle.fill")
                 .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(StationPalette.recording)
                 .accessibilityHidden(true)
             Text(StationL10n.text("录屏进行中"))
-                .stationFont(size: 13, weight: .semibold)
+                .stationText(.bodyStrong)
                 .foregroundStyle(.primary)
             Text(StationL10n.text("结束后保存为 MP4。"))
-                .stationFont(size: 11)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.secondaryInk)
                 .multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StationSpace.md)
     }
 
     private var idleScreen: some View {
         let availability = ScreenAvailability.resolve(station)
-        return VStack(spacing: 10) {
+        return VStack(spacing: StationSpace.xs) {
             Text(StationL10n.text(station.workstationDeviceName))
-                .stationFont(size: 13, weight: .semibold)
+                .stationText(.bodyStrong)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
             switch availability {
             case .ready(let subtitle):
                 Text(StationL10n.text(subtitle))
-                    .stationFont(size: 11)
+                    .stationText(.caption)
                     .foregroundStyle(StationPalette.secondaryInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                ScreenPrimaryButton(title: "开始投屏", symbol: "play.fill") {
+                StationActionButton(title: "开始投屏", symbol: "play.fill", prominent: true, compact: true) {
                     station.screen.startMirror(target: .embedded)
                 }
-                .padding(.top, 4)
+                .padding(.top, StationSpace.xxs)
             case .paused:
                 blockedContent(reason: "手机工位已暂停。在手机首页恢复使用后才能投屏。", action: "查看恢复方法") {
                     station.openFeatures()
@@ -317,44 +312,44 @@ private struct ScreenStageWell: View {
                 }
             case .busy:
                 Text(StationL10n.text("暂时不能开始投屏。"))
-                    .stationFont(size: 11, weight: .medium)
+                    .stationText(.label)
                     .foregroundStyle(StationPalette.caution)
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StationSpace.md)
     }
 
     private func blockedContent(reason: String, action: String?, perform: @escaping () -> Void) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StationSpace.xs) {
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(StationPalette.caution)
                 .accessibilityHidden(true)
             Text(StationL10n.text(reason))
-                .stationFont(size: 11)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.caution)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let action {
-                ScreenSecondaryButton(title: action, action: perform)
+                StationActionButton(title: action, prominent: false, compact: true, action: perform)
             }
         }
     }
 
     private var recordingChip: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            HStack(spacing: 6) {
+            HStack(spacing: StationSpace.xxs) {
                 Circle()
                     .fill(StationPalette.recording)
                     .frame(width: 6, height: 6)
                 Text(StationL10n.format("录屏 {0}", recordingClock))
-                    .stationFont(size: 11, weight: .semibold)
+                    .stationText(.microStrong)
                     .monospacedDigit()
                     .foregroundStyle(StationPalette.recording)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, StationSpace.xs)
+            .padding(.vertical, StationSpace.xxs)
             .background(StationPalette.recording.opacity(0.14), in: Capsule())
             .overlay {
                 Capsule().strokeBorder(StationPalette.recording.opacity(0.32), lineWidth: 1)
@@ -440,14 +435,14 @@ private struct DetachedWindowCard<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: StationSpace.sm) {
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
                     .frame(width: 66, height: 48)
                     .offset(x: -18, y: -4)
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                     .fill(StationPalette.tile)
                     .frame(width: 38, height: 64)
                     .overlay {
@@ -460,7 +455,7 @@ private struct DetachedWindowCard<Actions: View>: View {
                         }
                     }
                     .overlay {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                             .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1.2)
                     }
                     .shadow(color: Color.black.opacity(0.22), radius: 10, x: 0, y: 5)
@@ -469,82 +464,21 @@ private struct DetachedWindowCard<Actions: View>: View {
             .accessibilityHidden(true)
 
             Text(StationL10n.text(title))
-                .stationFont(size: 14, weight: .semibold)
+                .stationText(.sectionTitle)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
             Text(StationL10n.text(detail))
-                .stationFont(size: 12)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 300)
-            HStack(spacing: 8) {
+            HStack(spacing: StationSpace.xs) {
                 actions()
             }
-            .padding(.top, 2)
+            .padding(.top, StationSpace.xxs)
         }
-        .padding(16)
-    }
-}
-
-private struct ScreenPrimaryButton: View {
-    let title: String
-    var symbol: String? = nil
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 10, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                Text(StationL10n.text(title))
-                    .stationFont(size: 12, weight: .semibold)
-            }
-            .foregroundStyle(StationPalette.primaryActionForeground)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 7)
-            .background(StationPalette.primaryActionBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressFadeStyle())
-    }
-}
-
-private struct ScreenSecondaryButton: View {
-    let title: String
-    var symbol: String? = nil
-    var enabled: Bool = true
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 11, weight: .medium))
-                        .accessibilityHidden(true)
-                }
-                Text(StationL10n.text(title))
-                    .stationFont(size: 12, weight: .medium)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(StationPalette.tile, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 8, enabled: enabled) }
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
+        .padding(StationSpace.md)
     }
 }
 
@@ -618,29 +552,29 @@ private struct ScreenActionStrip: View {
                             Text(StationL10n.text(station.link.serial == nil
                                 ? ScreenControlCopy.inputHint(station.remoteControls.screenPath)
                                 : "支持鼠标与键盘操控"))
-                                .stationFont(size: 11)
+                                .stationText(.caption)
                                 .foregroundStyle(StationPalette.secondaryInk.opacity(0.75))
-                                .padding(.trailing, 4)
+                                .padding(.trailing, StationSpace.xxs)
                                 .lineLimit(1)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: StationSpace.xs) {
+                        HStack(spacing: StationSpace.xxs) {
                             if station.screen.presentation == .embedded && station.screen.supportsNativeInput {
                                 navRow
                                 Rectangle()
                                     .fill(Color.primary.opacity(0.12))
                                     .frame(width: 1, height: 18)
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, StationSpace.xxs)
                                     .accessibilityHidden(true)
                             }
                             screenshotButton
                             recordButton
                             Spacer(minLength: 0)
                         }
-                        HStack(spacing: 4) {
+                        HStack(spacing: StationSpace.xxs) {
                             stayAwakeButton(compact: false)
-                            Spacer(minLength: 8)
+                            Spacer(minLength: StationSpace.xs)
                             if station.screen.presentation == .embedded {
                                 popOutButton
                                 closeButton
@@ -652,12 +586,12 @@ private struct ScreenActionStrip: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, StationSpace.xs)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StationPalette.tile, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(StationPalette.tile, in: RoundedRectangle(cornerRadius: StationRadius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.md, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 .allowsHitTesting(false)
         }
@@ -739,11 +673,11 @@ private struct ScreenActionStrip: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(StationPalette.secondaryInk)
-                .frame(width: 28, height: 28)
+                .frame(width: StationMetrics.compactButtonHeight, height: StationMetrics.compactButtonHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 7) }
+        .background { HoverWash(radius: StationRadius.sm) }
         .help(StationL10n.text(label))
         .accessibilityLabel(StationL10n.text(label))
     }
@@ -754,15 +688,15 @@ private struct ScreenStatusLine: View {
     let gate: ScreenControlCopy.Gate
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: StationSpace.xs) {
             Text(StationL10n.text(gate.reason))
-                .stationFont(size: 11)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.caution)
                 .fixedSize(horizontal: false, vertical: true)
             if let action = gate.action {
                 Button(StationL10n.text(action)) { station.applyScreenGate(gate) }
                     .buttonStyle(.borderless)
-                    .stationFont(size: 11, weight: .medium)
+                    .stationText(.label)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -780,22 +714,23 @@ private struct ScreenStripButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: StationSpace.xxs) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
                     .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .stationFont(size: 12, weight: .medium)
+                    .stationText(.label)
                     .lineLimit(1)
             }
             .foregroundStyle(tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .frame(minHeight: StationMetrics.compactButtonHeight)
+            .background(fill, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 7, enabled: enabled) }
+        .background { HoverWash(radius: StationRadius.sm, enabled: enabled) }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
         .help(help.map { StationL10n.text($0) } ?? "")
@@ -819,30 +754,30 @@ struct ScreenCaptureGallery: View {
         let recordings = files.filter { RecentFileStyle.kind(for: $0) == "录屏" }
         let shown = filteredCaptures(files, filter: filter)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
+            HStack(alignment: .center, spacing: StationSpace.xs) {
                 Text(StationL10n.text("最近捕获"))
-                    .stationFont(size: 13, weight: .semibold)
+                    .stationText(.bodyStrong)
                 Text(files.count.formatted())
-                    .stationFont(size: 12)
+                    .stationText(.caption)
                     .foregroundStyle(StationPalette.secondaryInk)
                     .monospacedDigit()
-                Spacer(minLength: 6)
+                Spacer(minLength: StationSpace.xs)
                 Button { station.files.openCapturesFolder() } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: StationSpace.xxs) {
                         Image(systemName: "folder")
                             .font(.system(size: 11, weight: .medium))
                             .accessibilityHidden(true)
                         Text(StationL10n.text("目录"))
-                            .stationFont(size: 11, weight: .medium)
+                            .stationText(.label)
                     }
                     .foregroundStyle(StationPalette.secondaryInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, StationSpace.xs)
+                    .padding(.vertical, StationSpace.xxs)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressFadeStyle())
-                .background { HoverWash(radius: 6) }
+                .background { HoverWash(radius: StationRadius.xs) }
                 .help(StationL10n.text("在 Finder 中打开目录"))
                 .accessibilityLabel(StationL10n.text("在 Finder 中打开目录"))
             }
@@ -862,15 +797,15 @@ struct ScreenCaptureGallery: View {
                 emptyState
             } else if shown.isEmpty {
                 Text(StationL10n.text("这一组里还没有文件。"))
-                    .stationFont(size: 12)
+                    .stationText(.caption)
                     .foregroundStyle(StationPalette.secondaryInk)
-                    .padding(.top, 12)
+                    .padding(.top, StationSpace.sm)
             } else if compact {
                 captureGrid(shown)
             } else {
                 ScrollView {
                     captureGrid(shown)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, StationSpace.xs)
                 }
             }
         }
@@ -878,13 +813,13 @@ struct ScreenCaptureGallery: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StationSpace.xs) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                     .fill(StationPalette.tile)
                     .frame(width: 36, height: 36)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                     }
                 Image(systemName: "photo.on.rectangle")
@@ -894,33 +829,33 @@ struct ScreenCaptureGallery: View {
             .accessibilityHidden(true)
 
             Text(StationL10n.text("还没有截图或录屏"))
-                .stationFont(size: 12, weight: .semibold)
+                .stationText(.bodyStrong)
                 .foregroundStyle(.primary)
             Text(StationL10n.text("截取的画面会自动显示在这里，支持一键复制或直接拖到其他应用。"))
-                .stationFont(size: 11)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if station.canScreenshot {
-                ScreenSecondaryButton(title: "立即截一张", symbol: "camera", enabled: station.canScreenshot) {
+                StationActionButton(title: "立即截一张", symbol: "camera", prominent: false, compact: true, enabled: station.canScreenshot) {
                     station.screenshot()
                 }
-                .padding(.top, 2)
+                .padding(.top, StationSpace.xxs)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 24)
+        .padding(.horizontal, StationSpace.md)
+        .padding(.vertical, StationSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
-        .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(StationPalette.stageWell, in: RoundedRectangle(cornerRadius: StationRadius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.md, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .allowsHitTesting(false)
         }
     }
 
     private func captureGrid(_ shown: [URL]) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: StationSpace.xs), GridItem(.flexible(), spacing: StationSpace.xs)], spacing: StationSpace.sm) {
             ForEach(shown, id: \.path) { file in
                 ScreenCaptureCard(station: station, file: file)
             }
@@ -948,23 +883,23 @@ private struct ScreenCaptureCard: View {
         let name = file.lastPathComponent
         let recording = RecentFileStyle.kind(for: file) == "录屏"
         let copied = station.files.copiedRecentPath == file.path
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: StationSpace.xxs) {
             ZStack {
                 thumb(recording: recording)
                 if recording {
                     VStack {
                         Spacer()
                         HStack {
-                            HStack(spacing: 3) {
+                            HStack(spacing: StationSpace.xxs) {
                                 Image(systemName: "film")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text(StationL10n.text("录屏"))
-                                    .stationFont(size: 9, weight: .semibold)
+                                    .stationText(.microStrong)
                             }
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .background(Color.black.opacity(0.58), in: RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous))
                             Spacer()
                         }
                     }
@@ -975,7 +910,7 @@ private struct ScreenCaptureCard: View {
                     VStack {
                         HStack {
                             Spacer()
-                            HStack(spacing: 4) {
+                            HStack(spacing: StationSpace.xxs) {
                                 thumbAction(
                                     symbol: copied ? "checkmark" : "doc.on.doc",
                                     help: copied ? "已复制" : "复制",
@@ -992,14 +927,14 @@ private struct ScreenCaptureCard: View {
                         }
                         Spacer()
                     }
-                    .padding(5)
+                    .padding(6)
                 }
             }
             .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                     .strokeBorder(Color.primary.opacity(hovered ? 0.22 : 0.08), lineWidth: 1)
                     .allowsHitTesting(false)
             }
@@ -1011,14 +946,14 @@ private struct ScreenCaptureCard: View {
             .accessibilityLabel(name)
             .help(StationL10n.text(recording ? "播放录屏" : "打开预览"))
 
-            HStack(spacing: 4) {
+            HStack(spacing: StationSpace.xxs) {
                 Text(StationL10n.text(RecentFileStyle.kind(for: file)))
-                    .stationFont(size: 11)
+                    .stationText(.micro)
                     .foregroundStyle(StationPalette.secondaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Text(meta)
-                    .stationFont(size: 11)
+                    .stationText(.micro)
                     .foregroundStyle(StationPalette.secondaryInk.opacity(0.8))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -1031,8 +966,8 @@ private struct ScreenCaptureCard: View {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .frame(width: 24, height: 24)
+                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())

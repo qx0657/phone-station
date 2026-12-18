@@ -9,32 +9,40 @@ struct NotificationBannerView: View {
     var hover: (Bool) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: StationSpace.sm) {
             Button(action: open) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: StationSpace.sm) {
                     Group {
                         if let icon = NotificationBannerImages.decode(event.iconPNG) {
                             Image(nsImage: icon).resizable().interpolation(.high)
                         } else {
                             Image(systemName: "app.fill").resizable().foregroundStyle(.secondary)
                         }
-                    }.scaledToFit().frame(width: 42, height: 42).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(StationL10n.format("{0} · 手机", "\(event.app)")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    }.scaledToFit().frame(width: StationMetrics.bannerIconSize, height: StationMetrics.bannerIconSize).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                        Text(StationL10n.format("{0} · 手机", "\(event.app)"))
+                            .stationText(.label)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Text(event.title.isEmpty ? event.app : event.title)
-                            .font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                            .stationText(.sectionTitle)
+                            .lineLimit(2)
                         if !event.text.isEmpty {
-                            Text(event.text).font(.system(size: 13)).lineSpacing(2).lineLimit(3)
+                            Text(event.text)
+                                .stationText(.body)
+                                .lineSpacing(2)
+                                .lineLimit(3)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(StationL10n.text("打开手机通知设置"))
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
+                    .foregroundStyle(.secondary)
+                    .frame(width: StationMetrics.bannerCloseSize, height: StationMetrics.bannerCloseSize)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).help(StationL10n.text("关闭这条横幅")).accessibilityLabel(StationL10n.text("关闭这条横幅"))
-        }.padding(14).onHover(perform: hover)
+        }.padding(StationSpace.sm).onHover(perform: hover)
     }
 }
 
@@ -54,7 +62,7 @@ enum NotificationBannerImages {
 
 @MainActor
 enum NotificationBannerSurface {
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius: CGFloat = StationRadius.md
     // CALayer clipping does not mask a behind-window material. AppKit also uses
     // this alpha mask for the window shadow, so both follow the same silhouette.
     static let materialMask: NSImage = {
@@ -179,8 +187,8 @@ final class NotificationBannerCenter {
         }
         guard !queue.entries.isEmpty, let screen else { timer?.invalidate(); timer = nil; return }
         let visible = screen.visibleFrame
-        let width = min(360, max(240, visible.width - 32))
-        var top = visible.maxY - 12
+        let width = min(StationMetrics.bannerWidth, max(240, visible.width - 32))
+        var top = visible.maxY - StationSpace.sm
         for entry in queue.entries {
             let event = entry.event
             let id = event.sourceID
@@ -192,10 +200,10 @@ final class NotificationBannerCenter {
                 hover: { [weak self] on in self?.queue.hover(id, on: on, now: Date()) })
                 .frame(width: width)
             let host = NSHostingView(rootView: root)
-            let height = max(94, host.fittingSize.height)
+            let height = max(StationMetrics.bannerMinHeight, host.fittingSize.height)
             panel.contentView = NotificationBannerSurface.make(host: host, size: NSSize(width: width, height: height))
-            let frame = NSRect(x: visible.maxX - width - 16, y: top - height, width: width, height: height)
-            top = frame.minY - 8
+            let frame = NSRect(x: visible.maxX - width - StationSpace.md, y: top - height, width: width, height: height)
+            top = frame.minY - StationSpace.xs
             panel.setFrame(frame, display: true)
             panel.invalidateShadow()
             if frame.minY < visible.minY + 12 {

@@ -40,7 +40,7 @@ final class HistoryPane {
         detailBox = new LinearLayout(activity);
         detailBox.setOrientation(LinearLayout.VERTICAL);
         detailBox.setVisibility(View.GONE);
-        detail = ui.text(14);
+        detail = ui.text(StationChrome.Metrics.captionSp);
         detail.setTextColor(ui.muted());
         detailBox.addView(detail, matchWrap());
         ui.column.addView(detailBox, matchWrap());
@@ -131,14 +131,14 @@ final class HistoryPane {
         root.removeAllViews();
         detailBox.setVisibility(View.GONE);
         if (model == null) {
-            TextView body = ui.text(14);
+            TextView body = ui.text(StationChrome.Metrics.captionSp);
             body.setText(StationText.translate("暂时无法确认"));
             body.setTextColor(ui.muted());
             root.addView(body, matchWrap());
             return;
         }
         if (model.showEmptyState()) {
-            TextView body = ui.text(15);
+            TextView body = ui.text(StationChrome.Metrics.bodySp);
             body.setText(StationText.translate("暂无活动。发送文件或使用手机能力后，可以在这里核对结果。"));
             body.setTextColor(activity.getColor(R.color.note_text));
             body.setLineSpacing(0f, 1.3f);
@@ -193,7 +193,7 @@ final class HistoryPane {
             StationChrome.BorderlessRow line = ui.borderlessRow(root, ui.iconRes(row.icon()), row.title(),
                     row.meta(), row.statusLabel(), ui.toneColor(row.statusTone()), i < rows.size() - 1,
                     view -> open(row, local));
-            line.row.setMinimumHeight(ui.dp(68));
+            line.row.setMinimumHeight(ui.dp(StationChrome.Metrics.tallRowMin));
         }
     }
 
