@@ -325,6 +325,75 @@ struct RelayPage: View {
     }
 }
 
+/// What the peripherals page may offer. Local adb keeps the existing controls.
+/// A remote link with no local serial is an explanation, not a form.
+struct PeripheralPageOffer: Equatable {
+    struct Microphone: Equatable {
+        var showsModes = false
+        var showsActions = true
+        var hidesConnectionSettings = false
+        /// Nil keeps the session subtitle, including pause and an active capture.
+        var status: String?
+        var detail = ""
+        var iconSecondary = false
+    }
+
+    struct Camera: Equatable {
+        var showsLens = true
+        var showsInfo = true
+        var showsActions = true
+        var status: String?
+        var detail = ""
+        var iconSecondary = false
+    }
+
+    var microphone = Microphone()
+    var camera = Camera()
+
+    static let remoteStatus = "远程时不可用"
+    static let localOnly = "只在这台 Mac 本地连接手机时可用。"
+    static let localOnlyCamera = "只在这台 Mac 本地连接手机时可用。接上后可以通过 OBS 用于会议。"
+
+    @MainActor static func current(_ station: Station) -> PeripheralPageOffer {
+        make(serial: station.link.serial, localOnline: station.mcp.localOnline, remoteOnline: station.mcp.remoteOnline,
+             paused: station.isPhonePaused, microphoneReceiving: station.microphone.status == .receiving,
+             driverReady: station.microphone.driverReady, cameraIdle: station.camera.state == .idle)
+    }
+
+    static func make(serial: String?, localOnline: Bool, remoteOnline: Bool, paused: Bool,
+                     microphoneReceiving: Bool, driverReady: Bool, cameraIdle: Bool) -> PeripheralPageOffer {
+        let attached = serial?.isEmpty == false
+        let remoteOnly = !attached && !localOnline && remoteOnline
+        var offer = PeripheralPageOffer()
+        let keepMicrophone = paused || microphoneReceiving || attached
+        if keepMicrophone {
+            offer.microphone.showsModes = driverReady
+            offer.microphone.showsActions = true
+        } else if remoteOnly {
+            offer.microphone = Microphone(showsModes: false, showsActions: false, hidesConnectionSettings: true,
+                                          status: remoteStatus, detail: localOnly, iconSecondary: true)
+        } else {
+            offer.microphone.showsModes = false
+            offer.microphone.showsActions = true
+            offer.microphone.hidesConnectionSettings = true
+        }
+        let keepCamera = paused || !cameraIdle || attached
+        if keepCamera {
+            offer.camera.showsLens = true
+            offer.camera.showsInfo = true
+            offer.camera.showsActions = true
+        } else if remoteOnly {
+            offer.camera = Camera(showsLens: false, showsInfo: false, showsActions: false,
+                                  status: remoteStatus, detail: localOnlyCamera, iconSecondary: true)
+        } else {
+            offer.camera.showsLens = false
+            offer.camera.showsInfo = false
+            offer.camera.showsActions = false
+        }
+        return offer
+    }
+}
+
 struct PeripheralsPage: View {
     @ObservedObject var station: Station
     @FocusState private var focusedCapture: MicrophoneCaptureMode?
@@ -348,27 +417,40 @@ struct PeripheralsPage: View {
 
     private var microphone: some View {
         let microphone = station.microphone
+        let offer = PeripheralPageOffer.current(station).microphone
         let blocked: Bool = {
             switch microphone.status {
             case .updateDriver, .issue: return true
             default: return false
             }
         }()
+        let symbol = offer.iconSecondary ? Color.secondary
+            : (microphone.status == .receiving ? StationPalette.connected : blocked ? StationPalette.caution : Color.primary)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: microphone.status == .receiving ? "mic.fill" : "mic")
-                    .foregroundStyle(microphone.status == .receiving ? StationPalette.connected : blocked ? StationPalette.caution : Color.primary)
+                    .foregroundStyle(symbol)
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
+                    let status = offer.status ?? microphone.subtitle
                     Text(StationL10n.text("手机工位麦克风"))
-                    Text(StationL10n.text(microphone.subtitle)).font(.caption).foregroundStyle(.secondary)
+                        .background(PeripheralControlMark(name: "手机工位麦克风"))
+                    Text(StationL10n.text(status))
+                        .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .background(PeripheralControlMark(name: status))
+                    if !offer.detail.isEmpty {
+                        Text(StationL10n.text(offer.detail))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background(PeripheralControlMark(name: offer.detail))
+                    }
                 }
                 Spacer(minLength: 6)
-                microphoneAction
+                if offer.showsActions { microphoneAction(hideConnectionSettings: offer.hidesConnectionSettings) }
             }
-            if microphone.driverReady {
+            if offer.showsModes {
                 captureChoices
             }
         }
@@ -388,6 +470,9 @@ struct PeripheralsPage: View {
             }
         }
         .padding(.leading, 24)
+        .background(PeripheralControlMark(name: "收音内容"))
+        .background(PeripheralControlMark(name: "原样收音"))
+        .background(PeripheralControlMark(name: "抑制外放"))
         .accessibilityRepresentation {
             Picker(StationL10n.text("收音内容"), selection: Binding(
                 get: { station.microphone.mode },
@@ -436,7 +521,7 @@ struct PeripheralsPage: View {
         }
     }
 
-    @ViewBuilder private var microphoneAction: some View {
+    @ViewBuilder private func microphoneAction(hideConnectionSettings: Bool) -> some View {
         switch station.microphone.status {
         case .install, .updateDriver:
             Button(StationL10n.text("安装音频组件")) { station.microphone.openInstaller() }.buttonStyle(.bordered)
@@ -446,9 +531,15 @@ struct PeripheralsPage: View {
             Button(StationL10n.text("打开手机功能管理")) { station.openMicrophoneSettingsOnPhone() }
                 .buttonStyle(.bordered).disabled(station.feedback.activity != nil)
         case .issue(.paused):
-            Button(StationL10n.text("查看恢复方法")) { station.openFeatures() }.buttonStyle(.bordered)
+            Button(StationL10n.text("查看恢复方法")) { station.openFeatures() }
+                .buttonStyle(.bordered)
+                .background(PeripheralControlMark(name: "查看恢复方法"))
+        case .issue(.wireless) where hideConnectionSettings:
+            EmptyView()
         case .issue(.wireless):
-            Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }.buttonStyle(.bordered)
+            Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }
+                .buttonStyle(.bordered)
+                .background(PeripheralControlMark(name: "连接设置"))
         case .issue(.selectPhone) where station.link.phones.count > 1:
             Menu(StationL10n.text("选择手机")) {
                 ForEach(station.link.phones, id: \.serial) { seat in
@@ -497,4 +588,16 @@ struct DiscoverPage: View {
             .padding(.bottom, 24)
         }
     }
+}
+
+/// Carries a peripherals control name into AppKit. SwiftUI draws titles itself, so the page test reads this mark.
+final class PeripheralControlMarkView: NSView {
+    var name = ""
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct PeripheralControlMark: NSViewRepresentable {
+    var name: String
+    func makeNSView(context: Context) -> PeripheralControlMarkView { PeripheralControlMarkView(frame: .zero) }
+    func updateNSView(_ view: PeripheralControlMarkView, context: Context) { view.name = name }
 }

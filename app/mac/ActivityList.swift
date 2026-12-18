@@ -115,52 +115,77 @@ struct CameraDevices: View {
     @ObservedObject var model: ActivityListModel
 
     private var camera: CameraSession { station.camera }
+    private var offer: PeripheralPageOffer.Camera { PeripheralPageOffer.current(station).camera }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: camera.state == .running || camera.state == .switching ? "web.camera.fill" : "web.camera")
-                    .foregroundStyle(camera.state == .running || camera.state == .switching ? StationPalette.connected : Color.primary)
+                    .foregroundStyle(offer.iconSecondary ? Color.secondary : (camera.state == .running || camera.state == .switching ? StationPalette.connected : Color.primary))
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
+                    let status = offer.status ?? subtitle
                     Text(StationL10n.text("摄像头"))
-                    Text(StationL10n.text(subtitle))
+                        .background(PeripheralControlMark(name: "摄像头"))
+                    Text(StationL10n.text(status))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .background(PeripheralControlMark(name: status))
+                    if !offer.detail.isEmpty {
+                        Text(StationL10n.text(offer.detail))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background(PeripheralControlMark(name: offer.detail))
+                    }
                 }
                 Spacer(minLength: 6)
-                if camera.state == .idle && station.link.serial == nil && !station.isPhonePaused {
-                    Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }
+                if offer.showsActions {
+                    if camera.state == .idle && station.link.serial == nil && !station.isPhonePaused {
+                        Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }
+                            .buttonStyle(.bordered)
+                            .background(PeripheralControlMark(name: "连接设置"))
+                    } else if camera.state == .idle {
+                        Button(StationL10n.text("启动摄像头")) {
+                            if let serial = station.link.serial { camera.start(serial: serial) }
+                        }
                         .buttonStyle(.bordered)
-                } else if camera.state == .idle {
-                    Button(StationL10n.text("启动摄像头")) {
-                        if let serial = station.link.serial { camera.start(serial: serial) }
+                        .disabled(station.link.serial == nil || station.isPhonePaused)
+                        .background(PeripheralControlMark(name: "启动摄像头"))
+                    } else {
+                        Button(StationL10n.text("停止摄像头")) { camera.stop() }
+                            .buttonStyle(.bordered)
+                            .disabled(camera.state == .stopping)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(station.link.serial == nil || station.isPhonePaused)
-                } else {
-                    Button(StationL10n.text("停止摄像头")) { camera.stop() }
-                        .buttonStyle(.bordered)
+                }
+            }
+            if offer.showsLens || offer.showsInfo {
+                VStack(alignment: .leading, spacing: 6) {
+                    if offer.showsLens {
+                        Picker(StationL10n.text("镜头"), selection: Binding(
+                            get: { camera.facing }, set: { camera.facing = $0 }
+                        )) {
+                            ForEach(CameraFacing.allCases, id: \.self) { facing in
+                                Text(StationL10n.text(facing.title)).tag(facing)
+                            }
+                        }
+                        .pickerStyle(.radioGroup)
                         .disabled(camera.state == .stopping)
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Picker(StationL10n.text("镜头"), selection: Binding(
-                    get: { camera.facing }, set: { camera.facing = $0 }
-                )) {
-                    ForEach(CameraFacing.allCases, id: \.self) { facing in
-                        Text(StationL10n.text(facing.title)).tag(facing)
+                        .background(PeripheralControlMark(name: "镜头"))
+                        .background(PeripheralControlMark(name: "后置摄像头"))
+                        .background(PeripheralControlMark(name: "前置摄像头"))
+                    }
+                    if offer.showsInfo {
+                        Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
+                            .buttonStyle(.borderless)
+                            .disabled(!station.mcp.requestAvailable)
+                            .background(PeripheralControlMark(name: "查看摄像头信息"))
                     }
                 }
-                .pickerStyle(.radioGroup)
-                .disabled(camera.state == .stopping)
-                Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
-                    .buttonStyle(.borderless)
-                    .disabled(!station.mcp.requestAvailable)
+                .padding(.leading, 30)
             }
-            .padding(.leading, 30)
             if !camera.notice.isEmpty {
                 HStack(alignment: .firstTextBaseline) {
                     Text(StationL10n.text(camera.notice))

@@ -235,7 +235,134 @@ struct ConnectionStatusTest {
         let installFolder = FileManager.default.temporaryDirectory.appendingPathComponent("install-recovery-\(UUID().uuidString)", isDirectory: true)
         await InstallRecoveryFixture.run(folder: installFolder)
         try? FileManager.default.removeItem(at: installFolder)
+        peripheralsPageTest()
         print("ConnectionStatusTest ok")
+    }
+
+    /// Remote-only peripherals explain themselves. A local serial keeps capture modes and the lens.
+    @MainActor private static func peripheralsPageTest() {
+        func offer(serial: String?, local: Bool, remote: Bool, paused: Bool = false, receiving: Bool = false,
+                   driverReady: Bool = true, cameraIdle: Bool = true) -> PeripheralPageOffer {
+            PeripheralPageOffer.make(serial: serial, localOnline: local, remoteOnline: remote, paused: paused,
+                                     microphoneReceiving: receiving, driverReady: driverReady, cameraIdle: cameraIdle)
+        }
+        let remote = offer(serial: nil, local: false, remote: true)
+        precondition(!remote.microphone.showsModes && !remote.camera.showsLens && !remote.camera.showsInfo,
+                     "remote without a local serial offers no capture mode or lens")
+        precondition(!remote.microphone.showsActions && !remote.camera.showsActions)
+        precondition(remote.microphone.status == "远程时不可用" && remote.camera.status == "远程时不可用")
+        precondition(remote.microphone.detail == "只在这台 Mac 本地连接手机时可用。")
+        precondition(remote.camera.detail == "只在这台 Mac 本地连接手机时可用。接上后可以通过 OBS 用于会议。")
+        precondition(remote.microphone.iconSecondary && remote.camera.iconSecondary)
+        precondition(offer(serial: "", local: false, remote: true) == remote, "an empty serial is not a local phone")
+
+        let local = offer(serial: "usb-phone", local: false, remote: true)
+        precondition(local.microphone.showsModes && local.camera.showsLens && local.camera.showsInfo && local.camera.showsActions,
+                     "a local serial keeps capture modes and the lens while remote is also online")
+        precondition(local.microphone.status == nil && local.camera.status == nil && !local.microphone.iconSecondary)
+        let quietDriver = offer(serial: "usb-phone", local: true, remote: false, driverReady: false)
+        precondition(!quietDriver.microphone.showsModes && quietDriver.camera.showsLens,
+                     "capture modes still wait for the audio component when the phone is local")
+
+        let offline = offer(serial: nil, local: false, remote: false)
+        precondition(offline.microphone.status == nil && offline.camera.status == nil, "offline is not labeled remote")
+        precondition(!offline.microphone.showsModes && offline.microphone.hidesConnectionSettings && !offline.camera.showsLens && !offline.camera.showsActions)
+        let localChannel = offer(serial: nil, local: true, remote: true)
+        precondition(localChannel.microphone.status == nil && !localChannel.microphone.showsModes && !localChannel.camera.showsLens,
+                     "local MCP without a serial is not the remote-only explanation")
+
+        let paused = offer(serial: nil, local: false, remote: true, paused: true)
+        precondition(paused.microphone.status == nil && paused.microphone.showsModes && paused.camera.showsLens,
+                     "pause keeps its own copy and controls")
+        let receiving = offer(serial: nil, local: false, remote: true, receiving: true)
+        precondition(receiving.microphone.status == nil && receiving.microphone.showsModes && receiving.microphone.showsActions,
+                     "an active capture is not covered by the remote explanation")
+        precondition(!receiving.camera.showsLens && receiving.camera.status == "远程时不可用")
+
+        let forbidden = ["收音内容", "原样收音", "抑制外放", "连接设置", "启动摄像头", "镜头", "后置摄像头", "前置摄像头", "查看摄像头信息"]
+        let remotePage = peripheralSurface(serial: nil, localOnline: false, remoteOnline: true, status: .issue(.wireless))
+        precondition(forbidden.allSatisfy { !remotePage.contains($0) }, "remote page still offers controls: \(remotePage.marks)")
+        precondition(remotePage.contains("手机工位麦克风") && remotePage.contains("摄像头"), "remote page dropped a row: \(remotePage.marks) \(remotePage.tree)")
+        precondition(remotePage.count("远程时不可用") >= 2, "remote page status: \(remotePage.marks)")
+        precondition(remotePage.contains("只在这台 Mac 本地连接手机时可用。"), "remote microphone detail: \(remotePage.marks)")
+        precondition(remotePage.contains("只在这台 Mac 本地连接手机时可用。接上后可以通过 OBS 用于会议。"), "remote camera detail: \(remotePage.marks)")
+
+        let localPage = peripheralSurface(serial: "usb-phone", localOnline: false, remoteOnline: true, status: .waiting)
+        precondition(["收音内容", "原样收音", "抑制外放", "镜头", "后置摄像头", "前置摄像头", "启动摄像头", "查看摄像头信息"].allSatisfy(localPage.contains),
+                     "local serial hid peripherals controls: \(localPage.marks)")
+        precondition(!localPage.contains("远程时不可用"), "local serial was labeled remote: \(localPage.marks)")
+
+        let offlinePage = peripheralSurface(serial: nil, localOnline: false, remoteOnline: false, status: .issue(.wireless))
+        precondition(forbidden.allSatisfy { !offlinePage.contains($0) }, "offline page still offers controls: \(offlinePage.marks)")
+        precondition(!offlinePage.contains("远程时不可用"), "offline page was labeled remote: \(offlinePage.marks)")
+        precondition(offlinePage.contains("等待本地无线 adb 连接") && offlinePage.contains("连接本地手机后，可通过 OBS 用于会议。"),
+                     "offline page lost the local connection explanation: \(offlinePage.marks)")
+
+        let pausedPage = peripheralSurface(serial: nil, localOnline: false, remoteOnline: true, paused: true, status: .issue(.paused))
+        precondition(!pausedPage.contains("远程时不可用"), "paused page was labeled remote: \(pausedPage.marks)")
+        precondition(pausedPage.contains("手机工位已暂停") && pausedPage.contains("手机工位已暂停。") && pausedPage.contains("查看恢复方法"),
+                     "paused page lost the pause copy: \(pausedPage.marks)")
+
+        let livePage = peripheralSurface(serial: nil, localOnline: false, remoteOnline: true, status: .receiving)
+        precondition(livePage.contains("麦克风正在使用") && livePage.contains("收音内容"),
+                     "an active capture was covered: \(livePage.marks)")
+        precondition(!livePage.contains("镜头") && livePage.contains("远程时不可用") && livePage.count("远程时不可用") == 1,
+                     "the idle camera should stay unavailable while the microphone is in use: \(livePage.marks)")
+        print("Peripherals page ok")
+    }
+
+    private struct PeripheralSurface {
+        var marks: [String]
+        var tree: String
+        func contains(_ name: String) -> Bool { marks.contains(name) }
+        func count(_ name: String) -> Int { marks.filter { $0 == name }.count }
+    }
+
+    @MainActor private static func peripheralSurface(serial: String?, localOnline: Bool, remoteOnline: Bool,
+                                                     paused: Bool = false, status: MicrophoneSession.Status) -> PeripheralSurface {
+        _ = NSApplication.shared
+        let station = Station()
+        station.mcp.testingRoute(localOnline: localOnline, remoteOnline: remoteOnline)
+        station.link.testingSerial(serial)
+        if paused { station.link.notePhonePaused(true) }
+        station.microphone.testingPresent(status: status, driverReady: true)
+        station.page = .peripherals
+        let host = NSHostingView(rootView: PeripheralsPage(station: station))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -8000, y: -8000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.close() }
+        let deadline = Date().addingTimeInterval(1.2)
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        var found = peripheralControls(in: host)
+        while Date() < deadline && !found.contains("手机工位麦克风") {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            window.displayIfNeeded()
+            found = peripheralControls(in: host)
+        }
+        precondition(found.contains("手机工位麦克风") && found.contains("摄像头"), "peripherals page did not render: \(found.tree)")
+        return found
+    }
+
+    @MainActor private static func peripheralControls(in root: NSView) -> PeripheralSurface {
+        var marks: [String] = []
+        var tree: [String] = []
+        func walk(_ view: NSView, _ depth: Int) {
+            if depth < 6, tree.count < 40 {
+                tree.append(String(repeating: " ", count: depth) + "\(type(of: view))")
+            }
+            if let mark = view as? PeripheralControlMarkView, !mark.name.isEmpty { marks.append(mark.name) }
+            for child in view.subviews { walk(child, depth + 1) }
+        }
+        root.layoutSubtreeIfNeeded()
+        walk(root, 0)
+        return PeripheralSurface(marks: marks, tree: tree.joined(separator: "\n"))
     }
 
     @MainActor

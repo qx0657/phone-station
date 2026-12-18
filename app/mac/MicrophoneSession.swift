@@ -186,9 +186,17 @@ final class MicrophoneSession: ObservableObject {
         return false
     }
 
+    /// Page tests draw a ready driver without loading Core Audio. Production leaves this nil.
+    private var forcedDriverReady: Bool?
     var driverReady: Bool {
+        if let forcedDriverReady { return forcedDriverReady }
         if case .ready = audio.state { return true }
         return false
+    }
+
+    func testingPresent(status: Status, driverReady: Bool) {
+        forcedDriverReady = driverReady
+        self.status = status
     }
 
     var subtitle: String {
