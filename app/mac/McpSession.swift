@@ -168,6 +168,13 @@ final class McpSession: ObservableObject {
         requestAvailable = available
     }
 
+    /// Tests choose local and remote presence without starting the gateway or adb.
+    func testingRoute(localOnline: Bool, remoteOnline: Bool) {
+        testingLocked = true
+        self.localOnline = localOnline
+        self.remoteOnline = remoteOnline
+    }
+
     func noteSerial(_ serial: String?) {
         let changed = serial != lastSerial
         lastSerial = serial

@@ -162,6 +162,8 @@ python3 "$scan" dupes
 3. 保持 Mac 应用运行，在会议软件或「系统设置 → 声音 → 输入」选择「手机工位麦克风」（Phone Station Microphone）。说句话，确认电平变化。
 4. 手机播放的声音也被录进去时，在「收音内容」切换到「抑制外放」。需要保留现场全部声音时用「原样收音」。
 
+只有远程连接、这台 Mac 没有本地 adb 时，外设页写「远程时不可用」，不提供收音内容。本地和远程都没有时，仍提示需要本地连接，但不摆不能用的单选。
+
 会议静音后，软件可能仍在占用输入。以手机上的收音提示为准，点「停止共享」可结束采集。
 
 音频组件可用 `./scripts/build-microphone-driver.sh` 单独构建。卸载时运行 `sudo ./scripts/uninstall-microphone-driver.sh`，随后重启 Mac。已安装版的卸载脚本也在 `/Applications/手机工位.app/Contents/Resources/phone-station/scripts/`。[收音与排查](microphone.md)
@@ -170,7 +172,7 @@ python3 "$scan" dupes
 
 Mac 需要本地 adb、scrcpy 和 [OBS Studio](https://obsproject.com/download)。按系统提示启用 OBS 的摄像头扩展并允许屏幕录制。
 
-在「外设 → 摄像头」选前摄或后摄，点「启动摄像头」。会议软件的视频输入选 **OBS Virtual Camera**，麦克风单独选择。结束后在「外设」或控制中心停止。
+在「外设 → 摄像头」选前摄或后摄，点「启动摄像头」。会议软件的视频输入选 **OBS Virtual Camera**，麦克风单独选择。结束后在「外设」或控制中心停止。只有远程连接时，这一页写「远程时不可用」，不提供镜头和启动；接上本地手机后这些控件回来。
 
 如果 OBS 正在使用另一组场景，先保存工作并退出 OBS，或切换到「手机工位摄像头（自动）」后重试。
 
