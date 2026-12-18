@@ -24,6 +24,16 @@ public final class LinkAuth {
         }
     }
 
+    /** 屏幕套接字的签名原文。角色是 phone 或 desktop，会话是 32 位小写十六进制。 */
+    public static byte[] screenMessage(String role, String sessionId, byte[] deviceId) {
+        if ((!"phone".equals(role) && !"desktop".equals(role)) || sessionId == null || sessionId.length() != 32
+                || deviceId == null || deviceId.length != 16 || !sessionId.matches("[0-9a-f]{32}")) {
+            throw new IllegalArgumentException("length");
+        }
+        byte[] label = "phone-station screen-v1".getBytes(StandardCharsets.US_ASCII);
+        return join(label, role.getBytes(StandardCharsets.US_ASCII), sessionId.getBytes(StandardCharsets.US_ASCII), deviceId);
+    }
+
     public static byte[] relayMessage(byte[] stationId, byte[] nonce, byte[] deviceId, String purpose) {
         if (stationId.length != 16 || nonce.length != 32 || deviceId.length != 16
                 || !("main".equals(purpose) || "media".equals(purpose))) {

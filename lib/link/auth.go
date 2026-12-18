@@ -15,6 +15,27 @@ func DeviceID(spki []byte) []byte {
 	return append([]byte(nil), sum[:16]...)
 }
 
+// ScreenAuthMessage is the screen-websocket proof. The role is "phone" or
+// "desktop", the session id is 32 lowercase hex characters, and deviceID is
+// the raw 16-byte device id. Callers sign this message with SHA-256 ECDSA.
+func ScreenAuthMessage(role, sessionID string, deviceID []byte) ([]byte, error) {
+	if (role != "phone" && role != "desktop") || len(sessionID) != 32 || len(deviceID) != 16 {
+		return nil, errors.New("length")
+	}
+	for i := 0; i < len(sessionID); i++ {
+		c := sessionID[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return nil, errors.New("length")
+		}
+	}
+	out := make([]byte, 0, len("phone-station screen-v1")+len(role)+len(sessionID)+len(deviceID))
+	out = append(out, "phone-station screen-v1"...)
+	out = append(out, role...)
+	out = append(out, sessionID...)
+	out = append(out, deviceID...)
+	return out, nil
+}
+
 func RelayAuthMessage(stationID, nonce, deviceID []byte, purpose string) ([]byte, error) {
 	if len(stationID) != 16 || len(nonce) != 32 || len(deviceID) != 16 || (purpose != "main" && purpose != "media") {
 		return nil, errors.New("length")

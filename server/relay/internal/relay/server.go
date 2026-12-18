@@ -125,7 +125,7 @@ func Open(config Config) (*Server, error) {
 }
 
 func (s *Server) Close() error {
-	s.screens.close()
+	s.screens.Close()
 	s.eventsHub.close()
 	s.device.mu.Lock()
 	defer s.device.mu.Unlock()

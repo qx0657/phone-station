@@ -50,6 +50,38 @@ func TestTerminalSessionOperationsHaveSeparateReceipts(t *testing.T) {
 	}
 }
 
+func TestScreenReceiptsDoNotReuseOpen(t *testing.T) {
+	const session = "0123456789abcdef0123456789abcdef"
+	const job = "abcdefabcdefabcdefabcdefabcdefab"
+	open := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screen.open","arguments":{"sessionId":%q}}`, session)))
+	if open != session {
+		t.Fatal(open)
+	}
+	status := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screen.status","arguments":{"sessionId":%q}}`, session)))
+	closed := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screen.close","arguments":{"sessionId":%q}}`, session)))
+	if status == session || closed == session || status == closed {
+		t.Fatalf("status %s close %s", status, closed)
+	}
+	start := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screenshot","arguments":{"action":"start","jobId":%q,"requestId":"11111111-1111-1111-1111-111111111111"}}`, job)))
+	if start != job {
+		t.Fatal(start)
+	}
+	polled := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"task_status","arguments":{"jobId":%q}}`, job)))
+	shotStatus := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screenshot","arguments":{"action":"status","requestId":"11111111-1111-1111-1111-111111111111","jobId":%q}}`, job)))
+	release := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screenshot","arguments":{"action":"release","jobId":%q}}`, job)))
+	if polled != job || shotStatus == job || release == job {
+		t.Fatalf("poll %s status %s release %s", polled, shotStatus, release)
+	}
+	mapped := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"station_screen_close","arguments":{"sessionId":%q}}`, session)))
+	if mapped == session {
+		t.Fatal(mapped)
+	}
+	blank := linkOperation("tools/call", json.RawMessage(fmt.Sprintf(`{"name":"screenshot","arguments":{"action":"","jobId":%q}}`, job)))
+	if blank == job || blank == start {
+		t.Fatalf("blank action reused %s", blank)
+	}
+}
+
 func TestProxyLinkUsesDeviceLinkWithoutPhoneToken(t *testing.T) {
 	var ops, methods []string
 	g := testGateway("ws://127.0.0.1:9/v2/link", nil)

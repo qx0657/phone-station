@@ -25,6 +25,7 @@ final class StillConsent {
         final UUID instance;
         final long at;
         boolean claimed;
+        boolean begun;
 
         Offer(String requestId, UUID instance, long at) {
             this.requestId = requestId;
@@ -84,10 +85,14 @@ final class StillConsent {
         if (!live(requestId, instance, now)) {
             return false;
         }
+        if (offer.begun) {
+            return false;
+        }
         if (!ScreenRoute.accepted(resultCode) || !hasData) {
             finish(requestId, instance, null, "没有允许这次截图");
             return false;
         }
+        offer.begun = true;
         return true;
     }
 

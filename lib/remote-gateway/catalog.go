@@ -433,6 +433,7 @@ func appLinkMethod(name string) (string, bool) {
 	case "clipboard.exchange", "clipboard.configure", "clipboard.state",
 		"notification.poll", "notification.status", "notification.configure", "notification.icon",
 		"screen.open", "screen.close", "screen.status", "screen.capture", "screen.capturestart",
+		"screen.capturestatus", "screen.capturerelease", "operation.status",
 		"terminal.open", "terminal.close", "terminal.input", "terminal.read", "terminal.resize":
 		return name, true
 	default:

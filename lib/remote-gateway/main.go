@@ -91,6 +91,7 @@ type gateway struct {
 	readClients                func() (clientRegistry, error)
 	callRemote                 func(context.Context, config, []byte) (relayResponse, error)
 	screenToken                func(config) (string, error)
+	screenCredential           func(sessionID string) (string, error)
 	controlStatus              func(context.Context, config) (controlHealth, error)
 	statusClient               *http.Client
 	statusProfile              string

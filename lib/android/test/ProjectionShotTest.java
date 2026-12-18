@@ -88,6 +88,19 @@ final class ProjectionShotTest {
         if (StillConsent.begin(second, live, -1, true, 5_000)) {
             throw new AssertionError("leftover");
         }
+        UUID held = StillConsent.offer(second, 6_000);
+        if (!StillConsent.begin(second, held, -1, true, 6_000) || StillConsent.begin(second, held, -1, true, 6_000)) {
+            throw new AssertionError("twice");
+        }
+        if (!"wait".equals(StillConsent.poll(second, held, 6_000).state)) {
+            throw new AssertionError("kept");
+        }
+        UUID newer = StillConsent.offer(first, 7_000);
+        StillConsent.complete(second, held, png);
+        StillConsent.deny(second, held, "旧确认");
+        if (!"wait".equals(StillConsent.poll(first, newer, 7_000).state) || StillConsent.begin(second, held, -1, true, 7_000)) {
+            throw new AssertionError("old callback");
+        }
     }
 
     private static void size() {

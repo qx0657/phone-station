@@ -161,6 +161,13 @@ final class ProjectionSessions implements DeskContract.Projection {
         }
     }
 
+    static void stopActive() {
+        String id = activeId();
+        if (!id.isEmpty()) {
+            requestStop(id);
+        }
+    }
+
     static void requestStop(String id) {
         DeskContract.SessionKey key;
         Runnable hook;

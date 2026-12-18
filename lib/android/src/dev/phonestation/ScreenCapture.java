@@ -47,15 +47,28 @@ final class ScreenCapture {
         }
     }
 
-    /** 标准模式把这一帧 PNG 交到和 screencap 相同的编号、摘要和清理规则。 */
+    /** 在取帧之前占住编号。随后的 store 传入 claimed，避免再写一遍空文件。 */
+    static void claim(FileOps files, String requestId, Runnable authorize) {
+        synchronized (FileOps.TRANSACTIONS) {
+            authorize.run();
+            reserve(files, requestId);
+        }
+    }
+
     static Json store(FileOps files, String requestId, byte[] png, Runnable authorize) {
+        return store(files, requestId, png, authorize, false);
+    }
+
+    static Json store(FileOps files, String requestId, byte[] png, Runnable authorize, boolean claimed) {
         synchronized (FileOps.TRANSACTIONS) {
             authorize.run();
             if (png == null || png.length < 8 || png.length > LIMIT
                     || !FileOps.toHex(Arrays.copyOf(png, 8)).equalsIgnoreCase("89504e470d0a1a0a")) {
                 throw new FileFailure("截图大小无效或超过 32 MiB");
             }
-            reserve(files, requestId);
+            if (!claimed) {
+                reserve(files, requestId);
+            }
             boolean complete = false;
             try {
                 Files.write(files.openable(path(requestId)), png);

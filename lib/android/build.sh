@@ -197,6 +197,9 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/StayAwakeTest.java" \
   "$here/test/ScreenCaptureTest.java" \
   "$here/test/ProjectionShotTest.java" \
+  "$here/test/ProjectionGateTest.java" \
+  "$here/test/ScreenProofTest.java" \
+  "$here/test/ScreenLinkReceiptTest.java" \
   "$here/test/ScreenRouteTest.java" \
   "$here/test/DeskPolicyTest.java" \
   "$here/test/SendContractTest.java" \
@@ -270,6 +273,9 @@ java -cp "$work/policy" dev.phonestation.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.StayAwakeTest
 java -cp "$work/policy" dev.phonestation.ScreenCaptureTest
 java -cp "$work/policy" dev.phonestation.ProjectionShotTest
+java -cp "$work/policy" dev.phonestation.ProjectionGateTest
+java -cp "$work/policy" dev.phonestation.ScreenProofTest
+java -cp "$work/policy" dev.phonestation.ScreenLinkReceiptTest
 java -cp "$work/policy" dev.phonestation.ScreenRouteTest
 java -cp "$work/policy" dev.phonestation.DeskPolicyTest
 java -cp "$work/policy" dev.phonestation.SendContractTest

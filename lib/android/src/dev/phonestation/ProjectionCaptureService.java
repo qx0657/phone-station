@@ -162,14 +162,19 @@ public final class ProjectionCaptureService extends Service {
         }
         UUID owned = instance;
         String ownedId = sessionId;
+        ProjectionGate.bind(ownedId);
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
             public void onStop() {
+                if (!ProjectionGate.owns(ownedId)) {
+                    return;
+                }
                 if (ProjectionSessions.acceptOwnerStop(ownedId, owned)) {
                     shutdownOwned(owned);
                 }
             }
         }, new Handler(Looper.getMainLooper()));
+        ProjectionGate.onCallback(ownedId);
         int[] size;
         int dpi;
         try {
@@ -262,7 +267,7 @@ public final class ProjectionCaptureService extends Service {
                             int nextHeight = pendingHeight;
                             int nextDpi = pendingDpi;
                             try {
-                                releaseEncoder();
+                                releaseCodec();
                                 client.send(ScreenPackets.session(nextWidth, nextHeight));
                                 prepareEncoder(nextWidth, nextHeight, nextDpi);
                                 streamWidth = nextWidth;
@@ -350,7 +355,12 @@ public final class ProjectionCaptureService extends Service {
             if (service.projection == null || service.stopping.get() || !service.framesReady) {
                 return null;
             }
-            return ProjectionFrames.grab(service.projection, service.streamWidth, service.streamHeight, Math.max(1, service.streamDpi));
+            try {
+                ProjectionGate.onGrab(service.sessionId);
+                return ProjectionFrames.grabAttached(service.display, service.surface, service.streamWidth, service.streamHeight);
+            } catch (RuntimeException ignored) {
+                return null;
+            }
         }
     }
 
@@ -391,14 +401,7 @@ public final class ProjectionCaptureService extends Service {
         displayListener = null;
     }
 
-    private void releaseEncoder() {
-        try {
-            if (display != null) {
-                display.release();
-            }
-        } catch (RuntimeException ignored) {
-        }
-        display = null;
+    private void releaseCodec() {
         try {
             if (codec != null) {
                 codec.stop();
@@ -416,6 +419,17 @@ public final class ProjectionCaptureService extends Service {
         surface = null;
     }
 
+    private void releaseEncoder() {
+        try {
+            if (display != null) {
+                display.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        display = null;
+        releaseCodec();
+    }
+
     private void prepareEncoder(int width, int height, int dpi) {
         MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
@@ -428,7 +442,14 @@ public final class ProjectionCaptureService extends Service {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             surface = codec.createInputSurface();
             codec.start();
-            display = projection.createVirtualDisplay("phone-station", width, height, dpi, ScreenRoute.DISPLAY_FLAGS, surface, null, null);
+            if (display == null) {
+                ProjectionGate.onCreate(sessionId);
+                display = projection.createVirtualDisplay("phone-station", width, height, dpi, ScreenRoute.DISPLAY_FLAGS, surface, null, null);
+            } else {
+                ProjectionGate.onResize(sessionId);
+                display.setSurface(surface);
+                display.resize(width, height, dpi);
+            }
         } catch (Exception error) {
             throw new IllegalStateException("encoder", error);
         }
@@ -520,6 +541,7 @@ public final class ProjectionCaptureService extends Service {
                 active = null;
             }
             unwatchDisplay();
+            ProjectionGate.clear(sessionId);
             releaseEncoder();
             try {
                 if (projection != null) {

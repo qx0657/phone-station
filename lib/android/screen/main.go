@@ -54,7 +54,7 @@ func run(ctx context.Context) error {
 	if err := json.Unmarshal(line, &p); err != nil {
 		return err
 	}
-	if !media.ID.MatchString(p.SessionID) || len(p.Token) != 64 || !strings.HasPrefix(p.Endpoint, "https://") {
+	if !media.ID.MatchString(p.SessionID) || !media.ScreenBearer(p.Token) || !strings.HasPrefix(p.Endpoint, "https://") {
 		return errors.New("profile")
 	}
 	go func() { _, _ = io.Copy(io.Discard, input); leaseCancel() }()

@@ -18,10 +18,11 @@ import java.util.concurrent.atomic.AtomicReference;
 final class ProjectionFrames {
     private ProjectionFrames() {}
 
-    static byte[] grab(MediaProjection projection, int width, int height, int dpi) {
+    static byte[] grab(MediaProjection projection, int width, int height, int dpi, String consent) {
         if (projection == null || width < 2 || height < 2 || dpi < 1) {
             return null;
         }
+        ProjectionGate.onCreate(consent);
         ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
         HandlerThread thread = new HandlerThread("projection-still-frame");
         thread.start();
@@ -75,6 +76,66 @@ final class ProjectionFrames {
                     display.release();
                 } catch (RuntimeException ignored) {
                 }
+            }
+            reader.close();
+            thread.quitSafely();
+        }
+    }
+
+    /** 投屏已经握着虚拟屏时取一帧。只换 Surface，不再 createVirtualDisplay。 */
+    static byte[] grabAttached(android.hardware.display.VirtualDisplay display, android.view.Surface restore, int width, int height) {
+        if (display == null || restore == null || width < 2 || height < 2) {
+            return null;
+        }
+        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+        HandlerThread thread = new HandlerThread("projection-attached-frame");
+        thread.start();
+        Handler handler = new Handler(thread.getLooper());
+        AtomicReference<Image> held = new AtomicReference<>();
+        CountDownLatch ready = new CountDownLatch(1);
+        reader.setOnImageAvailableListener(images -> {
+            Image image;
+            try {
+                image = images.acquireLatestImage();
+            } catch (RuntimeException ignored) {
+                return;
+            }
+            if (image == null) {
+                return;
+            }
+            Image previous = held.getAndSet(image);
+            if (previous != null) {
+                previous.close();
+            }
+            ready.countDown();
+        }, handler);
+        try {
+            display.setSurface(reader.getSurface());
+            if (!ready.await(3, TimeUnit.SECONDS)) {
+                return null;
+            }
+            Image image = held.getAndSet(null);
+            if (image == null) {
+                return null;
+            }
+            try {
+                return png(image, width, height);
+            } finally {
+                image.close();
+            }
+        } catch (RuntimeException | InterruptedException error) {
+            if (error instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        } finally {
+            Image leftover = held.getAndSet(null);
+            if (leftover != null) {
+                leftover.close();
+            }
+            try {
+                display.setSurface(restore);
+            } catch (RuntimeException ignored) {
             }
             reader.close();
             thread.quitSafely();

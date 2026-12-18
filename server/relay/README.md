@@ -56,6 +56,6 @@
 
 ## 中继 6
 
-`internal/v6` 是中继 6 的注册表和 `GET /v2/link`。`cmd/phone-relay` 已经引用它：`--version` 打印 `phone-station-relay 6`，`enroll` 把加入码只打到标准输出，无参数时用 TLS 提供这条路径。状态目录里已有其他文件时拒绝新建注册表，所以不能对着中继 5 的旧目录启动。测试只在 `127.0.0.1` 上监听。`scripts/build-relay.sh` 已打出 Linux/amd64 产物，没有启动，也没有部署。正在运行的公网进程仍是中继 5。协议字节见 [中继 6](../../docs/link-v2.md#中继-6)。
+`internal/v6` 是中继 6 的注册表和 `GET /v2/link`。`cmd/phone-relay` 已经引用它：`--version` 打印 `phone-station-relay 6`，`enroll` 把加入码只打到标准输出，无参数时用 TLS 提供这条路径。`/v2/link` 仍只接受没有查询字符串的 GET。同一进程另外接受 `GET /v1/screen/{phone|desktop}/{32位小写十六进制}`：Bearer 是设备标识和设备签名，手机密钥只能连接 phone，电脑密钥只能连接 desktop；一次一个会话，结束过的编号在 24 小时内拒绝；配对后先写一个空的二进制握手，画面不进入 `/v2/link` 队列。状态目录里已有其他文件时拒绝新建注册表，所以不能对着中继 5 的旧目录启动。测试只在 `127.0.0.1` 上监听。`scripts/build-relay.sh` 已打出 Linux/amd64 产物，没有启动，也没有部署。正在运行的公网进程仍是中继 5。协议字节见 [中继 6](../../docs/link-v2.md#中继-6)。
 
 可信代理默认关闭。`ParseTrustedProxies` 解析逗号分隔的 IP，环境变量是 `PHONE_RELAY_TRUSTED_PROXIES`。源码里的 `phone-relay` 会读它。正在运行的中继 5 进程还不读。

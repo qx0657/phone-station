@@ -882,8 +882,15 @@ func linkOperation(method string, params json.RawMessage) string {
 				name = mapped
 			}
 			switch name {
-			case "terminal.input", "terminal.read", "terminal.resize", "terminal.close":
+			case "terminal.input", "terminal.read", "terminal.resize", "terminal.close",
+				"screen.status", "screen.close", "screen.capturestatus", "screen.capturerelease":
+				// These share a session or capture id with an earlier durable call.
+				// A fresh operation runs them; reusing that id would replay open or start.
 				return newLinkOp()
+			case "screenshot":
+				if screenshotAction(call.Arguments) != "start" {
+					return newLinkOp()
+				}
 			}
 			if op := operationField(call.Arguments); op != "" {
 				return op
@@ -891,6 +898,16 @@ func linkOperation(method string, params json.RawMessage) string {
 		}
 	}
 	return newLinkOp()
+}
+
+func screenshotAction(raw json.RawMessage) string {
+	var fields struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	return fields.Action
 }
 
 func operationField(raw json.RawMessage) string {

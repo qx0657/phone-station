@@ -104,10 +104,29 @@ public final class ProjectionStillService extends Service {
                 StillConsent.deny(launch.requestId, launch.instance, "这一帧没有取到");
                 return;
             }
-            int[] raw = displaySize();
-            int[] size = ScreenRoute.frameSize(raw[0], raw[1]);
-            byte[] png = ProjectionFrames.grab(projection, size[0], size[1], Math.max(1, raw[2]));
-            StillConsent.complete(launch.requestId, launch.instance, png);
+            String consent = launch.requestId + "/" + launch.instance;
+            java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+            ProjectionGate.bind(consent);
+            try {
+                projection.registerCallback(new MediaProjection.Callback() {
+                    @Override
+                    public void onStop() {
+                        if (finished.get() || !ProjectionGate.owns(consent)) {
+                            return;
+                        }
+                        StillConsent.deny(launch.requestId, launch.instance, "这一帧没有取到");
+                    }
+                }, new Handler(Looper.getMainLooper()));
+                ProjectionGate.onCallback(consent);
+                int[] raw = displaySize();
+                int[] size = ScreenRoute.frameSize(raw[0], raw[1]);
+                byte[] png = ProjectionFrames.grab(projection, size[0], size[1], Math.max(1, raw[2]), consent);
+                finished.set(true);
+                StillConsent.complete(launch.requestId, launch.instance, png);
+            } finally {
+                finished.set(true);
+                ProjectionGate.clear(consent);
+            }
         } catch (RuntimeException error) {
             StillConsent.deny(launch.requestId, launch.instance, "这一帧没有取到");
         } finally {
