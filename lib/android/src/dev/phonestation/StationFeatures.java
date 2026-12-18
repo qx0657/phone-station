@@ -130,7 +130,7 @@ final class StationFeatures {
         if ("clipboard".equals(key)) { SharedClipboard.close(); }
         if ("notifications".equals(key)) { PhoneNotifications.state(context); }
         if (!selected(context, key)) {
-            if ("screen".equals(key)) { ShizukuScreen.close(); }
+            if ("screen".equals(key)) { ShizukuScreen.close(); ProjectionSessions.stopActive(); }
             if ("shell".equals(key)) { ShizukuTerminal.close(); PrivilegedHelper.release(HelperPins.SHELL); }
             if ("torch".equals(key)) { ShizukuTorch.close(); }
             if ("awake".equals(key)) { StayAwakeController.release(context); }

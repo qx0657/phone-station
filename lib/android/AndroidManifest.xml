@@ -167,6 +167,11 @@
             android:foregroundServiceType="mediaProjection" />
 
         <service
+            android:name=".ProjectionStillService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <service
             android:name=".KeeperService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

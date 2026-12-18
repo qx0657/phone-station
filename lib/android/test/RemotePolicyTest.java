@@ -30,6 +30,16 @@ final class RemotePolicyTest {
         mustDeny(() -> shell.requireJob(Json.obj().put("kind", "future")));
         shell.requireJob(Json.obj().put("kind", "shell"));
         screen.requireJob(Json.obj().put("kind", "screen.open"));
+        RemotePolicy controls = policy("controls");
+        expect(controls.allows("station_screen_capture") && controls.allows("station_screen_capture_start")
+                && controls.allows("station_screen_capture_status") && controls.allows("station_screen_capture_release"));
+        expect(!controls.allows("station_screen_open") && !screen.allows("station_screen_capture")
+                && !screen.allows("station_screen_capture_start") && !shell.allows("station_screen_capture"));
+        expect(!none.allows("station_operation_status") && !write.allows("station_operation_status"));
+        expect(shell.allows("station_operation_status") && screen.allows("station_operation_status") && controls.allows("station_operation_status"));
+        mustDeny(() -> screen.requireJob(Json.obj().put("kind", "capture")));
+        mustDeny(() -> controls.requireJob(Json.obj().put("kind", "screen.open")));
+        controls.requireJob(Json.obj().put("kind", "capture"));
 
         Path root = Files.createTempDirectory("remote-permissions");
         FileOps files = new FileOps(root);

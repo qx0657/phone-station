@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/qx0657/phone-station/server/relay/media"
+	"phone-station/link"
 )
 
 func (g *gateway) screen(w http.ResponseWriter, r *http.Request, value config) {
@@ -25,11 +27,7 @@ func (g *gateway) screen(w http.ResponseWriter, r *http.Request, value config) {
 		http.Error(w, "remote relay not configured", http.StatusServiceUnavailable)
 		return
 	}
-	resolveToken := g.screenToken
-	if resolveToken == nil {
-		resolveToken = loadRemoteToken
-	}
-	token, err := resolveToken(value)
+	token, err := g.desktopScreenToken(id, value)
 	if err != nil {
 		http.Error(w, "remote credential unavailable", http.StatusServiceUnavailable)
 		return
@@ -51,4 +49,28 @@ func (g *gateway) screen(w http.ResponseWriter, r *http.Request, value config) {
 		return
 	}
 	media.Bridge(r.Context(), local, remote)
+}
+
+// desktopScreenToken keeps an injected relay-5 bearer for tests. Production
+// signs the screen session with the Mac device key, which relay 6 can check.
+func (g *gateway) desktopScreenToken(sessionID string, value config) (string, error) {
+	if g.screenToken != nil {
+		return g.screenToken(value)
+	}
+	if g.screenCredential != nil {
+		return g.screenCredential(sessionID)
+	}
+	identity, err := macDeviceIdentity()
+	if err != nil {
+		return "", err
+	}
+	message, err := link.ScreenAuthMessage("desktop", sessionID, identity.ID[:])
+	if err != nil {
+		return "", err
+	}
+	sig, err := identity.Sign(message)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(identity.ID[:]) + "." + hex.EncodeToString(sig), nil
 }

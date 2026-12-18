@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/qx0657/phone-station/server/relay/media"
 	"phone-station/link"
 )
 
@@ -36,6 +37,7 @@ type Server struct {
 	trusted    map[string]struct{}
 	closed     bool
 	tap        func([]byte)
+	screens    media.Screen
 }
 
 const (
@@ -98,6 +100,7 @@ func Open(dir string) (*Server, error) {
 }
 
 func (s *Server) Close() error {
+	s.screens.Close()
 	s.mu.Lock()
 	s.closed = true
 	sessions := make([]*session, 0, len(s.links))
@@ -152,6 +155,10 @@ func (s *Server) IssueEnroll() (string, error) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/v1/screen/") {
+		s.screens.Serve(w, r, s.admitScreen)
+		return
+	}
 	if r.URL.Path != "/v2/link" || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return

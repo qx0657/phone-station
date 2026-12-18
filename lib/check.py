@@ -50,6 +50,7 @@ MAC_TESTS = {
     "AdbDirectory": ["AdbDirectory", "AdbDeviceStream", "FileShare"],
     "ScreenRoute": ["ScreenRoute"],
     "ScreenPresentation": ["StationState", "StationRunner", "UsageCounters", "OperationContract", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
+    "ScreenPaths": ["StationState", "StationRunner", "UsageCounters", "OperationContract", "ClipboardProtocol", "ScreenVideoProtocol", "RemoteScreenSession", "ScreenRoute", "ScreenSession"],
     "CameraSession": ["CameraSession", "StationRunner", "UsageCounters"],
     "LibraryStore": ["LibraryStore"],
     "FileTransfer": ["FileShare", "FileTransfer"],

@@ -37,6 +37,28 @@ final class ScreenCaptureTest {
         try { ScreenCapture.capture(files, shell, id); throw new AssertionError("reused released id"); }
         catch (FileFailure expected) { expect(calls[0] == 1); }
         expect(!Files.exists(home.resolve(ScreenCapture.path(id))));
+        String stored = UUID.randomUUID().toString();
+        try {
+            ScreenCapture.store(files, stored, png, () -> { throw new FileFailure("远程权限已撤销"); });
+            throw new AssertionError("revoked store");
+        } catch (FileFailure expected) {
+            expect(!Files.exists(home.resolve(ScreenCapture.path(stored))));
+        }
+        byte[] wrong = FileOps.parseHex("000000000000000000");
+        try {
+            ScreenCapture.store(files, stored, wrong, () -> {});
+            throw new AssertionError("bad signature");
+        } catch (FileFailure expected) {
+            expect(!Files.exists(home.resolve(ScreenCapture.path(stored) + ".request")));
+        }
+        Json storedInfo = ScreenCapture.store(files, stored, png, () -> {});
+        expect(storedInfo.get("size").longValue() == png.length);
+        expect(storedInfo.get("sha256").string().length() == 64);
+        expect(ScreenCapture.status(files, stored).get("available").boolValue());
+        try { ScreenCapture.store(files, stored, png, () -> {}); throw new AssertionError("reused stored id"); }
+        catch (FileFailure expected) {}
+        ScreenCapture.release(files, stored);
+        expect(!ScreenCapture.status(files, stored).get("available").boolValue());
         for (String invalid : new String[] {"../test", "x' ; touch /x", "", "123"}) {
             try { ScreenCapture.path(invalid); throw new AssertionError("invalid id"); }
             catch (IllegalArgumentException expected) {}

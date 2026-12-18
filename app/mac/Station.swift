@@ -383,6 +383,25 @@ final class Station: ObservableObject {
 
     func screenshot() { link.serial != nil ? screen.screenshot() : remoteControls.screenshot() }
 
+    func applyScreenGate(_ gate: ScreenControlCopy.Gate) {
+        switch gate.destination {
+        case .authorize: openRemotePermissions(gate.scopes)
+        case .connection: showSettings(.connection)
+        case .features: openFeatures(.screen)
+        case .note: break
+        }
+    }
+
+    func remoteScreenGate() -> ScreenControlCopy.Gate? {
+        guard link.serial == nil, !canStartScreen, !screen.isMirroring else { return nil }
+        return ScreenControlCopy.gate(remoteControls.screenStatusReason, scopes: RemoteFeature.screen.scopes)
+    }
+
+    func remoteCaptureGate() -> ScreenControlCopy.Gate? {
+        guard link.serial == nil, !canScreenshot else { return nil }
+        return ScreenControlCopy.gate(remoteControls.captureStatusReason, scopes: RemoteFeature.capture.scopes)
+    }
+
     var stayAwakeOn: Bool { link.serial != nil ? link.stayAwake : remoteControls.stayAwake }
     var torchOn: Bool { link.serial != nil || torch.isBeating ? torch.torchOn : remoteControls.torchOn }
 
@@ -628,6 +647,10 @@ final class Station: ObservableObject {
             guard let self, self.link.serial == nil, self.mcp.requestAvailable else { return nil }
             return (self.mcp.endpoint, self.mcp.token)
         }
+        screen.remoteAllowsInput = { [weak self] in
+            guard let self, self.link.serial == nil else { return true }
+            return ScreenControlCopy.allowsRemoteInput(self.remoteControls.screenPath)
+        }
         screen.localNativeAvailable = { [weak self] in
             NativeScreen.canRunLocal(serial: self?.link.serial)
         }
@@ -683,6 +706,7 @@ final class Station: ObservableObject {
             self.refreshOperationOwner()
             self.publishEventIdentity()
             self.syncLocalMcp()
+            self.objectWillChange.send()
         }
         mcp.onDirectOnline = { [weak self] online in
             self?.link.noteDirectOnline(online)

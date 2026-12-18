@@ -81,6 +81,9 @@ final class StationBridge implements StationHost {
 
     @Override public void authorize(String tool) {
         StationFeatures.require(context, tool);
+        if (tool.startsWith("station_screen_")) {
+            RemoteStore.policy(context).require(tool);
+        }
         if (access != null) { access.accept(tool); }
         else if (!FeaturePolicy.safe(tool) && !localRevision.equals(RemoteStore.permissionRevision(context))) {
             throw new FileFailure("功能开关已变化，旧请求不会继续执行。请重新操作。");
@@ -94,12 +97,19 @@ final class StationBridge implements StationHost {
     }
     @Override public Json captureStart(String id, String requestId) {
         requireVerifiedModel(); ScreenCapture.path(requestId);
+        authorize("station_screen_capture");
+        RemoteStore.policy(context).require("station_screen_capture");
         return jobs(context).start(id, "capture", Json.obj().put("requestId", requestId), () -> screenCapture(requestId));
     }
     @Override public Json operationStatus(String id) {
         Json receipt = jobs(context).status(id);
         StationFeatures.requireJob(context, receipt);
-        if (access != null) { authorize("station_operation_status"); RemoteStore.policy(context).requireJob(receipt); }
+        Json kind = receipt.get("kind");
+        boolean screenJob = kind != null && ("capture".equals(kind.string()) || "screen.open".equals(kind.string()));
+        if (screenJob || access != null) {
+            authorize("station_operation_status");
+            RemoteStore.policy(context).requireJob(receipt);
+        }
         return receipt;
     }
     @Override public Json screenOpen(String id) {
@@ -122,7 +132,7 @@ final class StationBridge implements StationHost {
         };
         check.run();
         String token;
-        try { token = RemoteStore.decryptToken(RemoteStore.encryptedToken(context)); }
+        try { token = ScreenProof.bearer(PhoneDeviceKey.identity(), "phone", id); }
         catch (Exception e) { throw new FileFailure("远程凭据不可用"); }
         String endpoint = RemoteStore.endpoint(context);
         String pin = RemoteStore.pin(context);
@@ -133,6 +143,9 @@ final class StationBridge implements StationHost {
         try { for (java.net.InetAddress address : java.net.InetAddress.getAllByName(new java.net.URL(endpoint).getHost())) { addresses.add(Json.str(address.getHostAddress())); } }
         catch (Exception e) { throw new FileFailure("无法解析中继地址"); }
         if ("projection".equals(ScreenRoute.path(ShizukuShell.status(context).get("available").boolValue()))) {
+            if (!StillConsent.idle()) {
+                throw new FileFailure("正在等待这次截图确认");
+            }
             String busy = ProjectionSessions.activeId();
             if (!busy.isEmpty() && !busy.equals(id)) {
                 throw new FileFailure("正在共享屏幕");
@@ -167,17 +180,28 @@ final class StationBridge implements StationHost {
                 requireVerifiedModel();
                 return ShizukuShell.execute(context, shellRequest(args), () -> authorize("station_shell_start"));
             case "screen.open":
+                authorize("station_screen_open");
                 return screenOpenNow(textArg(args, "sessionId"));
             case "screen.status":
+                authorize("station_screen_status");
                 return screenStatus(textArg(args, "sessionId"));
             case "screen.close":
+                authorize("station_screen_close");
                 return screenClose(textArg(args, "sessionId"));
             case "screen.capture":
-            case "screen.capturestart":
                 requireVerifiedModel();
-                String requestId = textArg(args, "requestId");
-                ScreenCapture.path(requestId);
-                return screenCapture(requestId);
+                authorize("station_screen_capture");
+                return screenCapture(textArg(args, "requestId"));
+            case "screen.capturestart":
+                return captureStart(jobArg(args), textArg(args, "requestId"));
+            case "screen.capturestatus":
+                authorize("station_screen_capture_status");
+                return ScreenCapture.status(files, textArg(args, "requestId"));
+            case "screen.capturerelease":
+                authorize("station_screen_capture_release");
+                return ScreenCapture.release(files, textArg(args, "requestId"));
+            case "operation.status":
+                return operationStatus(jobArg(args));
             case "install.run":
                 requireVerifiedModel();
                 return ShizukuShell.execute(context, new ShellRequest(InstallPath.command(textArg(args, "path")), 60_000, 65_536),
@@ -187,12 +211,14 @@ final class StationBridge implements StationHost {
         }
     }
     @Override public Json screenStatus(String id) {
+        authorize("station_screen_status");
         OperationJobs.validate(id);
         Json projection = ProjectionSessions.status(id);
         if (projection != null) { return projection; }
         return ShizukuScreen.call(context, Json.obj().put("op", "status").put("sessionId", id), false);
     }
     @Override public Json screenClose(String id) {
+        authorize("station_screen_close");
         OperationJobs.validate(id);
         if (ProjectionSessions.owns(id) || ProjectionHandoff.pending(id)) {
             String state = ProjectionSessions.closeNow(id);
@@ -286,6 +312,7 @@ final class StationBridge implements StationHost {
                 .put("on", Json.nul()).put("reason", unsupported);
         boolean screenAllowed = StationFeatures.active(context, "screen") && RemoteStore.policy(context).allows("station_screen_open");
         boolean controlsAllowed = access == null || RemoteStore.policy(context).allows("station_screen_capture");
+        boolean captureOn = StationFeatures.active(context, "capture");
         if (!StationFeatures.active(context, "torch")) { lamp = Json.obj().put("available", false).put("on", Json.nul()).put("reason", FeaturePolicy.denied(StationFeatures.master(context), "torch")); }
         else if (!controlsAllowed) { lamp = Json.obj().put("available", false).put("on", Json.nul()).put("reason", RemotePermissionInfo.denied("controls")); }
         Json findPhone = FindPhone.status(context);
@@ -303,8 +330,8 @@ final class StationBridge implements StationHost {
                 .put("stayAwake", StayAwake.held(systemInt(Settings.System.SCREEN_OFF_TIMEOUT), globalInt(Settings.Global.STAY_ON_WHILE_PLUGGED_IN)))
                 .put("stayAwakeAvailable", StationFeatures.active(context, "awake") && controlsAllowed && verified && settings)
                 .put("stayAwakeReason", !StationFeatures.active(context, "awake") ? FeaturePolicy.denied(StationFeatures.master(context), "awake") : !controlsAllowed ? RemotePermissionInfo.denied("controls") : !verified ? unsupported : settings ? "" : "请先在手机上授予写系统设置权限")
-                .put("screenshotAvailable", StationFeatures.active(context, "capture") && controlsAllowed && verified && storage && shell.get("available").boolValue())
-                .put("screenshotReason", !StationFeatures.active(context, "capture") ? FeaturePolicy.denied(StationFeatures.master(context), "capture") : !controlsAllowed ? RemotePermissionInfo.denied("controls") : !verified ? unsupported : !storage ? "请在手机权限页允许所有文件访问" : shell.get("reason").string())
+                .put("screenshotAvailable", ProjectionShot.screenshotAvailable(captureOn, controlsAllowed, verified, storage))
+                .put("screenshotReason", ProjectionShot.screenshotReason(captureOn, FeaturePolicy.denied(StationFeatures.master(context), "capture"), controlsAllowed, RemotePermissionInfo.denied("controls"), verified, unsupported, storage))
                 .put("findPhone", findPhone)
                 .put("torch", lamp)
                 .put("localMcp", KeeperStore.mcpEnabled(context))
@@ -322,8 +349,75 @@ final class StationBridge implements StationHost {
 
     @Override public Json screenCapture(String requestId) {
         requireVerifiedModel();
-        return ScreenCapture.capture(files, request -> ShizukuShell.execute(context, request, () -> authorize("station_screen_capture")),
-                requestId, () -> authorize("station_screen_capture"));
+        Runnable permit = () -> authorize("station_screen_capture");
+        permit.run();
+        boolean shell = ShizukuShell.status(context).get("available").boolValue();
+        if (ProjectionShot.useShell(shell)) {
+            return ScreenCapture.capture(files, request -> ShizukuShell.execute(context, request, permit), requestId, permit);
+        }
+        if (!"capturing".equals(ProjectionSessions.activeState())) {
+            if (!ProjectionSessions.activeId().isEmpty()) {
+                throw new FileFailure("正在处理投屏确认，这次没有截图");
+            }
+            if (!StillConsent.idle()) {
+                throw new FileFailure("正在等待这次截图确认");
+            }
+            if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+                throw new FileFailure("请在手机权限页允许所有文件访问");
+            }
+        }
+        ScreenCapture.claim(files, requestId, () -> {});
+        boolean stored = false;
+        try {
+            if ("capturing".equals(ProjectionSessions.activeState())) {
+                byte[] png = ProjectionCaptureService.snapshotPng();
+                if (png == null) {
+                    throw new FileFailure("这一帧没有取到，投屏仍在继续");
+                }
+                Json info = ScreenCapture.store(files, requestId, png, permit, true);
+                stored = true;
+                return info;
+            }
+            java.util.UUID instance;
+            long offeredAt;
+            synchronized (StillConsent.class) {
+                if (!StillConsent.idle()) {
+                    throw new FileFailure("正在等待这次截图确认");
+                }
+                offeredAt = System.currentTimeMillis();
+                instance = StillConsent.offer(requestId, offeredAt);
+            }
+            ProjectionPrompt.showStill(context, requestId, instance);
+            long deadline = offeredAt + StillConsent.TTL_MS;
+            while (true) {
+                StillConsent.Outcome outcome = StillConsent.poll(requestId, instance, System.currentTimeMillis());
+                if ("png".equals(outcome.state)) {
+                    Json info = ScreenCapture.store(files, requestId, outcome.png, permit, true);
+                    stored = true;
+                    return info;
+                }
+                if (!"wait".equals(outcome.state)) {
+                    String reason = outcome.reason == null || outcome.reason.isEmpty() ? "没有允许这次截图" : outcome.reason;
+                    throw new FileFailure(reason);
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    StillConsent.deny(requestId, instance, "没有在这次确认里开始截图");
+                    throw new FileFailure("没有在这次确认里开始截图");
+                }
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    StillConsent.deny(requestId, instance, "没有在这次确认里开始截图");
+                    throw new FileFailure("没有在这次确认里开始截图");
+                }
+            }
+        } finally {
+            if (!stored) {
+                try { ScreenCapture.release(files, requestId); } catch (FileFailure ignored) {}
+            }
+            ProjectionPrompt.hideStill(context);
+        }
     }
 
     @Override public Json findPhone(boolean on) {
@@ -568,6 +662,14 @@ final class StationBridge implements StationHost {
         return new ShellRequest(textArg(args, "command"),
                 intArg(args, "timeoutMs", ShellRequest.DEFAULT_TIMEOUT_MS),
                 intArg(args, "maxOutputBytes", ShellRequest.DEFAULT_OUTPUT_BYTES));
+    }
+
+    private static String jobArg(Json args) {
+        Json job = args.get("jobId");
+        if (job != null && job.isString() && !job.string().isEmpty()) {
+            return job.string();
+        }
+        return textArg(args, "id");
     }
 
     private static String textArg(Json args, String key) {

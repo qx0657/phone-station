@@ -89,7 +89,10 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
                 let timeout = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
                     guard !Task.isCancelled, let self, !self.receivedVideo else { return }
-                    self.stop(reason: "未收到画面。请在手机上允许这次投屏；增强模式还需 Shizuku，中继版本也要相符。")
+                    let readOnly = !self.acceptsInput
+                    self.stop(reason: readOnly
+                        ? "未收到画面。请在手机上允许这次投屏。这次只看画面。"
+                        : "未收到画面。请在手机上允许这次投屏；增强模式还需 Shizuku，中继版本也要相符。")
                 }
                 defer { timeout.cancel() }
                 while !Task.isCancelled {
@@ -127,7 +130,13 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
 
     var hasEnded: Bool { ended }
     var hostedRenderer: NSView? { view }
-    var isNativeInputSupported: Bool { (socket != nil || localConnection != nil) && !ended }
+    var acceptsInput = true
+    private(set) var rejectedInput = 0
+    var isNativeInputSupported: Bool { acceptsInput && (socket != nil || localConnection != nil) && !ended }
+
+    static func recordingStopsOnSizeChange(recording: Bool, previousWidth: Int, previousHeight: Int, nextWidth: Int, nextHeight: Int) -> Bool {
+        recording && (previousWidth != nextWidth || previousHeight != nextHeight)
+    }
 
     func sendNavigationKey(_ code: UInt32) { sendKey(code) }
 
@@ -226,8 +235,11 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
             let b = [UInt8](packet.payload)
             let w = Int(ScreenPacket.number(b[0..<4])), h = Int(ScreenPacket.number(b[4..<8]))
             guard w > 0, h > 0, w <= 8192, h <= 8192 else { throw ScreenProtocolError.invalid }
-            if writer != nil && (w != width || h != height) {
+            if Self.recordingStopsOnSizeChange(recording: writer != nil, previousWidth: width, previousHeight: height, nextWidth: w, nextHeight: h) {
                 finishRecording(message: "画面尺寸改变，录屏已保存；可再次开始录屏。")
+                videoFormat = nil
+                sps = nil
+                pps = nil
             }
             width = w; height = h; view?.videoSize = CGSize(width: w, height: h)
             window?.contentAspectRatio = NSSize(width: w, height: h)
@@ -459,6 +471,10 @@ final class RemoteScreenSession: NSObject, NSWindowDelegate, URLSessionTaskDeleg
         if writer != nil || awaitingRecording { finishRecording(message: "录屏已保存。", completion: report) } else { report() }
     }
     private func send(_ data: Data) {
+        guard acceptsInput else {
+            rejectedInput += 1
+            return
+        }
         guard (socket != nil || localConnection != nil), !ended else { return }
         guard inputQueue.count < 64 else {
             stop(reason: isRemoteSession ? "远程输入连接拥堵，投屏已结束。" : "本机输入连接拥堵，投屏已结束。")

@@ -73,6 +73,9 @@ final class RemoteStore {
         PhoneRelayClient.revokeActive();
         // Screen streams always use the relay, including opens submitted over adb.
         ShizukuScreen.close();
+        if (saved && "screen".equals(scope) && !allowed) {
+            ProjectionSessions.stopActive();
+        }
         return saved;
     }
 

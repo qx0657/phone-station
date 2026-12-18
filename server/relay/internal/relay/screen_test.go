@@ -74,9 +74,7 @@ func TestScreenIsolationAndRetirement(t *testing.T) {
 	desktop.CloseNow()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		s.screens.mu.Lock()
-		_, ended := s.screens.retired[id]
-		s.screens.mu.Unlock()
+		ended := s.screens.Retired(id)
 		if ended {
 			break
 		}
@@ -125,7 +123,7 @@ func TestScreenRetiredReceiptsExpire(t *testing.T) {
 	s := New(Config{PhoneToken: "phone", DesktopToken: "desktop"})
 	defer s.Close()
 	id := strings.Repeat("d", 32)
-	s.screens.retired = map[string]time.Time{id: time.Now().Add(-25 * time.Hour)}
+	s.screens.SeedRetired(id, time.Now().Add(-25*time.Hour))
 	server := httptest.NewServer(s)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
