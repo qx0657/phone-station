@@ -114,6 +114,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/StillConsent.java" \
   "$here/src/dev/phonestation/ProjectionHandoff.java" \
   "$here/src/dev/phonestation/ProjectionSessions.java" \
+  "$here/src/dev/phonestation/ProjectionGate.java" \
+  "$here/src/dev/phonestation/ScreenProof.java" \
   "$here/src/dev/phonestation/DeskContract.java" \
   "$here/src/dev/phonestation/SendContract.java" \
   "$here/src/dev/phonestation/RedesignContract.java" \
