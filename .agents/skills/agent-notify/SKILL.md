@@ -1,34 +1,14 @@
 ---
 name: agent-notify
-description: 把 notify.sh 接到 Codex、Claude、Grok 的用户级 hook，或从这些配置里卸下。用户说安装会话提醒、卸下会话提醒、一键安装、换电脑也接上，或要改这条全局提醒的下拉通知时使用。单次响一声、这一轮结束响一声，或只要震动，用 README「会话提醒」里的命令。
+description: 安装、卸下或维护 Codex、Claude 和 Grok 的用户级手机会话提醒 hook。单次通知或振动见 README。
 ---
 
-# 安装全局任务提醒
+# 全局会话提醒
 
-事件表、下拉通知的标题和内容、左侧按 Agent 放的图标、Agent 名怎么判断，以及铃声为什么在脱离的进程里播，以 `docs/notify.md` 的「全局 hook」为准。
+仅按用户要求改动相应的提醒配置。目标是各客户端按[事件约定](../../../docs/notify.md#全局-hook)各提醒一次，保留其他 hook 和用户配置。
 
-只有用户要求安装或换电脑接上时才运行安装脚本。只有用户要求卸下时才运行 `--remove`。单次响一声、这一轮结束响一声，或只要震动，用 README「会话提醒」里的命令。
+- 在仓库根目录用 `./scripts/install-agent-notify.sh` 安装。命令或仓库绝对路径变化时重新安装。单改逻辑或文案时用模拟事件和隔离的发送端验证，无需重装或触发真实提醒。
+- 卸下用 `./scripts/install-agent-notify.sh --remove`。检查目标条目已移除，其他 hook 保持原样。
+- 只审阅配置时只读核对。用户明确要本次提醒才按 [README](../../../README.md) 用 `notify.sh` 或 `vibrate.sh`。结束、权限确认及中途询问由 hook 处理，不手动补发，不接入 Codex SessionEnd。
 
-## 安装
-
-在仓库根目录运行：
-
-```bash
-./scripts/install-agent-notify.sh
-```
-
-脚本把 `scripts/agent-notify-hook.sh` 的绝对路径写进用户目录，并带上 `--client`。仓库换了位置，或写进配置的命令行变了，再运行一次。只改脚本里的判断或通知文字时不用重装，下次触发会直接跑这份脚本。
-
-把脚本印出的结果告诉用户：写了哪些文件、每条命令的 `--client`、Codex 信任了几条。已经打开的会话要重开一次，才会读到新命令。信任没成功时，让用户在 Codex 里打开 `/hooks`，信任来自 `~/.codex/hooks.json`、命令中包含 `agent-notify-hook.sh` 的条目。
-
-## 卸下
-
-```bash
-./scripts/install-agent-notify.sh --remove
-```
-
-卸下后告诉用户：已经打开的会话要重开一次。
-
-## 和手动响一声分开
-
-一轮完成、权限确认和中途询问由这条全局 hook 提醒，不再手动补跑。下拉通知覆盖最新一条还是逐条保留，由手机「通知 → 电脑提醒 → 手机 → 显示方式」决定。标题是这件事，内容是目录名加这件事。各事件的文字在 `docs/notify.md`。Codex 的 `SessionEnd` 不接入，避免会话空闲退出时重复或延迟提醒。用户要现在就响，或只要震动，用 README「会话提醒」里的 `notify.sh` 或 `vibrate.sh`。
+安装后核对实际配置文件、脚本路径、各客户端的 `--client`、有无重复条目及 Codex 信任数量。只报告相关结果。路径错误可自行修正后复核。若自动信任失败，说明需在 `/hooks` 核对并信任 `~/.codex/hooks.json` 中的 `agent-notify-hook.sh`。配置变动后已有会话需重开。区分配置就绪和手机实际收到提醒。

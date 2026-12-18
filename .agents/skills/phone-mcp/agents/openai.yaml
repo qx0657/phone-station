@@ -1,0 +1,4 @@
+interface:
+  display_name: "手机工位"
+  short_description: "核实 Android 设备状态和连接能力，按需操作文件、命令或远程控件"
+  default_prompt: "请用 $phone-mcp 只读核对目标手机和当前连接，说明可用能力、缺少的权限和判断依据。"

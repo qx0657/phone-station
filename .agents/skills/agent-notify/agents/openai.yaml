@@ -1,0 +1,4 @@
+interface:
+  display_name: "会话提醒"
+  short_description: "核对或维护 Codex、Claude 和 Grok 的用户级手机提醒配置"
+  default_prompt: "请用 $agent-notify 只读检查会话提醒配置，列出各客户端的重复项、失效路径和信任状态，不发送提醒。"

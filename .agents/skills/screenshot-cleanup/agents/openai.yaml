@@ -1,0 +1,4 @@
+interface:
+  display_name: "图库截图整理"
+  short_description: "按信息价值和原图相似度识别截图候选，核对保留依据和可释放空间"
+  default_prompt: "请用 $screenshot-cleanup 找出图库中的重复截图，列出每组保留图、候选图和预计可释放空间，只分析不删除。"
