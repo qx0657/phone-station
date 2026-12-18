@@ -12,6 +12,11 @@ final class ScreenPackets {
 
     private ScreenPackets() {}
 
+    /** 空包是电脑已经接上。其余控制包丢掉，不注入。 */
+    static boolean dropControl(int remaining) {
+        return remaining > 0;
+    }
+
     static byte[] codec() {
         return new byte[] {0, 0x68, 0x32, 0x36, 0x34};
     }

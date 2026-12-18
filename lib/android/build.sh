@@ -110,6 +110,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/ScreenCapture.java" \
   "$here/src/dev/phonestation/ScreenPackets.java" \
   "$here/src/dev/phonestation/ScreenRoute.java" \
+  "$here/src/dev/phonestation/ProjectionShot.java" \
+  "$here/src/dev/phonestation/StillConsent.java" \
   "$here/src/dev/phonestation/ProjectionHandoff.java" \
   "$here/src/dev/phonestation/ProjectionSessions.java" \
   "$here/src/dev/phonestation/DeskContract.java" \
@@ -194,6 +196,7 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/CameraCatalogTest.java" \
   "$here/test/StayAwakeTest.java" \
   "$here/test/ScreenCaptureTest.java" \
+  "$here/test/ProjectionShotTest.java" \
   "$here/test/ScreenRouteTest.java" \
   "$here/test/DeskPolicyTest.java" \
   "$here/test/SendContractTest.java" \
@@ -266,6 +269,7 @@ java -cp "$work/policy" dev.phonestation.ReceiptReaderTest
 java -cp "$work/policy" dev.phonestation.CameraCatalogTest
 java -cp "$work/policy" dev.phonestation.StayAwakeTest
 java -cp "$work/policy" dev.phonestation.ScreenCaptureTest
+java -cp "$work/policy" dev.phonestation.ProjectionShotTest
 java -cp "$work/policy" dev.phonestation.ScreenRouteTest
 java -cp "$work/policy" dev.phonestation.DeskPolicyTest
 java -cp "$work/policy" dev.phonestation.SendContractTest

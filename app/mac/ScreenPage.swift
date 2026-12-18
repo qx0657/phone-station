@@ -74,6 +74,9 @@ struct ScreenWorkspace: View {
                 .frame(minHeight: lockedHeight == nil ? 340 : nil)
                 .frame(height: lockedHeight)
             ScreenActionStrip(station: station)
+            if station.screen.presentation != .idle || station.canStartScreen, let gate = station.remoteCaptureGate() {
+                ScreenStatusLine(station: station, gate: gate)
+            }
             StationOperationFeedback(station: station)
         }
         .frame(maxWidth: .infinity, maxHeight: lockedHeight == nil ? .infinity : nil, alignment: .top)
@@ -194,7 +197,9 @@ private struct ScreenStageWell: View {
         case .detached:
             DetachedWindowCard(
                 title: "正在独立小窗中投屏",
-                detail: "画面已在桌面独立窗口中保持运行，可一边使用其他应用一边操作手机。") {
+                detail: station.screen.remoteReadOnly
+                    ? "画面已在桌面独立窗口中保持运行。这次只看画面。"
+                    : "画面已在桌面独立窗口中保持运行，可一边使用其他应用一边操作手机。") {
                 ScreenPrimaryButton(title: "收回此页", symbol: "arrow.down.backward.square") {
                     station.screen.attachMirror()
                 }
@@ -250,7 +255,7 @@ private struct ScreenStageWell: View {
     private var connectingDetail: String {
         switch station.screen.activeChannelLabel {
         case ScreenChannel.remote:
-            return "请在手机上确认这次投屏。增强模式还需 Shizuku。"
+            return ScreenControlCopy.connectingDetail(readOnly: station.screen.remoteReadOnly)
         case ScreenChannel.localNative:
             return "正在准备本机画面。"
         default:
@@ -306,6 +311,10 @@ private struct ScreenStageWell: View {
                 blockedContent(reason: "还没有可用的投屏连接。", action: "连接设置") {
                     station.showSettings(.connection)
                 }
+            case .blocked(let gate):
+                blockedContent(reason: gate.reason, action: gate.action) {
+                    station.applyScreenGate(gate)
+                }
             case .busy:
                 Text(StationL10n.text("暂时不能开始投屏。"))
                     .stationFont(size: 11, weight: .medium)
@@ -316,7 +325,7 @@ private struct ScreenStageWell: View {
         .padding(.horizontal, 16)
     }
 
-    private func blockedContent(reason: String, action: String, perform: @escaping () -> Void) -> some View {
+    private func blockedContent(reason: String, action: String?, perform: @escaping () -> Void) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 18, weight: .medium))
@@ -327,7 +336,9 @@ private struct ScreenStageWell: View {
                 .foregroundStyle(StationPalette.caution)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            ScreenSecondaryButton(title: action, action: perform)
+            if let action {
+                ScreenSecondaryButton(title: action, action: perform)
+            }
         }
     }
 
@@ -542,6 +553,7 @@ private enum ScreenAvailability {
     case paused
     case featureOff
     case offline
+    case blocked(ScreenControlCopy.Gate)
     case busy
 
     @MainActor
@@ -552,9 +564,13 @@ private enum ScreenAvailability {
             if station.link.serial != nil {
                 return .ready(station.screen.localNativeAvailable() ? "本地已就绪，点击在页内操控" : "本地独立窗口就绪")
             }
-            return .ready("远程中继已就绪，点击在页内操控")
+            return .ready(ScreenControlCopy.readyDetail(station.remoteControls.screenPath))
         }
-        if station.link.serial == nil && !station.remoteControls.canScreen { return .offline }
+        if station.link.serial == nil && !station.remoteControls.canScreen {
+            if let gate = station.remoteScreenGate() { return .blocked(gate) }
+            if station.feedback.activity != nil { return .busy }
+            return .offline
+        }
         return .busy
     }
 }
@@ -599,7 +615,9 @@ private struct ScreenActionStrip: View {
                         } else if station.screen.isMirroring {
                             closeButton
                         } else {
-                            Text(StationL10n.text("支持鼠标与键盘操控"))
+                            Text(StationL10n.text(station.link.serial == nil
+                                ? ScreenControlCopy.inputHint(station.remoteControls.screenPath)
+                                : "支持鼠标与键盘操控"))
                                 .stationFont(size: 11)
                                 .foregroundStyle(StationPalette.secondaryInk.opacity(0.75))
                                 .padding(.trailing, 4)
@@ -657,7 +675,8 @@ private struct ScreenActionStrip: View {
         ScreenStripButton(
             title: station.screen.presentation == .embedded ? "截图" : "截取画面",
             symbol: "camera",
-            enabled: station.canScreenshot) {
+            enabled: station.canScreenshot,
+            help: station.link.serial == nil ? station.remoteControls.captureStatusReason : nil) {
             station.screenshot()
         }
     }
@@ -730,12 +749,33 @@ private struct ScreenActionStrip: View {
     }
 }
 
+private struct ScreenStatusLine: View {
+    @ObservedObject var station: Station
+    let gate: ScreenControlCopy.Gate
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(StationL10n.text(gate.reason))
+                .stationFont(size: 11)
+                .foregroundStyle(StationPalette.caution)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action = gate.action {
+                Button(StationL10n.text(action)) { station.applyScreenGate(gate) }
+                    .buttonStyle(.borderless)
+                    .stationFont(size: 11, weight: .medium)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct ScreenStripButton: View {
     let title: String
     let symbol: String
     var tint: Color = .primary
     var fill: Color = .clear
     var enabled: Bool = true
+    var help: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -758,6 +798,7 @@ private struct ScreenStripButton: View {
         .background { HoverWash(radius: 7, enabled: enabled) }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
+        .help(help.map { StationL10n.text($0) } ?? "")
     }
 }
 

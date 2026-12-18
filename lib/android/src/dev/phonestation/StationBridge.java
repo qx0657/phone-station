@@ -133,6 +133,9 @@ final class StationBridge implements StationHost {
         try { for (java.net.InetAddress address : java.net.InetAddress.getAllByName(new java.net.URL(endpoint).getHost())) { addresses.add(Json.str(address.getHostAddress())); } }
         catch (Exception e) { throw new FileFailure("无法解析中继地址"); }
         if ("projection".equals(ScreenRoute.path(ShizukuShell.status(context).get("available").boolValue()))) {
+            if (!StillConsent.idle()) {
+                throw new FileFailure("正在等待这次截图确认");
+            }
             String busy = ProjectionSessions.activeId();
             if (!busy.isEmpty() && !busy.equals(id)) {
                 throw new FileFailure("正在共享屏幕");
@@ -286,6 +289,7 @@ final class StationBridge implements StationHost {
                 .put("on", Json.nul()).put("reason", unsupported);
         boolean screenAllowed = StationFeatures.active(context, "screen") && RemoteStore.policy(context).allows("station_screen_open");
         boolean controlsAllowed = access == null || RemoteStore.policy(context).allows("station_screen_capture");
+        boolean captureOn = StationFeatures.active(context, "capture");
         if (!StationFeatures.active(context, "torch")) { lamp = Json.obj().put("available", false).put("on", Json.nul()).put("reason", FeaturePolicy.denied(StationFeatures.master(context), "torch")); }
         else if (!controlsAllowed) { lamp = Json.obj().put("available", false).put("on", Json.nul()).put("reason", RemotePermissionInfo.denied("controls")); }
         Json findPhone = FindPhone.status(context);
@@ -303,8 +307,8 @@ final class StationBridge implements StationHost {
                 .put("stayAwake", StayAwake.held(systemInt(Settings.System.SCREEN_OFF_TIMEOUT), globalInt(Settings.Global.STAY_ON_WHILE_PLUGGED_IN)))
                 .put("stayAwakeAvailable", StationFeatures.active(context, "awake") && controlsAllowed && verified && settings)
                 .put("stayAwakeReason", !StationFeatures.active(context, "awake") ? FeaturePolicy.denied(StationFeatures.master(context), "awake") : !controlsAllowed ? RemotePermissionInfo.denied("controls") : !verified ? unsupported : settings ? "" : "请先在手机上授予写系统设置权限")
-                .put("screenshotAvailable", StationFeatures.active(context, "capture") && controlsAllowed && verified && storage && shell.get("available").boolValue())
-                .put("screenshotReason", !StationFeatures.active(context, "capture") ? FeaturePolicy.denied(StationFeatures.master(context), "capture") : !controlsAllowed ? RemotePermissionInfo.denied("controls") : !verified ? unsupported : !storage ? "请在手机权限页允许所有文件访问" : shell.get("reason").string())
+                .put("screenshotAvailable", ProjectionShot.screenshotAvailable(captureOn, controlsAllowed, verified, storage))
+                .put("screenshotReason", ProjectionShot.screenshotReason(captureOn, FeaturePolicy.denied(StationFeatures.master(context), "capture"), controlsAllowed, RemotePermissionInfo.denied("controls"), verified, unsupported, storage))
                 .put("findPhone", findPhone)
                 .put("torch", lamp)
                 .put("localMcp", KeeperStore.mcpEnabled(context))
@@ -322,8 +326,60 @@ final class StationBridge implements StationHost {
 
     @Override public Json screenCapture(String requestId) {
         requireVerifiedModel();
-        return ScreenCapture.capture(files, request -> ShizukuShell.execute(context, request, () -> authorize("station_screen_capture")),
-                requestId, () -> authorize("station_screen_capture"));
+        boolean shell = ShizukuShell.status(context).get("available").boolValue();
+        if (ProjectionShot.useShell(shell)) {
+            return ScreenCapture.capture(files, request -> ShizukuShell.execute(context, request, () -> authorize("station_screen_capture")),
+                    requestId, () -> authorize("station_screen_capture"));
+        }
+        if ("capturing".equals(ProjectionSessions.activeState())) {
+            byte[] png = ProjectionCaptureService.snapshotPng();
+            if (png == null) {
+                throw new FileFailure("这一帧没有取到，投屏仍在继续");
+            }
+            return ScreenCapture.store(files, requestId, png, () -> authorize("station_screen_capture"));
+        }
+        if (!ProjectionSessions.activeId().isEmpty()) {
+            throw new FileFailure("正在处理投屏确认，这次没有截图");
+        }
+        java.util.UUID instance;
+        long offeredAt;
+        synchronized (StillConsent.class) {
+            if (!StillConsent.idle()) {
+                throw new FileFailure("正在等待这次截图确认");
+            }
+            if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+                throw new FileFailure("请在手机权限页允许所有文件访问");
+            }
+            offeredAt = System.currentTimeMillis();
+            instance = StillConsent.offer(requestId, offeredAt);
+        }
+        ProjectionPrompt.showStill(context, requestId, instance);
+        long deadline = offeredAt + StillConsent.TTL_MS;
+        try {
+            while (true) {
+                StillConsent.Outcome outcome = StillConsent.poll(requestId, instance, System.currentTimeMillis());
+                if ("png".equals(outcome.state)) {
+                    return ScreenCapture.store(files, requestId, outcome.png, () -> authorize("station_screen_capture"));
+                }
+                if (!"wait".equals(outcome.state)) {
+                    String reason = outcome.reason == null || outcome.reason.isEmpty() ? "没有允许这次截图" : outcome.reason;
+                    throw new FileFailure(reason);
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    StillConsent.deny(requestId, instance, "没有在这次确认里开始截图");
+                    throw new FileFailure("没有在这次确认里开始截图");
+                }
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    StillConsent.deny(requestId, instance, "没有在这次确认里开始截图");
+                    throw new FileFailure("没有在这次确认里开始截图");
+                }
+            }
+        } finally {
+            ProjectionPrompt.hideStill(context);
+        }
     }
 
     @Override public Json findPhone(boolean on) {

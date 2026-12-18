@@ -11,10 +11,14 @@ struct ControlCenter: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ControlTile(title: station.screen.isMirroring ? "关闭投屏" : "投屏", symbol: "display",
                             active: station.screen.isMirroring,
-                            enabled: station.screen.isMirroring || station.canStartScreen) {
+                            enabled: station.screen.isMirroring || station.canStartScreen,
+                            help: station.link.serial == nil
+                                ? (station.remoteScreenGate()?.reason ?? (station.remoteControls.screenPath == "projection" ? ScreenControlCopy.inputHint("projection") : nil))
+                                : nil) {
                     station.screen.isMirroring ? station.screen.stopMirror() : station.screen.startMirror()
                 }
-                ControlTile(title: "截图", symbol: "camera", enabled: station.canScreenshot) { station.screenshot() }
+                ControlTile(title: "截图", symbol: "camera", enabled: station.canScreenshot,
+                            help: station.remoteCaptureGate()?.reason) { station.screenshot() }
                 ControlTile(title: station.screen.isRecording ? "停止" : "录屏",
                             symbol: station.screen.isRecording ? "stop.circle.fill" : "video",
                             active: station.screen.isRecording,
@@ -34,6 +38,14 @@ struct ControlCenter: View {
                             help: station.commands.shellDetail, helpArgument: station.commands.shellTerminalName) {
                     station.commands.openDeviceShell()
                 }
+            }
+            if let gate = station.remoteScreenGate() ?? station.remoteCaptureGate() {
+                controlReason(gate)
+            } else if station.link.serial == nil && station.remoteControls.screenPath == "projection" {
+                Text(StationL10n.text(ScreenControlCopy.inputHint("projection")))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             commandStrip
             OngoingTaskList(station: station, queue: station.transfers)
@@ -85,6 +97,21 @@ struct ControlCenter: View {
                     .foregroundStyle(battery.percent < 20 && !battery.charging ? StationPalette.caution : Color.secondary)
             }
         }
+    }
+
+    private func controlReason(_ gate: ScreenControlCopy.Gate) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(StationL10n.text(gate.reason))
+                .font(.caption)
+                .foregroundStyle(StationPalette.caution)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action = gate.action {
+                Button(StationL10n.text(action)) { station.applyScreenGate(gate) }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var commandStrip: some View {

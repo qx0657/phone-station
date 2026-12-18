@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.UUID;
 
 /** 原编号查询只恢复已有图片，不重新截屏。 */
@@ -29,19 +30,10 @@ final class ScreenCapture {
     static Json capture(FileOps files, Shell shell, String requestId, Runnable authorize) {
         synchronized (FileOps.TRANSACTIONS) {
             authorize.run();
-            String input = path(requestId);
-            files.createDirectory(ROOT);
-            long[] usage = cleanup(files, System.currentTimeMillis());
-            if (usage[0] >= 8 || usage[1] > QUOTA - LIMIT || usage[2] >= 4096) {
-                throw new FileFailure("截图临时空间已满，请清理先前截图或等待过期");
-            }
-            // 回执保留一天，release 后重用编号也不会重拍。
-            files.writeText(input + ".request", "reserved", null);
-            Json created = files.writeBytes(input, "", null);
-            String absolute = created.get("path").string();
+            Reserved reserved = reserve(files, requestId);
             boolean complete = false;
             try {
-                Json result = shell.execute(new ShellRequest("/system/bin/screencap -p '" + absolute.replace("'", "'\\''") + "'", 15000, 4096));
+                Json result = shell.execute(new ShellRequest("/system/bin/screencap -p '" + reserved.absolute.replace("'", "'\\''") + "'", 15000, 4096));
                 if (result.get("timedOut").boolValue() || result.get("exitCode").isNull()
                         || result.get("exitCode").longValue() != 0) {
                     throw new FileFailure("截屏没有完成，请检查 Shizuku 和手机屏幕状态");
@@ -53,6 +45,50 @@ final class ScreenCapture {
                 if (!complete) { try { release(files, requestId); } catch (FileFailure ignored) {} }
             }
         }
+    }
+
+    /** 标准模式把这一帧 PNG 交到和 screencap 相同的编号、摘要和清理规则。 */
+    static Json store(FileOps files, String requestId, byte[] png, Runnable authorize) {
+        synchronized (FileOps.TRANSACTIONS) {
+            authorize.run();
+            if (png == null || png.length < 8 || png.length > LIMIT
+                    || !FileOps.toHex(Arrays.copyOf(png, 8)).equalsIgnoreCase("89504e470d0a1a0a")) {
+                throw new FileFailure("截图大小无效或超过 32 MiB");
+            }
+            reserve(files, requestId);
+            boolean complete = false;
+            try {
+                Files.write(files.openable(path(requestId)), png);
+                Json info = information(files, requestId);
+                complete = true;
+                return info;
+            } catch (IOException error) {
+                throw new FileFailure("读不了本次截图");
+            } finally {
+                if (!complete) { try { release(files, requestId); } catch (FileFailure ignored) {} }
+            }
+        }
+    }
+
+    private static final class Reserved {
+        final String absolute;
+
+        Reserved(String absolute) {
+            this.absolute = absolute;
+        }
+    }
+
+    /** 回执保留一天，release 后重用编号也不会重拍。 */
+    private static Reserved reserve(FileOps files, String requestId) {
+        String input = path(requestId);
+        files.createDirectory(ROOT);
+        long[] usage = cleanup(files, System.currentTimeMillis());
+        if (usage[0] >= 8 || usage[1] > QUOTA - LIMIT || usage[2] >= 4096) {
+            throw new FileFailure("截图临时空间已满，请清理先前截图或等待过期");
+        }
+        files.writeText(input + ".request", "reserved", null);
+        Json created = files.writeBytes(input, "", null);
+        return new Reserved(created.get("path").string());
     }
 
     static Json status(FileOps files, String requestId) {

@@ -4,6 +4,7 @@ import Foundation
 
 struct RemoteControlsReading: Decodable {
     let screenAvailable: Bool?
+    let screenPath: String?
     let screenProtocol: Int?
     let screenReason: String?
     let remotePermissions: [String: Bool]?
@@ -121,6 +122,20 @@ final class RemoteControlsSession: ObservableObject {
         return RemoteAccessState(checked: true, permissions: reading.remotePermissions)
     }
     var canScreen: Bool { current?.screenAvailable == true && current?.screenProtocol == 1 && feedback.activity == nil }
+    var screenPath: String? { current?.screenPath }
+    var screenStatusReason: String? {
+        guard route() != nil else { return "请先连接 MCP 服务" }
+        guard let current else { return failure ?? "正在检查远程控制状态…" }
+        if !current.supportedModel { return "当前机型尚未验证，远程设备操作未启用。" }
+        return current.screenReason?.nilIfEmpty
+    }
+    var captureStatusReason: String? {
+        if let blocker = accessState.blocker(for: [.capture]) { return blocker.detail }
+        guard route() != nil else { return "请先连接 MCP 服务" }
+        guard let current else { return failure ?? "正在检查远程控制状态…" }
+        if !current.supportedModel { return "当前机型尚未验证，远程设备操作未启用。" }
+        return current.screenshotReason.nilIfEmpty
+    }
     var canCapture: Bool { accessState.blocker(for: [.capture]) == nil && current?.screenshotAvailable == true && feedback.activity == nil && pendingCapture == nil }
     var canRecoverCapture: Bool {
         guard let pendingCapture, let currentRoute = route() else { return false }

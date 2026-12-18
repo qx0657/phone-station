@@ -68,8 +68,10 @@ final class ScreenSession: ObservableObject {
     @Published private(set) var videoAspectRatio: CGFloat?
     @Published private(set) var activeChannelLabel: String?
     @Published private(set) var supportsNativeInput = false
+    @Published private(set) var remoteReadOnly = false
 
     var remoteRoute: () -> (String, String)? = { nil }
+    var remoteAllowsInput: () -> Bool = { true }
     var localNativeAvailable: () -> Bool = { false }
     var startLocalNative: () -> (@Sendable () async throws -> (UInt16, @Sendable () -> Void))? = { nil }
     private let remoteScreen = RemoteScreenSession()
@@ -126,6 +128,7 @@ final class ScreenSession: ObservableObject {
             self.presentation = .idle
             self.activeChannelLabel = nil
             self.supportsNativeInput = false
+            self.remoteReadOnly = false
             self.videoAspectRatio = nil
             if !self.isRecording && self.feedback.notice?.hasPrefix("录屏已保存") != true {
                 self.feedback.notice = message
@@ -133,13 +136,13 @@ final class ScreenSession: ObservableObject {
         }
     }
 
-    static func launchPlan(target: ScreenStartTarget, hasRemote: Bool, hasNativeFrame: Bool) -> ScreenLaunchPlan {
+    static func launchPlan(target: ScreenStartTarget, hasRemote: Bool, hasNativeFrame: Bool, remoteInput: Bool = true) -> ScreenLaunchPlan {
         if hasRemote {
             return ScreenLaunchPlan(
                 transport: .remote,
                 presentation: target == .embedded ? .embedded : .detached,
                 channel: ScreenChannel.remote,
-                nativeInput: true)
+                nativeInput: remoteInput)
         }
         if ScreenRoute.choose(hasFrame: hasNativeFrame) == "native" {
             return ScreenLaunchPlan(
@@ -183,7 +186,7 @@ final class ScreenSession: ObservableObject {
     func startMirror(target: ScreenStartTarget = .detached) {
         guard !isMirroring, allowStart() else { return }
         feedback.notice = nil
-        let plan = Self.launchPlan(target: target, hasRemote: remoteRoute() != nil, hasNativeFrame: localNativeAvailable())
+        let plan = Self.launchPlan(target: target, hasRemote: remoteRoute() != nil, hasNativeFrame: localNativeAvailable(), remoteInput: remoteAllowsInput())
         switch plan.transport {
         case .remote, .localNative:
             beginLiveMirror(plan, recording: nil, joiningRecording: false)
@@ -212,7 +215,7 @@ final class ScreenSession: ObservableObject {
             remoteScreen.startRecording(destination)
             return
         }
-        let plan = Self.launchPlan(target: target, hasRemote: remoteRoute() != nil, hasNativeFrame: localNativeAvailable())
+        let plan = Self.launchPlan(target: target, hasRemote: remoteRoute() != nil, hasNativeFrame: localNativeAvailable(), remoteInput: remoteAllowsInput())
         switch plan.transport {
         case .remote, .localNative:
             beginLiveMirror(plan, recording: destination, joiningRecording: true)
@@ -331,6 +334,8 @@ final class ScreenSession: ObservableObject {
         pendingPresentation = plan.presentation
         activeChannelLabel = plan.channel
         supportsNativeInput = plan.nativeInput
+        remoteReadOnly = plan.transport == .remote && !plan.nativeInput
+        remoteScreen.acceptsInput = plan.nativeInput
         videoAspectRatio = nil
         usingRemote = true
         isMirroring = true
@@ -472,6 +477,7 @@ final class ScreenSession: ObservableObject {
         presentation = .idle
         activeChannelLabel = nil
         supportsNativeInput = false
+        remoteReadOnly = false
         let text = StationRunner.logText(mirrorLog)
         mirrorLog = nil
         feedback.notice = process.terminationStatus == 0
@@ -501,5 +507,51 @@ final class ScreenSession: ObservableObject {
             onQuitReady?()
             onQuitReady = nil
         }
+    }
+}
+
+enum ScreenControlCopy {
+    struct Gate: Equatable {
+        var reason: String
+        var action: String?
+        var scopes: [String]
+        enum Destination: Equatable { case authorize, connection, features, note }
+        var destination: Destination
+    }
+
+    static func allowsRemoteInput(_ path: String?) -> Bool {
+        path != "projection"
+    }
+
+    static func readyDetail(_ path: String?) -> String {
+        path == "projection" ? "远程中继已就绪。在手机上允许后只看画面" : "远程中继已就绪，点击在页内操控"
+    }
+
+    static func inputHint(_ path: String?) -> String {
+        allowsRemoteInput(path) ? "支持鼠标与键盘操控" : "这次只看画面，不能点按或输入"
+    }
+
+    static func connectingDetail(readOnly: Bool) -> String {
+        readOnly ? "请在手机上允许这次投屏。这次只看画面。" : "请在手机上确认这次投屏。增强模式还需 Shizuku。"
+    }
+
+    static func gate(_ reason: String?, scopes: [String] = []) -> Gate? {
+        guard let reason, !reason.isEmpty else { return nil }
+        if reason.contains("尚未验证") {
+            return Gate(reason: reason, action: nil, scopes: scopes, destination: .note)
+        }
+        if reason.contains("总开关") || reason.contains("功能开关") || reason.contains("已关闭") || reason.contains("未开启") {
+            return Gate(reason: reason, action: "手机能力与授权", scopes: scopes, destination: .features)
+        }
+        if reason.contains("中继") || reason.contains("请先连接") || reason.contains("MCP") {
+            return Gate(reason: reason, action: "连接设置", scopes: scopes, destination: .connection)
+        }
+        if reason.contains("未授权") || reason.contains("远程访问") || reason.contains("请在手机允许") || reason.contains("投屏与操控") || reason.contains("文件读取") {
+            return Gate(reason: reason, action: "去授权", scopes: scopes, destination: .authorize)
+        }
+        if reason.contains("所有文件") {
+            return Gate(reason: reason, action: "手机能力与授权", scopes: scopes, destination: .features)
+        }
+        return Gate(reason: reason, action: nil, scopes: scopes, destination: .note)
     }
 }

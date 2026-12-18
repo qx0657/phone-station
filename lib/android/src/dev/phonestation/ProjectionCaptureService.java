@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
@@ -19,6 +20,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
 import android.view.Surface;
 import android.view.WindowManager;
 import android.net.Uri;
@@ -69,6 +71,17 @@ public final class ProjectionCaptureService extends Service {
     private UUID instance;
     private Runnable releaseHook;
     private Thread worker;
+    private static volatile ProjectionCaptureService active;
+    private final Object mediaLock = new Object();
+    private final AtomicBoolean resize = new AtomicBoolean();
+    private volatile int streamWidth;
+    private volatile int streamHeight;
+    private volatile int streamDpi;
+    private volatile int pendingWidth;
+    private volatile int pendingHeight;
+    private volatile int pendingDpi;
+    private volatile boolean framesReady;
+    private DisplayManager.DisplayListener displayListener;
 
     static void begin(Context context, int resultCode, Intent data, ProjectionHandoff.Request request) {
         if (request == null || request.instance == null) {
@@ -170,6 +183,11 @@ public final class ProjectionCaptureService extends Service {
             shutdownOwned(instance);
             return START_NOT_STICKY;
         }
+        streamWidth = size[0];
+        streamHeight = size[1];
+        streamDpi = dpi;
+        active = this;
+        watchDisplay();
         ProjectionPrompt.hide(this);
         String endpoint = request.endpoint;
         String pin = request.pin;
@@ -198,8 +216,9 @@ public final class ProjectionCaptureService extends Service {
 
                 @Override
                 public void onMessage(ByteBuffer bytes) {
-                    // 中继在电脑端接上后发来一个空包。之后的控制包是只读会话，直接丢掉。
-                    if (bytes == null || !bytes.hasRemaining()) {
+                    // 空包是电脑已经接上。其余控制包丢掉，不注入。
+                    int remaining = bytes == null ? 0 : bytes.remaining();
+                    if (!ScreenPackets.dropControl(remaining)) {
                         ready.countDown();
                     }
                 }
@@ -231,11 +250,42 @@ public final class ProjectionCaptureService extends Service {
             client.send(ScreenPackets.codec());
             client.send(ScreenPackets.audioOff());
             client.send(ScreenPackets.session(width, height));
+            framesReady = true;
             ProjectionSessions.capturing(sessionId);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean configured = false;
             while (!stopping.get()) {
-                int index = codec.dequeueOutputBuffer(info, 10_000);
+                if (resize.get()) {
+                    synchronized (mediaLock) {
+                        if (resize.getAndSet(false) && projection != null && !stopping.get()) {
+                            int nextWidth = pendingWidth;
+                            int nextHeight = pendingHeight;
+                            int nextDpi = pendingDpi;
+                            try {
+                                releaseEncoder();
+                                client.send(ScreenPackets.session(nextWidth, nextHeight));
+                                prepareEncoder(nextWidth, nextHeight, nextDpi);
+                                streamWidth = nextWidth;
+                                streamHeight = nextHeight;
+                                streamDpi = nextDpi;
+                                configured = false;
+                            } catch (Exception error) {
+                                Log.w("projection", "resize");
+                                stopping.set(true);
+                                ProjectionSessions.failed(sessionId);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (stopping.get()) {
+                    break;
+                }
+                MediaCodec current = codec;
+                if (current == null) {
+                    continue;
+                }
+                int index = current.dequeueOutputBuffer(info, 10_000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (sendFormat(client)) {
                         configured = true;
@@ -245,7 +295,7 @@ public final class ProjectionCaptureService extends Service {
                 if (index < 0) {
                     continue;
                 }
-                ByteBuffer encoded = codec.getOutputBuffer(index);
+                ByteBuffer encoded = current.getOutputBuffer(index);
                 try {
                     if (encoded != null && info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                         client.send(ScreenPackets.video(ScreenPackets.CONFIG, ScreenPackets.annexB(copy(encoded, info))));
@@ -263,7 +313,7 @@ public final class ProjectionCaptureService extends Service {
                         }
                     }
                 } finally {
-                    codec.releaseOutputBuffer(index, false);
+                    current.releaseOutputBuffer(index, false);
                 }
             }
         } catch (Exception error) {
@@ -289,6 +339,81 @@ public final class ProjectionCaptureService extends Service {
         System.arraycopy(pps, 0, both, sps.length, pps.length);
         client.send(ScreenPackets.video(ScreenPackets.CONFIG, ScreenPackets.annexB(both)));
         return true;
+    }
+
+    static byte[] snapshotPng() {
+        ProjectionCaptureService service = active;
+        if (service == null) {
+            return null;
+        }
+        synchronized (service.mediaLock) {
+            if (service.projection == null || service.stopping.get() || !service.framesReady) {
+                return null;
+            }
+            return ProjectionFrames.grab(service.projection, service.streamWidth, service.streamHeight, Math.max(1, service.streamDpi));
+        }
+    }
+
+    private void watchDisplay() {
+        DisplayManager manager = getSystemService(DisplayManager.class);
+        if (manager == null || displayListener != null) {
+            return;
+        }
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) {}
+            @Override public void onDisplayRemoved(int displayId) {}
+            @Override public void onDisplayChanged(int displayId) {
+                if (displayId != Display.DEFAULT_DISPLAY || stopping.get()) {
+                    return;
+                }
+                try {
+                    int[] raw = displaySize();
+                    int[] next = ScreenRoute.frameSize(raw[0], raw[1]);
+                    if (!ProjectionShot.sizeChanged(streamWidth, streamHeight, next[0], next[1])) {
+                        return;
+                    }
+                    pendingWidth = next[0];
+                    pendingHeight = next[1];
+                    pendingDpi = Math.max(1, raw[2]);
+                    resize.set(true);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        };
+        manager.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+    }
+
+    private void unwatchDisplay() {
+        DisplayManager manager = getSystemService(DisplayManager.class);
+        if (manager != null && displayListener != null) {
+            manager.unregisterDisplayListener(displayListener);
+        }
+        displayListener = null;
+    }
+
+    private void releaseEncoder() {
+        try {
+            if (display != null) {
+                display.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        display = null;
+        try {
+            if (codec != null) {
+                codec.stop();
+                codec.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        codec = null;
+        try {
+            if (surface != null) {
+                surface.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        surface = null;
     }
 
     private void prepareEncoder(int width, int height, int dpi) {
@@ -389,35 +514,21 @@ public final class ProjectionCaptureService extends Service {
     private void releaseAndStop() {
         UUID owned = instance;
         String ownedId = sessionId;
-        try {
-            if (display != null) {
-                display.release();
+        synchronized (mediaLock) {
+            framesReady = false;
+            if (active == this) {
+                active = null;
             }
-        } catch (RuntimeException ignored) {
-        }
-        display = null;
-        try {
-            if (codec != null) {
-                codec.stop();
-                codec.release();
+            unwatchDisplay();
+            releaseEncoder();
+            try {
+                if (projection != null) {
+                    projection.stop();
+                }
+            } catch (RuntimeException ignored) {
             }
-        } catch (RuntimeException ignored) {
+            projection = null;
         }
-        codec = null;
-        try {
-            if (surface != null) {
-                surface.release();
-            }
-        } catch (RuntimeException ignored) {
-        }
-        surface = null;
-        try {
-            if (projection != null) {
-                projection.stop();
-            }
-        } catch (RuntimeException ignored) {
-        }
-        projection = null;
         if (owned != null && owned.equals(instance) && !ownedId.isEmpty()) {
             ProjectionSessions.stopped(ownedId);
         }
