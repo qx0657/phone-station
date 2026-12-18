@@ -32,14 +32,20 @@ struct TrashBrowser: View {
     private var items: [TrashRow] { slot.value ?? [] }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Label(StationL10n.text("最近删除"), systemImage: "trash").font(.headline)
+            HStack(spacing: StationSpace.xs) {
+                Label(StationL10n.text("最近删除"), systemImage: "trash")
+                    .stationText(.bodyStrong)
                 Spacer()
-                Text(StationL10n.text("保留 30 天")).foregroundStyle(.secondary)
+                Text(StationL10n.text("保留 30 天"))
+                    .stationText(.caption)
+                    .foregroundStyle(.secondary)
                 if slot.refreshing { ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新")) }
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) { reload(force: true) }.disabled(!route.available || busy)
-            }.padding(12)
-            Divider()
+            }
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, StationSpace.xs)
+            .frame(minHeight: 44)
+            StationRows.groupDivider
             if !route.available { LibraryConnection(station: station, detail: "连接后可恢复手机上删除的项目。") }
             else if slot.waiting { LibraryMessage(symbol: "trash", title: "正在读取回收站", loading: true) }
             else if !slot.blockingFailure.isEmpty { LibraryReadError(station: station, message: slot.blockingFailure) { reload(force: true) } }
@@ -48,32 +54,58 @@ struct TrashBrowser: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { item in
-                            HStack(spacing: 10) {
-                                Image(systemName: "doc").foregroundStyle(.secondary).frame(width: 20)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.name).lineLimit(1).truncationMode(.middle)
-                                    Text(item.original).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            HStack(spacing: StationSpace.sm) {
+                                Image(systemName: "doc")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: StationMetrics.rowIconWidth)
+                                VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                                    Text(item.name)
+                                        .stationText(.body)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(item.original)
+                                        .stationText(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                                Spacer(minLength: 8)
+                                Spacer(minLength: StationSpace.xs)
                                 if item.expired {
                                     Text(StationL10n.text("已过保留期"))
-                                        .font(.caption.weight(.medium))
+                                        .stationText(.label)
                                         .foregroundStyle(StationPalette.caution)
                                 }
-                                Text(TransferBytes.text(item.bytes)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(TransferBytes.text(item.bytes))
+                                    .stationText(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
                                 Button(StationL10n.text("恢复")) { act(item, permanent: false) }.controlSize(.small)
                                 LibraryButton(title: "彻底删除", symbol: "trash.slash", iconOnly: true) { purge = item }.controlSize(.small)
                             }
                             .disabled(busy)
-                            .padding(.horizontal, 13).padding(.vertical, 9)
+                            .padding(.horizontal, StationSpace.sm)
+                            .padding(.vertical, StationSpace.xs)
+                            .frame(minHeight: StationMetrics.rowMinHeight)
                             .contentShape(Rectangle())
                             .background { HoverWash(radius: 0) }
-                            if item.id != items.last?.id { Divider().padding(.leading, 43) }
+                            if item.id != items.last?.id {
+                                StationRows.groupDivider.padding(.leading, StationMetrics.rowInsetLeading)
+                            }
                         }
                     }
                 }
-                if !slot.refreshFailure.isEmpty { Text(StationL10n.text(slot.refreshFailure)).foregroundStyle(StationPalette.caution).padding(12) }
-                if !notice.isEmpty { Text(notice).foregroundStyle(StationPalette.caution).padding(12) }
+                if !slot.refreshFailure.isEmpty {
+                    Text(StationL10n.text(slot.refreshFailure))
+                        .stationText(.caption)
+                        .foregroundStyle(StationPalette.caution)
+                        .padding(StationSpace.sm)
+                }
+                if !notice.isEmpty {
+                    Text(notice)
+                        .stationText(.caption)
+                        .foregroundStyle(StationPalette.caution)
+                        .padding(StationSpace.sm)
+                }
             }
         }.librarySurface()
         .task { reload(force: false) }

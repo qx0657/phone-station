@@ -215,22 +215,22 @@ public final class PermissionActivity extends StationActivity {
     private void addRow(LinearLayout parent, PermissionCopy.Row row) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.setMinimumHeight(ui.dp(52));
+        block.setMinimumHeight(ui.dp(StationChrome.Metrics.rowMin));
         block.setGravity(Gravity.CENTER_VERTICAL);
-        int side = ui.dp(16);
+        int side = ui.dp(StationChrome.Metrics.cardPad);
         int vertical = ui.dp(12);
         block.setPadding(side, vertical, side, vertical);
 
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = ui.text(16);
+        TextView title = ui.text(StationChrome.Metrics.bodySp);
         title.setText(StationText.translate(row.title));
         title.setIncludeFontPadding(false);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         line.addView(title, titleParams);
-        TextView value = ui.text(15);
+        TextView value = ui.text(StationChrome.Metrics.captionSp);
         value.setText(StationText.translate(row.value));
         value.setIncludeFontPadding(false);
         value.setGravity(Gravity.END);
@@ -253,7 +253,7 @@ public final class PermissionActivity extends StationActivity {
 
         String detail = row.tone == PermissionCopy.Tone.WAITING ? PermissionCopy.impact(row) + row.hint : row.hint;
         if (!detail.isEmpty()) {
-            TextView hint = ui.text(13);
+            TextView hint = ui.text(StationChrome.Metrics.captionSp);
             hint.setText(StationText.translate(detail));
             hint.setTextColor(ui.muted());
             hint.setIncludeFontPadding(false);

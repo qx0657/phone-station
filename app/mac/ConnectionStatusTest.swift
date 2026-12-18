@@ -31,6 +31,7 @@ struct ConnectionStatusTest {
         inboxSelectionTest()
         detailWindowShortcutTest()
         phoneStorageToolbarTest()
+        designScaleTest()
         var workspaceNavigation = StationNavigation(home: .overview)
         workspaceNavigation.changed(from: .overview, to: .screen)
         workspaceNavigation.changed(from: .screen, to: .commands)
@@ -1433,6 +1434,36 @@ struct ConnectionStatusTest {
         } catch {
             precondition(error.localizedDescription == ClipboardRPC.notSentMessage, "detached budget error lost: \(error.localizedDescription)")
         }
+    }
+
+    private static func designScaleTest() {
+        precondition(StationType.deviceTitle.size == 28 && StationType.pageTitle.size == 24)
+        precondition(StationType.subpageTitle.size == 18 && StationType.sectionTitle.size == 15)
+        precondition(StationType.body.size == 13 && StationType.bodyMedium.size == 13 && StationType.bodyStrong.size == 13)
+        precondition(StationType.label.size == 12 && StationType.caption.size == 12)
+        precondition(StationType.micro.size == 11 && StationType.microStrong.size == 11)
+        precondition(StationType.code.size == 12 && StationType.codeAddress.size == 13)
+        precondition(StationType.code.design == .monospaced && StationType.codeAddress.design == .monospaced)
+        let hierarchy: [CGFloat] = [
+            StationType.deviceTitle.size, StationType.pageTitle.size, StationType.subpageTitle.size,
+            StationType.sectionTitle.size, StationType.body.size, StationType.caption.size, StationType.micro.size,
+        ]
+        for pair in zip(hierarchy, hierarchy.dropFirst()) {
+            precondition(pair.0 > pair.1, "typography hierarchy must decrease strictly")
+        }
+        let spaces: [CGFloat] = [
+            StationSpace.xxs, StationSpace.xs, StationSpace.sm, StationSpace.md,
+            StationSpace.lg, StationSpace.xl, StationSpace.pageHorizontal,
+        ]
+        precondition(spaces == [4, 8, 12, 16, 20, 24, 28], "spacing uses a 4pt rhythm")
+        let radii: [CGFloat] = [
+            StationRadius.xs, StationRadius.sm, StationRadius.md, StationRadius.lg, StationRadius.dialog,
+        ]
+        precondition(radii == [6, 8, 12, 14, 16], "corner radii stay on the shared 5-stop scale")
+        precondition(StationMetrics.rowSubtitleLeading == StationMetrics.rowIconWidth + StationSpace.sm)
+        precondition(StationMetrics.rowInsetLeading == StationSpace.sm + StationMetrics.rowIconWidth + StationSpace.sm)
+        precondition(StationMetrics.buttonHeight > StationMetrics.compactButtonHeight)
+        precondition(StationMetrics.sidebarMaxWidth > StationMetrics.sidebarMinWidth)
     }
 
     private static func enclosingButton(_ view: NSView) -> NSButton? {

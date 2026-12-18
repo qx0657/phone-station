@@ -238,14 +238,14 @@ public final class ConnectionActivity extends StationActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(44));
-        row.setPadding(dp(16), dp(8), dp(16), dp(8));
+        row.setMinimumHeight(dp(StationChrome.Metrics.factMin));
+        row.setPadding(dp(StationChrome.Metrics.cardPad), dp(8), dp(StationChrome.Metrics.cardPad), dp(8));
         if (Build.VERSION.SDK_INT >= 28) { row.setScreenReaderFocusable(true); }
-        TextView name = ui.text(14);
+        TextView name = ui.text(StationChrome.Metrics.captionSp);
         name.setText(StationText.translate(label));
         name.setTextColor(ui.muted());
         name.setIncludeFontPadding(false);
-        TextView value = ui.text(14);
+        TextView value = ui.text(StationChrome.Metrics.captionSp);
         value.setIncludeFontPadding(false);
         value.setGravity(stacked ? Gravity.START : Gravity.END);
         if (stacked) {

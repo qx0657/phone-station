@@ -5,12 +5,12 @@ struct CommandsPage: View {
 
     var body: some View {
         StationPageScroll {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: StationSpace.md) {
                 if let blocker = station.remoteBlocker([.shell]), station.link.serial == nil {
                     RemotePermissionHint(station: station, blocker: blocker)
                 } else if let status = station.commands.routeStatus {
                     Text(StationL10n.text(status))
-                        .font(.subheadline)
+                        .stationText(.body)
                         .foregroundStyle(routeNeedsAttention(status) ? StationPalette.caution : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -27,38 +27,34 @@ struct CommandsPage: View {
                     commandOutputCard(output)
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 4)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .stationPageContent()
         }
     }
 
     private var savedCommands: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             StationRows.sectionTitle("已保存的命令")
             Text(StationL10n.text("在控制中心或菜单栏右键菜单中展开「快捷命令」。点一行执行，铅笔用来修改，右键调整顺序。"))
-                .font(.caption)
+                .stationText(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 2)
             VStack(spacing: 0) {
                 if station.commands.commands.isEmpty {
                     Text(StationL10n.text("还没有保存的命令。"))
-                        .font(.subheadline)
+                        .stationText(.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    StationRows.groupDivider.padding(.horizontal, 10)
+                        .padding(.horizontal, StationSpace.sm)
+                        .padding(.vertical, StationSpace.xs)
+                        .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
+                    StationRows.groupDivider
                 }
                 ForEach(Array(station.commands.commands.enumerated()), id: \.element.id) { index, command in
-                    if index > 0 { StationRows.groupDivider.padding(.horizontal, 10) }
+                    if index > 0 { StationRows.groupDivider }
                     commandRow(command, index: index)
                 }
                 if !station.commands.commands.isEmpty {
-                    StationRows.groupDivider.padding(.horizontal, 10)
+                    StationRows.groupDivider
                 }
                 StationRows.navigationRow(StationL10n.text("新建命令"), symbol: "plus") { station.commands.beginNew() }
             }
@@ -67,7 +63,7 @@ struct CommandsPage: View {
     }
 
     private var terminalSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             StationRows.sectionTitle("交互终端")
             shellRow
         }
@@ -92,39 +88,39 @@ struct CommandsPage: View {
                 Button {
                     station.commands.run(command)
                 } label: {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: StationSpace.sm) {
                         if station.commands.runningCommandID == command.id {
                             ProgressView().controlSize(.small)
-                                .frame(width: 16, height: 16)
-                                .padding(.top, 3)
+                                .frame(width: StationMetrics.rowIconWidth, height: 18)
+                                .padding(.top, 1)
                                 .accessibilityHidden(true)
                         } else {
                             Image(systemName: "terminal")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 16, height: 16)
-                                .padding(.top, 3)
+                                .frame(width: StationMetrics.rowIconWidth, height: 18)
+                                .padding(.top, 1)
                                 .accessibilityHidden(true)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: StationSpace.xxs) {
                             Text(command.name)
-                                .font(.body)
+                                .stationText(.body)
                             Text(command.arguments)
-                                .font(.system(size: 11, design: .monospaced))
+                                .stationText(.code)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             if let shownReason {
                                 Text(StationL10n.text(shownReason))
-                                    .font(.caption)
+                                    .stationText(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, StationSpace.sm)
+                    .padding(.vertical, StationSpace.xs)
+                    .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressFadeStyle())
@@ -135,22 +131,23 @@ struct CommandsPage: View {
                     Image(systemName: "pencil")
                         .font(.system(size: 12))
                         .foregroundStyle(.tertiary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: StationMetrics.compactButtonHeight, height: StationMetrics.compactButtonHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressFadeStyle())
-                .padding(.trailing, 6)
+                .background { HoverWash(radius: StationRadius.xs) }
+                .padding(.trailing, StationSpace.xs)
                 .accessibilityLabel(StationL10n.format("编辑{0}", "\(command.name)"))
                 .help(StationL10n.format("编辑{0}", "\(command.name)"))
             }
             if station.commands.commandOutput?.commandID == command.id, let output = station.commands.commandOutput {
-                StationRows.groupDivider.padding(.horizontal, 10)
+                StationRows.groupDivider
                 outputWell(output)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, StationSpace.sm)
+                    .padding(.vertical, StationSpace.xs)
             }
         }
-        .background { HoverWash(radius: 0) }
+        .background { HoverWash(radius: StationRadius.sm) }
         .contextMenu {
             Button(StationL10n.text("上移")) { station.commands.move(command.id, earlier: true) }
                 .disabled(index == 0)
@@ -161,34 +158,34 @@ struct CommandsPage: View {
     }
 
     private func outputWell(_ output: CommandOutput) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: StationSpace.xxs) {
+            HStack(spacing: StationSpace.xs) {
+                Spacer(minLength: StationSpace.xs)
                 Button(StationL10n.text("复制")) { station.commands.copyOutput() }
                     .buttonStyle(.borderless)
-                    .font(.system(size: 12))
+                    .stationText(.caption)
                     .foregroundStyle(.secondary)
             }
             Text(output.text)
-                .font(.system(size: 11, design: .monospaced))
+                .stationText(.code)
                 .textSelection(.enabled)
                 .lineLimit(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(StationPalette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(StationSpace.xs)
+                .background(StationPalette.background, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
         }
     }
 
     private func pendingCommandCard(_ pending: CommandSession.PendingCommand) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             Text(StationL10n.format("「{0}」结果未确认", "\(pending.name)"))
-                .font(.body)
+                .stationText(.bodyMedium)
             Text(StationL10n.text("查询原任务不会重新执行。结束跟进也不会停止手机上的命令。"))
-                .font(.caption)
+                .stationText(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(StationL10n.text(pending.jobID))
-                .font(.system(size: 11, design: .monospaced))
+                .stationText(.code)
                 .textSelection(.enabled)
             HStack {
                 Button(StationL10n.text("查询原任务")) { station.commands.recoverCommand() }
@@ -198,32 +195,33 @@ struct CommandsPage: View {
                     .disabled(station.feedback.activity != nil)
             }
             .buttonStyle(.borderless)
+            .stationText(.body)
         }
-        .padding(10)
+        .padding(StationSpace.sm)
         .elevatedGroup()
     }
 
     private func commandOutputCard(_ output: CommandOutput) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
+            HStack(spacing: StationSpace.xs) {
                 Text(output.name)
-                    .font(.body)
+                    .stationText(.bodyMedium)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: StationSpace.xs)
                 Button(StationL10n.text("复制")) { station.commands.copyOutput() }
                     .buttonStyle(.borderless)
-                    .font(.system(size: 12))
+                    .stationText(.caption)
                     .foregroundStyle(.secondary)
             }
             Text(output.text)
-                .font(.system(size: 11, design: .monospaced))
+                .stationText(.code)
                 .textSelection(.enabled)
                 .lineLimit(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(StationPalette.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(StationSpace.xs)
+                .background(StationPalette.background, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
         }
-        .padding(10)
+        .padding(StationSpace.sm)
         .elevatedGroup()
     }
 
@@ -231,34 +229,35 @@ struct CommandsPage: View {
         Button {
             station.commands.openDeviceShell()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: "terminal")
-                    .frame(width: 18)
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: StationMetrics.rowIconWidth)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     Text(StationL10n.text(station.commands.shellTitle))
+                        .stationText(.body)
                     if station.commands.pendingCommand == nil, station.commands.shellDetail != station.commands.routeStatus {
                         Text(station.commands.shellTerminalName.map { StationL10n.format(station.commands.shellDetail, $0) }
                              ?? StationL10n.text(station.commands.shellDetail))
-                            .font(.caption)
+                            .stationText(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: StationSpace.xs)
                 Image(systemName: "arrow.up.forward.square")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, StationSpace.xs)
+            .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
-        .background { HoverWash(radius: 0) }
-        .font(.body)
+        .background { HoverWash(radius: StationRadius.sm) }
         .disabled(!station.commands.canOpenShell)
         .opacity(station.commands.canOpenShell || station.feedback.activity != nil ? 1 : 0.55)
         .elevatedGroup()
@@ -276,24 +275,24 @@ struct CommandEditor: View {
                                           backTitle: StationL10n.text("命令与终端")) {
                     commands.openPage(.commands)
                 }
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: StationSpace.md) {
                     fieldBlock(StationL10n.text("名称")) {
                         TextField(StationL10n.text("例如 前台应用"), text: $commands.commandDraft.name)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 13))
+                            .stationText(.body)
                     }
                     fieldBlock(StationL10n.text("参数")) {
                         ZStack(alignment: .topLeading) {
                             TextEditor(text: $commands.commandDraft.arguments)
-                                .font(.system(size: 12, design: .monospaced))
+                                .stationText(.code)
                                 .scrollContentBackground(.hidden)
                                 .frame(height: 68)
                             if commands.commandDraft.arguments.isEmpty {
                                 Text("shell \"dumpsys window | grep mCurrentFocus\"")
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .stationText(.code)
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(2)
-                                    .padding(.top, 8)
+                                    .padding(.top, StationSpace.xs)
                                     .padding(.leading, 5)
                                     .allowsHitTesting(false)
                             }
@@ -302,15 +301,15 @@ struct CommandEditor: View {
                     draftPreview
                     DisclosureGroup(StationL10n.text("参数怎么写")) {
                         Text(StationL10n.text("本地连接时，这些参数接在 adb -s 序列号 后面。远程可执行 shell 后的手机命令，需要 Shizuku 已启动并授权。管道放在一对引号里，在手机上执行。命令限时 15 秒，不提供交互输入。"))
-                            .font(.subheadline)
+                            .stationText(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 6)
+                            .padding(.top, StationSpace.xs)
                     }
-                    .font(.subheadline)
+                    .stationText(.body)
                     if let errorText = commands.commandEditError, !draftIssueMatches(errorText) {
                         Text(StationL10n.text(errorText))
-                            .font(.subheadline)
+                            .stationText(.caption)
                             .foregroundStyle(StationPalette.recording)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -324,12 +323,12 @@ struct CommandEditor: View {
                     if let id = commands.commandDraft.id {
                         Button(StationL10n.text("删除这条命令")) { commands.delete(id: id) }
                             .buttonStyle(.borderless)
+                            .stationText(.body)
                             .foregroundStyle(StationPalette.recording)
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .stationPageContent()
             }
         }
     }
@@ -339,19 +338,19 @@ struct CommandEditor: View {
             switch hint {
             case .local(let arguments):
                 Text(StationL10n.format("adb -s 序列号 {0}", arguments))
-                    .font(.system(size: 11, design: .monospaced))
+                    .stationText(.code)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             case .remote(let shell):
                 Text(StationL10n.format("远程 shell：{0}", shell))
-                    .font(.system(size: 11, design: .monospaced))
+                    .stationText(.code)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             case .issue(let message):
                 Text(StationL10n.text(message))
-                    .font(.subheadline)
+                    .stationText(.caption)
                     .foregroundStyle(StationPalette.recording)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -366,19 +365,19 @@ struct CommandEditor: View {
     }
 
     private func fieldBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
             Text(StationL10n.text(title))
-                .font(.system(size: 12, weight: .medium))
+                .stationText(.label)
                 .foregroundStyle(.secondary)
             content()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, StationSpace.xs)
                 .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                         .fill(StationPalette.tile)
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 }
         }

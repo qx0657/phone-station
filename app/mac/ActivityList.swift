@@ -118,30 +118,32 @@ struct CameraDevices: View {
     private var offer: PeripheralPageOffer.Camera { PeripheralPageOffer.current(station).camera }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: StationSpace.xs) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: camera.state == .running || camera.state == .switching ? "web.camera.fill" : "web.camera")
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(offer.iconSecondary ? Color.secondary : (camera.state == .running || camera.state == .switching ? StationPalette.connected : Color.primary))
-                    .frame(width: 20)
+                    .frame(width: StationMetrics.rowIconWidth)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     let status = offer.status ?? subtitle
                     Text(StationL10n.text("摄像头"))
+                        .stationText(.body)
                         .background(PeripheralControlMark(name: "摄像头"))
                     Text(StationL10n.text(status))
-                        .font(.caption)
+                        .stationText(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .background(PeripheralControlMark(name: status))
                     if !offer.detail.isEmpty {
                         Text(StationL10n.text(offer.detail))
-                            .font(.caption)
+                            .stationText(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .background(PeripheralControlMark(name: offer.detail))
                     }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: StationSpace.xs)
                 if offer.showsActions {
                     if camera.state == .idle && station.link.serial == nil && !station.isPhonePaused {
                         Button(StationL10n.text("连接设置")) { station.showSettings(.connection) }
@@ -162,7 +164,7 @@ struct CameraDevices: View {
                 }
             }
             if offer.showsLens || offer.showsInfo {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: StationSpace.xs) {
                     if offer.showsLens {
                         Picker(StationL10n.text("镜头"), selection: Binding(
                             get: { camera.facing }, set: { camera.facing = $0 }
@@ -172,6 +174,7 @@ struct CameraDevices: View {
                             }
                         }
                         .pickerStyle(.radioGroup)
+                        .stationText(.body)
                         .disabled(camera.state == .stopping)
                         .background(PeripheralControlMark(name: "镜头"))
                         .background(PeripheralControlMark(name: "后置摄像头"))
@@ -180,31 +183,38 @@ struct CameraDevices: View {
                     if offer.showsInfo {
                         Button(StationL10n.text("查看摄像头信息")) { Task { await loadCameras() } }
                             .buttonStyle(.borderless)
+                            .stationText(.body)
                             .disabled(!station.mcp.requestAvailable)
                             .background(PeripheralControlMark(name: "查看摄像头信息"))
                     }
                 }
-                .padding(.leading, 30)
+                .padding(.leading, StationMetrics.rowSubtitleLeading)
             }
             if !camera.notice.isEmpty {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: StationSpace.xs) {
                     Text(StationL10n.text(camera.notice))
-                        .font(.caption).foregroundStyle(StationPalette.caution)
+                        .stationText(.caption)
+                        .foregroundStyle(StationPalette.caution)
                         .fixedSize(horizontal: false, vertical: true)
                     if camera.notice.contains("OBS") {
                         Button(StationL10n.text(camera.obsInstalled ? "打开 OBS" : "下载 OBS")) { camera.openOBS() }
                             .buttonStyle(.borderless)
+                            .stationText(.label)
                     }
                 }
-                .padding(.leading, 30)
+                .padding(.leading, StationMetrics.rowSubtitleLeading)
             }
             if !model.cameraNote.isEmpty {
-                Text(model.cameraNote).font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 30)
+                Text(model.cameraNote)
+                    .stationText(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, StationMetrics.rowSubtitleLeading)
             }
         }
-        .padding(10)
+        .padding(.horizontal, StationSpace.sm)
+        .padding(.vertical, 10)
     }
 
     private var subtitle: String {
@@ -245,9 +255,7 @@ struct ActivityPage: View {
     var body: some View {
         StationPageScroll {
             ActivityList(station: station, model: station.activity)
-                .padding(.horizontal, 28)
-                .padding(.top, 4)
-                .padding(.bottom, 28)
+                .stationPageContent()
         }
     }
 }
@@ -262,16 +270,17 @@ struct ActivityList: View {
     private var route: WorkstationReadRoute { station.workstationReadRoute }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: StationSpace.sm) {
                 Text(StationL10n.text("时间、来源、操作、结果和回执编号。点开只查询原编号，不重新执行。剪贴板正文和通知正文不入库。"))
-                    .font(.subheadline)
+                    .stationText(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+                Spacer(minLength: StationSpace.xs)
                 if route.available {
                     Button { Task { await reload(id: nil) } } label: {
                         Label(StationL10n.text("刷新"), systemImage: "arrow.clockwise")
+                            .stationText(.body)
                     }
                     .buttonStyle(.borderless)
                     .tint(StationPalette.secondaryInk)
@@ -281,41 +290,64 @@ struct ActivityList: View {
             if !route.available || model.rows.isEmpty {
                 Label {
                     Text(emptyMessage)
-                        .stationFont(size: 13)
+                        .stationText(.body)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: { Image(systemName: "clock").accessibilityHidden(true) }
                 .foregroundStyle(StationPalette.secondaryInk)
-                .padding(.vertical, 8)
+                .padding(.vertical, StationSpace.xs)
             } else {
-                ForEach(model.rows) { row in
-                    Button {
-                        if model.detail == row.id { model.detail = "" }
-                        else { Task { await reload(id: row.id) } }
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Image(systemName: row.sourceKind == "ai" ? "sparkles" : row.sourceKind == "person" ? "person" : "laptopcomputer")
-                                .foregroundStyle(StationPalette.secondaryInk).frame(width: 20).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(StationL10n.text(row.actionTitle)).stationFont(size: 14, weight: .medium)
-                                let source = row.source.isEmpty || row.source == kind(row.sourceKind) ? kind(row.sourceKind) : kind(row.sourceKind) + " · " + row.source
-                                Text(source + " · " + row.resultText).stationFont(size: 12).foregroundStyle(StationPalette.secondaryInk)
+                VStack(spacing: 0) {
+                    ForEach(model.rows) { row in
+                        if row.id != model.rows.first?.id { StationRows.groupDivider }
+                        Button {
+                            if model.detail == row.id { model.detail = "" }
+                            else { Task { await reload(id: row.id) } }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: StationSpace.sm) {
+                                Image(systemName: row.sourceKind == "ai" ? "sparkles" : row.sourceKind == "person" ? "person" : "laptopcomputer")
+                                    .font(.system(size: 14, weight: .regular))
+                                    .foregroundStyle(StationPalette.secondaryInk)
+                                    .frame(width: StationMetrics.rowIconWidth)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                                    Text(StationL10n.text(row.actionTitle))
+                                        .stationText(.bodyMedium)
+                                    let source = row.source.isEmpty || row.source == kind(row.sourceKind) ? kind(row.sourceKind) : kind(row.sourceKind) + " · " + row.source
+                                    Text(source + " · " + row.resultText)
+                                        .stationText(.caption)
+                                        .foregroundStyle(StationPalette.secondaryInk)
+                                }
+                                Spacer(minLength: StationSpace.xxs)
+                                Text(row.time)
+                                    .stationText(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(StationPalette.secondaryInk)
                             }
-                            Spacer(minLength: 4)
-                            Text(row.time).stationFont(size: 12).monospacedDigit().foregroundStyle(StationPalette.secondaryInk)
+                            .padding(.horizontal, StationSpace.sm)
+                            .padding(.vertical, StationSpace.xs)
+                            .frame(maxWidth: .infinity, minHeight: StationMetrics.rowMinHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .buttonStyle(PressFadeStyle())
+                        .background { HoverWash(radius: StationRadius.sm) }
+                        if model.detail == row.id {
+                            Text(StationL10n.format("回执 {0}", row.id))
+                                .stationText(.code)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .padding(.leading, StationMetrics.rowInsetLeading)
+                                .padding(.trailing, StationSpace.sm)
+                                .padding(.bottom, StationSpace.xs)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    .buttonStyle(PressFadeStyle())
-                    .background { HoverWash(radius: 6) }
-                    if model.detail == row.id {
-                        Text(StationL10n.format("回执 {0}", row.id)).font(.caption.monospaced())
-                            .textSelection(.enabled).padding(.leading, 32)
-                    }
-                    Divider()
                 }
-                if !model.notice.isEmpty { Text(StationL10n.text(model.notice)).font(.caption).foregroundStyle(StationPalette.secondaryInk) }
+                .elevatedGroup()
+                if !model.notice.isEmpty {
+                    Text(StationL10n.text(model.notice))
+                        .stationText(.caption)
+                        .foregroundStyle(StationPalette.secondaryInk)
+                }
             }
         }
         .task(id: route) {

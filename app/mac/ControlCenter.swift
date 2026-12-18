@@ -6,9 +6,9 @@ struct ControlCenter: View {
     @ObservedObject var quickCommands: QuickCommandPopover
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
             header
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: StationSpace.xs), count: 3), spacing: StationSpace.xs) {
                 ControlTile(title: station.screen.isMirroring ? "关闭投屏" : "投屏", symbol: "display",
                             active: station.screen.isMirroring,
                             enabled: station.screen.isMirroring || station.canStartScreen,
@@ -43,16 +43,18 @@ struct ControlCenter: View {
                 controlReason(gate)
             } else if station.link.serial == nil && station.remoteControls.screenPath == "projection" {
                 Text(StationL10n.text(ScreenControlCopy.inputHint("projection")))
-                    .font(.caption)
+                    .stationText(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             commandStrip
-            OngoingTaskList(station: station, queue: station.transfers)
+            OngoingTaskList(station: station, queue: station.transfers, compact: true)
             if !station.files.recentFiles.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(StationL10n.text("最近")).font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: StationSpace.xs) {
+                    Text(StationL10n.text("最近"))
+                        .stationText(.label)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: StationSpace.xs) {
                         ForEach(station.files.recentFiles.prefix(4), id: \.path) { file in
                             recentThumb(file)
                         }
@@ -60,11 +62,12 @@ struct ControlCenter: View {
                 }
             }
             Text(StationL10n.text("拖文件到这里发送到手机"))
-                .font(.caption).foregroundStyle(.secondary)
+                .stationText(.caption)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 4) {
+            HStack(spacing: StationSpace.xxs) {
                 ControlTextButton(title: "打开手机工位") { station.showWorkspace(.overview) }
-                Spacer(minLength: 12)
+                Spacer(minLength: StationSpace.sm)
                 ControlTextButton(title: "设置") { station.showSettings(.settingsGeneral) }
                 ControlTextButton(title: "退出") { station.quit() }
             }
@@ -72,8 +75,8 @@ struct ControlCenter: View {
                 StationRows.feedbackBanner(text, busy: station.feedback.activity != nil)
             }
         }
-        .padding(16)
-        .frame(width: 360, alignment: .leading)
+        .padding(StationSpace.md)
+        .frame(width: StationMetrics.controlCenterWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(StationPalette.background)
         .stationFileDrop(station)
@@ -84,11 +87,14 @@ struct ControlCenter: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(StationL10n.text(station.workstationDeviceName)).stationFont(size: 17, weight: .semibold)
+        HStack(spacing: StationSpace.sm) {
+            VStack(alignment: .leading, spacing: StationSpace.xxs) {
+                Text(StationL10n.text(station.workstationDeviceName))
+                    .stationText(.sectionTitle)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(station.workstationConnection.summary).stationFont(size: 12).foregroundStyle(.secondary)
+                Text(station.workstationConnection.summary)
+                    .stationText(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -100,25 +106,24 @@ struct ControlCenter: View {
     }
 
     private func controlReason(_ gate: ScreenControlCopy.Gate) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: StationSpace.xxs) {
             Text(StationL10n.text(gate.reason))
-                .font(.caption)
+                .stationText(.caption)
                 .foregroundStyle(StationPalette.caution)
                 .fixedSize(horizontal: false, vertical: true)
             if let action = gate.action {
                 Button(StationL10n.text(action)) { station.applyScreenGate(gate) }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .stationText(.label)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var commandStrip: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: StationSpace.xxs) {
             StationRows.groupDivider
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
+                .padding(.bottom, StationSpace.xxs)
                 .accessibilityHidden(true)
             ControlCenterCommandRow(title: StationL10n.text("快捷命令"), trailing: "chevron.right",
                                     active: quickCommands.isShown, busy: station.commands.runningCommandID != nil) {
@@ -131,39 +136,41 @@ struct ControlCenter: View {
             }
             if let output = station.commands.commandOutput {
                 quickOutput(output)
-                    .padding(.top, 6)
+                    .padding(.top, StationSpace.xxs)
             }
         }
     }
 
     private func quickOutput(_ output: CommandOutput) -> some View {
         let lines = output.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(output.name).font(.caption).lineLimit(1)
-                Spacer(minLength: 8)
+        return VStack(alignment: .leading, spacing: StationSpace.xxs) {
+            HStack(spacing: StationSpace.xs) {
+                Text(output.name)
+                    .stationText(.label)
+                    .lineLimit(1)
+                Spacer(minLength: StationSpace.xs)
                 Button(StationL10n.text("复制")) { station.commands.copyOutput() }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .stationText(.caption)
             }
             Text(lines.prefix(3).joined(separator: "\n"))
-                .font(.system(size: 11, design: .monospaced))
+                .stationText(.code)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if lines.count > 3 {
                 Button(StationL10n.text("在窗口中查看")) { station.showWorkspace(.commands) }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .stationText(.caption)
             }
         }
-        .padding(8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(StationSpace.xs)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
     }
 
     private func recentThumb(_ file: URL) -> some View {
         let image = station.files.recentThumbnails[file.path]
         return ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous).fill(Color.primary.opacity(0.06))
             if let image {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
@@ -172,7 +179,7 @@ struct ControlCenter: View {
             }
         }
         .frame(width: 44, height: 44)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous))
         .onDrag { NSItemProvider(object: file as NSURL) }
         .onTapGesture { station.showWorkspace(.screen) }
         .accessibilityLabel(file.lastPathComponent)
@@ -192,9 +199,9 @@ private struct ControlCenterCommandRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: StationSpace.xs) {
                 Text(title)
-                    .stationFont(size: 13, weight: .medium)
+                    .stationText(.bodyMedium)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if busy {
@@ -207,20 +214,20 @@ private struct ControlCenterCommandRow: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, StationSpace.xs)
             .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: StationMetrics.controlRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
         .focused($focused)
         .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .fill(Color.primary.opacity(active || (enabled && hovering) ? StationChrome.controlHoverAlpha : 0))
                 .animation(.easeOut(duration: 0.12), value: active || (enabled && hovering))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }
@@ -236,7 +243,7 @@ private struct QuickCommandList: View {
 
     var body: some View {
         let maxHeight: CGFloat = 280
-        let width = min(360, 208 * max(1, station.appearance.textFactor))
+        let width = min(StationMetrics.controlCenterWidth, StationMetrics.sidebarMinWidth * max(1, station.appearance.textFactor))
         ViewThatFits(in: .vertical) {
             rows.fixedSize(horizontal: false, vertical: true)
             ScrollView { rows }.frame(height: maxHeight)
@@ -251,12 +258,12 @@ private struct QuickCommandList: View {
         VStack(alignment: .leading, spacing: 2) {
             if station.commands.commands.isEmpty {
                 Text(StationL10n.text("还没有保存的命令。"))
-                    .stationFont(size: 13)
+                    .stationText(.body)
                     .foregroundStyle(StationPalette.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, StationSpace.xs)
                     .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: StationMetrics.controlRowHeight, alignment: .leading)
             } else {
                 ForEach(station.commands.commands) { command in
                     let reason = station.commands.disabledReason(for: command)
@@ -265,7 +272,7 @@ private struct QuickCommandList: View {
                 }
             }
         }
-        .padding(6)
+        .padding(StationSpace.xs)
     }
 }
 
@@ -277,18 +284,18 @@ private struct ControlTextButton: View {
     var body: some View {
         Button(action: action) {
             Text(StationL10n.text(title))
-                .stationFont(size: 13)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .stationText(.body)
+                .padding(.horizontal, StationSpace.xs)
+                .padding(.vertical, StationSpace.xxs)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
         .focused($focused)
         .background {
-            HoverWash(radius: 8, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
+            HoverWash(radius: StationRadius.sm, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }
@@ -380,6 +387,7 @@ struct OngoingTaskList: View {
     @ObservedObject var queue: TransferQueue
 
     var includesRinging = false
+    var compact = false
 
     private var activeTransfers: [TransferQueue.Item] {
         queue.items.filter { $0.state == .queued || $0.state == .sending }
@@ -391,15 +399,23 @@ struct OngoingTaskList: View {
 
     var body: some View {
         if station.screen.isRecording || station.microphone.status == .receiving || station.camera.state != .idle || !activeTransfers.isEmpty || (includesRinging && station.remoteControls.findingPhone) || embeddedAway {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(StationL10n.text("正在进行")).font(.headline).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: StationSpace.xs) {
+                Text(StationL10n.text("正在进行"))
+                    .stationText(compact ? .label : .sectionTitle)
+                    .foregroundStyle(compact ? .secondary : .primary)
+                    .accessibilityAddTraits(.isHeader)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: StationSpace.xs) {
                         if embeddedAway {
-                            HStack(spacing: 8) {
-                                Image(systemName: "display").foregroundStyle(StationPalette.connected).frame(width: 18).accessibilityHidden(true)
-                                Text(StationL10n.text("页内投屏正在运行")).lineLimit(1)
-                                Spacer(minLength: 8)
+                            HStack(spacing: StationSpace.xs) {
+                                Image(systemName: "display")
+                                    .foregroundStyle(StationPalette.connected)
+                                    .frame(width: StationMetrics.rowIconWidth)
+                                    .accessibilityHidden(true)
+                                Text(StationL10n.text("页内投屏正在运行"))
+                                    .stationText(.body)
+                                    .lineLimit(1)
+                                Spacer(minLength: StationSpace.xs)
                                 Button(StationL10n.text("查看画面")) { station.showWorkspace(.screen) }.buttonStyle(.bordered)
                                 Button(StationL10n.text("关闭投屏")) { station.screen.stopMirror() }.buttonStyle(.bordered)
                             }
@@ -445,13 +461,22 @@ struct OngoingTaskList: View {
     }
 
     private func row(_ title: String, symbol: String, detail: String? = nil, stop: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(StationPalette.connected).frame(width: 18).accessibilityHidden(true)
-            Text(title).lineLimit(1).truncationMode(.middle)
+        HStack(spacing: StationSpace.xs) {
+            Image(systemName: symbol)
+                .foregroundStyle(StationPalette.connected)
+                .frame(width: StationMetrics.rowIconWidth)
+                .accessibilityHidden(true)
+            Text(title)
+                .stationText(.body)
+                .lineLimit(1)
+                .truncationMode(.middle)
             if let detail, !detail.isEmpty {
-                Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(detail)
+                    .stationText(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: StationSpace.xs)
             Button(StationL10n.text("停止"), action: stop).buttonStyle(.bordered)
         }
     }

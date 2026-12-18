@@ -26,80 +26,98 @@ struct StationDialogSurface: View {
     private var accent: Color { destructive ? StationPalette.recording : StationPalette.connected }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.md) {
+            HStack(spacing: StationSpace.sm) {
                 Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(accent)
-                    .frame(width: 42, height: 42)
-                    .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                    .frame(width: 40, height: 40)
+                    .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: StationRadius.md, style: .continuous))
                     .accessibilityHidden(true)
                 Text(StationL10n.text(title))
-                    .stationFont(size: 17, weight: .semibold)
+                    .stationText(.sectionTitle)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
             if let message {
-                Text(StationL10n.text(message)).stationFont(size: 13)
-                    .foregroundStyle(.primary).lineSpacing(3)
+                Text(StationL10n.text(message))
+                    .stationText(.body)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !choices.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: StationSpace.xs) {
                     ForEach(choices) { choice in
                         Button { select(choice.id) } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: choice.symbol).frame(width: 20)
+                            HStack(spacing: StationSpace.sm) {
+                                Image(systemName: choice.symbol)
+                                    .frame(width: StationMetrics.rowIconWidth)
                                     .foregroundStyle(selected == choice.id ? accent : Color.secondary)
                                     .accessibilityHidden(true)
                                 Text(StationL10n.text(choice.title))
-                                    .stationFont(size: 14, weight: selected == choice.id ? .medium : .regular)
+                                    .stationText(.body, weight: selected == choice.id ? .medium : .regular)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 8)
-                                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(accent).frame(width: 16)
-                                    .opacity(selected == choice.id ? 1 : 0).accessibilityHidden(true)
-                            }.padding(.horizontal, 12).padding(.vertical, 12)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .background(selected == choice.id ? accent.opacity(0.08) : Color.primary.opacity(0.04),
-                                            in: RoundedRectangle(cornerRadius: 10))
-                                .overlay { HoverWash(radius: 10) }
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .strokeBorder(selected == choice.id || focused == choice.id ? accent : Color.clear, lineWidth: 1)
-                                }.contentShape(RoundedRectangle(cornerRadius: 10))
-                        }.buttonStyle(PressFadeStyle()).focused($focused, equals: choice.id)
-                            .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
+                                Spacer(minLength: StationSpace.xs)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 16)
+                                    .opacity(selected == choice.id ? 1 : 0)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.horizontal, StationSpace.sm)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: StationMetrics.dialogChoiceHeight, alignment: .leading)
+                            .background(selected == choice.id ? accent.opacity(0.08) : Color.primary.opacity(0.04),
+                                        in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                            .overlay { HoverWash(radius: StationRadius.sm) }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+                                    .strokeBorder(selected == choice.id || focused == choice.id ? accent : Color.clear, lineWidth: 1)
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                        }
+                        .buttonStyle(PressFadeStyle())
+                        .focused($focused, equals: choice.id)
+                        .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
                     }
                 }
             }
-            VStack(spacing: 8) {
+            VStack(spacing: StationSpace.xs) {
                 if let actionTitle {
                     Button(role: destructive ? .destructive : nil, action: confirm) {
                         Text(StationL10n.text(actionTitle))
-                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .frame(maxWidth: .infinity, minHeight: StationMetrics.dialogButtonHeight)
                             .foregroundStyle(Color(nsColor: dialogForeground))
-                            .background(accent, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay { HoverWash(radius: 10) }
-                    }.buttonStyle(PressFadeStyle()).focused($focused, equals: "confirm")
-                        .overlay { focusOutline("confirm") }
+                            .background(accent, in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                            .overlay { HoverWash(radius: StationRadius.sm) }
+                    }
+                    .buttonStyle(PressFadeStyle())
+                    .focused($focused, equals: "confirm")
+                    .overlay { focusOutline("confirm") }
                 }
                 Button(action: cancel) {
                     Text(StationL10n.text("取消"))
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay { HoverWash(radius: 10) }
-                }.buttonStyle(PressFadeStyle()).focused($focused, equals: "cancel")
-                    .overlay { focusOutline("cancel") }.keyboardShortcut(.cancelAction)
-            }.stationFont(size: 13, weight: .medium)
+                        .frame(maxWidth: .infinity, minHeight: StationMetrics.dialogButtonHeight)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous))
+                        .overlay { HoverWash(radius: StationRadius.sm) }
+                }
+                .buttonStyle(PressFadeStyle())
+                .focused($focused, equals: "cancel")
+                .overlay { focusOutline("cancel") }
+                .keyboardShortcut(.cancelAction)
+            }
+            .stationText(.bodyMedium)
         }
         .foregroundStyle(.primary)
-        .padding(20)
-        .frame(maxWidth: 328)
-        .background(StationPalette.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08)) }
+        .padding(StationSpace.lg)
+        .frame(maxWidth: StationMetrics.dialogMaxWidth)
+        .background(StationPalette.tile, in: RoundedRectangle(cornerRadius: StationRadius.dialog, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: StationRadius.dialog, style: .continuous).strokeBorder(Color.primary.opacity(0.08)) }
         .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-        .accessibilityElement(children: .contain).accessibilityLabel(StationL10n.text(title))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(StationL10n.text(title))
         .onAppear { focused = choices.isEmpty ? "cancel" : selected }
         .onExitCommand(perform: cancel)
     }
@@ -111,8 +129,10 @@ struct StationDialogSurface: View {
         }
     }
     private func focusOutline(_ id: String) -> some View {
-        RoundedRectangle(cornerRadius: 10).strokeBorder(focused == id ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 2)
-            .padding(-3).allowsHitTesting(false)
+        RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+            .strokeBorder(focused == id ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 2)
+            .padding(-3)
+            .allowsHitTesting(false)
     }
 }
 

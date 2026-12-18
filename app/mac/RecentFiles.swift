@@ -118,15 +118,15 @@ private final class RecentPreviewContent: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = StationRadius.md
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.wantsLayer = true
-        imageView.layer?.cornerRadius = 8
+        imageView.layer?.cornerRadius = StationRadius.sm
         imageView.layer?.cornerCurve = .continuous
         imageView.layer?.masksToBounds = true
-        caption.font = .systemFont(ofSize: 11)
+        caption.font = .systemFont(ofSize: StationType.micro.size)
         caption.textColor = .secondaryLabelColor
         caption.alignment = .center
         caption.lineBreakMode = .byTruncatingMiddle

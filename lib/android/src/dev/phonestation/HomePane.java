@@ -130,7 +130,7 @@ final class HomePane {
     }
 
     private void paintDegraded() {
-        TextView title = ui.text(24);
+        TextView title = ui.text(HomeHeroLayout.TITLE_SP);
         title.setText(StationText.translate("暂时无法确认"));
         title.setTextColor(ui.held());
         title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
@@ -167,7 +167,7 @@ final class HomePane {
         LinearLayout layer = new LinearLayout(activity);
         layer.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         layer.setGravity(beside ? Gravity.CENTER_VERTICAL : Gravity.START);
-        layer.setMinimumHeight(ui.dp(48));
+        layer.setMinimumHeight(ui.dp(StationChrome.Metrics.touch));
         HomeHeroView art = new HomeHeroView(activity);
         art.bind(hero.activeVisual());
         LinearLayout.LayoutParams artParams = new LinearLayout.LayoutParams(
@@ -183,7 +183,7 @@ final class HomePane {
         words.setGravity(Gravity.CENTER_VERTICAL);
         words.addView(titleRow(titleText, plan), matchWrap());
         if (hero.guidance().isPresent()) {
-            TextView guide = ui.text(13);
+            TextView guide = ui.text(StationChrome.Metrics.captionSp);
             guide.setText(StationText.translate(hero.guidance().get()));
             guide.setTextColor(ui.muted());
             guide.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -206,7 +206,7 @@ final class HomePane {
         LinearLayout titleRow = new LinearLayout(activity);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.setMinimumHeight(ui.dp(48));
+        titleRow.setMinimumHeight(ui.dp(StationChrome.Metrics.touch));
         TextView title = ui.text(plan.titleSp());
         title.setText(titleText);
         title.setTextColor(activity.getColor(R.color.note_text));
@@ -243,12 +243,12 @@ final class HomePane {
             cell.setOrientation(LinearLayout.HORIZONTAL);
             cell.setGravity(Gravity.CENTER);
             cell.setMinimumHeight(height);
-            cell.setMinimumWidth(ui.dp(48));
+            cell.setMinimumWidth(ui.dp(StationChrome.Metrics.touch));
             cell.setPadding(ui.dp(12), 0, ui.dp(12), 0);
             cell.setClickable(true);
             cell.setFocusable(true);
             ui.ripple(cell);
-            TextView label = ui.text(13);
+            TextView label = ui.text(StationChrome.Metrics.captionSp);
             label.setText(StationText.translate(chip.label()));
             label.setTextColor(ui.toneColor(chip.tone()));
             label.setGravity(Gravity.CENTER_VERTICAL);
@@ -284,10 +284,10 @@ final class HomePane {
     }
 
     private int routeHeight() {
-        TextView probe = ui.text(13);
+        TextView probe = ui.text(StationChrome.Metrics.captionSp);
         Paint.FontMetrics metrics = probe.getPaint().getFontMetrics();
         int text = (int) Math.ceil(metrics.descent - metrics.ascent);
-        return Math.max(ui.dp(48), Math.max(text, ui.dp(18)) + ui.dp(8));
+        return Math.max(ui.dp(StationChrome.Metrics.touch), Math.max(text, ui.dp(18)) + ui.dp(8));
     }
 
     private void paintActions(LinearLayout parent, RedesignContract.HomeViewModel model, DeskFacts.SampleBundle bundle) {
@@ -329,10 +329,10 @@ final class HomePane {
     private int actionHeight(Button primary, boolean twoButtons) {
         Paint.FontMetrics metrics = primary.getPaint().getFontMetrics();
         int line = (int) Math.ceil(metrics.descent - metrics.ascent);
-        int oneLine = Math.max(ui.dp(52), line + ui.dp(16));
+        int oneLine = Math.max(ui.dp(StationChrome.Metrics.primaryButton), line + ui.dp(16));
         float text = primary.getPaint().measureText(primary.getText().toString());
-        int extras = ui.dp(18 + 8 + 28);
-        int gap = twoButtons ? ui.dp(11) : 0;
+        int extras = ui.dp(18 + 8 + 32);
+        int gap = twoButtons ? ui.dp(StationChrome.Metrics.cardGap) : 0;
         int content = ui.dp(HomeHeroLayout.contentWidthDp(viewport().widthDp()));
         int primaryWidth = twoButtons ? Math.round((content - gap) * 1.75f / 2.75f) : content;
         if (text + extras > primaryWidth) {
@@ -378,7 +378,7 @@ final class HomePane {
 
     private void paintHints(RedesignContract.HomeViewModel model) {
         if (model.noTargetHint().isPresent()) {
-            TextView hint = ui.text(14);
+            TextView hint = ui.text(StationChrome.Metrics.captionSp);
             hint.setText(StationText.translate(model.noTargetHint().get()));
             hint.setTextColor(ui.waiting());
             hint.setPadding(0, ui.dp(6), 0, ui.dp(4));

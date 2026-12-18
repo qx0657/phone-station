@@ -22,7 +22,7 @@ struct SettingsView: View {
     private var settingsCanvas: some View {
         VStack(alignment: .leading, spacing: 0) {
             if station.settingsPage.isSettingsNested {
-                settingsContent.padding(.top, 20)
+                settingsContent.padding(.top, StationSpace.lg)
             } else {
                 DeskPageHeading(title: station.settingsPage == .features ? station.featureGroup?.title ?? station.settingsPage.title : station.settingsPage.title) { EmptyView() }
                 settingsContent

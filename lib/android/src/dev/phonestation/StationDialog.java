@@ -35,10 +35,10 @@ final class StationDialog {
             final int index = i;
             CheckedTextView row = new CheckedTextView(activity);
             row.setText(StationText.translate(labels[i]));
-            panel.styleText(row, 16, panel.ink());
+            panel.styleText(row, StationChrome.Metrics.bodySp, panel.ink());
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(panel.dp(16), panel.dp(13), panel.dp(16), panel.dp(13));
-            row.setMinHeight(panel.dp(52));
+            row.setPadding(panel.dp(StationChrome.Metrics.cardPad), panel.dp(12), panel.dp(StationChrome.Metrics.cardPad), panel.dp(12));
+            row.setMinHeight(panel.dp(StationChrome.Metrics.primaryButton));
             row.setChecked(i == selected);
             row.setTypeface(Typeface.create(i == selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
             Drawable check = activity.getDrawable(R.drawable.ic_check).mutate();
@@ -61,7 +61,7 @@ final class StationDialog {
                         String cancel, String action, boolean destructive, Runnable confirmed) {
         StationDialog panel = new StationDialog(activity, icon, title, destructive);
         TextView copy = new TextView(activity);
-        panel.styleText(copy, 15, panel.color(R.color.muted));
+        panel.styleText(copy, StationChrome.Metrics.captionSp, panel.color(R.color.muted));
         copy.setText(StationText.translate(message));
         copy.setLineSpacing(panel.dp(3), 1.05f);
         panel.add(copy, 0);
@@ -97,7 +97,8 @@ final class StationDialog {
         dialog.setCanceledOnTouchOutside(true);
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(22), dp(22), dp(22), dp(22));
+        content.setPadding(dp(StationChrome.Metrics.dialogPad), dp(StationChrome.Metrics.dialogPad),
+                dp(StationChrome.Metrics.dialogPad), dp(StationChrome.Metrics.dialogPad));
 
         LinearLayout header = new LinearLayout(activity);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -110,26 +111,26 @@ final class StationDialog {
         badge.addView(icon, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
         header.addView(badge, new LinearLayout.LayoutParams(dp(44), dp(44)));
         TextView heading = new TextView(activity);
-        styleText(heading, 20, ink());
+        styleText(heading, StationChrome.Metrics.titleSp, ink());
         heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heading.setText(StationText.translate(title));
         heading.setAccessibilityHeading(true);
         LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0, -2, 1);
-        headingParams.leftMargin = dp(14);
+        headingParams.leftMargin = dp(12);
         header.addView(heading, headingParams);
-        add(header, 18);
+        add(header, 16);
         content.setAccessibilityPaneTitle(StationText.translate(title));
     }
 
     private Button button(String label, boolean primary, Runnable action) {
         Button button = new Button(activity);
-        styleText(button, 15, primary ? color(R.color.on_held) : ink());
+        styleText(button, StationChrome.Metrics.bodySp, primary ? color(R.color.on_held) : ink());
         button.setText(StationText.translate(label));
         button.setAllCaps(false);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setPadding(dp(16), dp(12), dp(16), dp(12));
+        button.setMinHeight(dp(StationChrome.Metrics.touch));
+        button.setMinimumHeight(dp(StationChrome.Metrics.touch));
+        button.setPadding(dp(StationChrome.Metrics.cardPad), dp(12), dp(StationChrome.Metrics.cardPad), dp(12));
         button.setBackground(surface(primary ? accent : color(R.color.well), Color.TRANSPARENT));
         button.setStateListAnimator(null);
         button.setOnClickListener(view -> action.run());
@@ -161,7 +162,7 @@ final class StationDialog {
             }
         };
         scroll.setFillViewport(false);
-        scroll.setBackground(rounded(color(R.color.card), 16, Color.TRANSPARENT));
+        scroll.setBackground(rounded(color(R.color.card), StationChrome.Metrics.cardRadius, Color.TRANSPARENT));
         scroll.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         scroll.setClipToOutline(true);
         scroll.addView(content);
@@ -193,7 +194,8 @@ final class StationDialog {
         view.setTextColor(tint);
     }
     private Drawable surface(int fill, int stroke) {
-        return new RippleDrawable(ColorStateList.valueOf(wash(ink(), 22)), rounded(fill, 12, stroke), rounded(Color.WHITE, 12, Color.TRANSPARENT));
+        int r = StationChrome.Metrics.controlRadius;
+        return new RippleDrawable(ColorStateList.valueOf(wash(ink(), 22)), rounded(fill, r, stroke), rounded(Color.WHITE, r, Color.TRANSPARENT));
     }
     private GradientDrawable rounded(int fill, int radius, int stroke) {
         GradientDrawable shape = new GradientDrawable();

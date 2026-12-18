@@ -179,7 +179,7 @@ struct PhoneBrowser: View {
     }
 
     private func browser(showSendTitle: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: StationSpace.sm) {
             HStack {
                 Picker(StationL10n.text("文件位置"), selection: $model.pane) {
                     Text(StationL10n.text("手机存储")).tag(PhoneFilesModel.Pane.phone)
@@ -198,11 +198,11 @@ struct PhoneBrowser: View {
                     perform: { index, providers, paths, modifiers in
                         dropOnSegment(index, providers: providers, externalPaths: paths, modifiers: modifiers)
                     }))
-                Spacer(minLength: 4)
+                Spacer(minLength: StationSpace.xxs)
                 if !station.transfers.items.isEmpty {
                     LibraryButton(title: "传送队列", symbol: "arrow.left.arrow.right", iconOnly: true) { showQueue.toggle() }
                         .popover(isPresented: $showQueue) {
-                            ScrollView { TransferList(queue: station.transfers).padding(16) }.frame(width: 360, height: 240)
+                            ScrollView { TransferList(queue: station.transfers).padding(StationSpace.md) }.frame(width: StationMetrics.controlCenterWidth, height: 240)
                         }
                 }
                 if model.pane == .received {
@@ -235,15 +235,18 @@ struct PhoneBrowser: View {
         .onChange(of: model.pane) { _, _ in notice = ""; selected = [] }
         .onAppear { installExporter(); station.phoneVolume.retry() }
         .sheet(item: $preview) { item in
-            VStack(alignment: .leading, spacing: 12) {
-                Text(item.name).font(.headline).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: StationSpace.sm) {
+                Text(item.name)
+                    .stationText(.sectionTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Image(nsImage: item.image).resizable().scaledToFit().frame(maxWidth: 720, maxHeight: 640)
                 HStack {
                     Spacer()
                     Button(StationL10n.text("关闭")) { preview = nil }.keyboardShortcut(.cancelAction)
                 }
             }
-            .padding(20)
+            .padding(StationSpace.lg)
             .frame(minWidth: 360, minHeight: 240)
         }
         .alert(StationL10n.text("移入回收站？"), isPresented: Binding(get: { !trashTargets.isEmpty }, set: { if !$0 { trashTargets = [] } })) {
@@ -264,7 +267,7 @@ struct PhoneBrowser: View {
 
     private func phonePane(showSendTitle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: StationSpace.xs) {
                 breadcrumbTrail.frame(maxWidth: .infinity, alignment: .leading)
                 placeShortcuts
                 LibrarySearch(prompt: "搜索当前文件夹", text: $query, searchFocused: $searchFocused)
@@ -294,16 +297,19 @@ struct PhoneBrowser: View {
                               symbol: showHidden ? "eye.slash" : "eye", iconOnly: true) { showHidden.toggle() }
                     .background(PhoneToolbarMarkView(title: showHidden ? "当前显示隐藏项目" : "当前不显示隐藏项目"))
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, StationSpace.xs)
+            .frame(minHeight: 44)
             .overlay(alignment: .topLeading) {
                 RefreshShortcut(enabled: !searchFocused && focusedField == nil, action: refresh)
                     .frame(width: 1, height: 1)
             }
             if makingFolder {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     Image(systemName: "folder.badge.plus").foregroundStyle(.secondary)
                     TextField(StationL10n.text("文件夹名称"), text: $folderName)
                         .textFieldStyle(.plain)
+                        .stationText(.body)
                         .focused($focusedField, equals: .newFolder)
                         .onSubmit { commitFolder() }
                         .onExitCommand { makingFolder = false; folderName = "" }
@@ -313,13 +319,14 @@ struct PhoneBrowser: View {
                     Button(StationL10n.text("取消")) { makingFolder = false; folderName = "" }
                         .controlSize(.small)
                 }
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.bottom, StationSpace.xs)
             }
-            Divider()
+            StationRows.groupDivider
             folderBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             statusStrip
-            Divider()
+            StationRows.groupDivider
             actionBar
         }
         .librarySurface()
@@ -351,6 +358,8 @@ struct PhoneBrowser: View {
                     Group {
                         if entry.modified > 0 {
                             Text(Date(timeIntervalSince1970: Double(entry.modified) / 1000), format: .dateTime.month().day().hour().minute())
+                                .stationText(.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -361,7 +370,10 @@ struct PhoneBrowser: View {
                     }
                 }.width(min: 90, ideal: 128, max: 160)
                 TableColumn(StationL10n.text("大小"), value: \.size) { entry in
-                    Text(entry.directory ? "—" : TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(entry.directory ? "—" : TransferBytes.text(entry.size))
+                        .stationText(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .fileDrop(target: .phone, inboxRoot: inboxRoot,
                                   highlightKey: entry.directory ? entry.id : "phone-list", highlighted: $highlighted) { providers, paths, modifiers in
@@ -395,7 +407,9 @@ struct PhoneBrowser: View {
             .modifier(FileDragOperations())
             .overlay {
                 if highlighted == "phone-list" {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                    RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -408,7 +422,7 @@ struct PhoneBrowser: View {
         let width = index < widths.count ? widths[index] : 0
         return HStack(spacing: 0) {
             Color.clear.frame(width: offset)
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous)
                 .strokeBorder(Color.accentColor, lineWidth: 2)
                 .frame(width: max(width, 1))
             Spacer(minLength: 0)
@@ -417,25 +431,30 @@ struct PhoneBrowser: View {
     }
 
     private func nameCell(_ entry: PhoneEntry) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: StationSpace.xs) {
             Image(systemName: entry.symbol)
+                .frame(width: StationMetrics.rowIconWidth)
                 .foregroundStyle(entry.isParent || !entry.directory ? Color.secondary : Color.accentColor)
             if renaming == entry.path {
                 TextField(StationL10n.text("名称"), text: $renameText)
                     .textFieldStyle(.plain)
+                    .stationText(.body)
                     .focused($focusedField, equals: .rename)
                     .onSubmit { commitRename(entry) }
                     .onExitCommand { renaming = nil }
             } else {
                 Text(entry.isParent ? "..." : entry.name)
-                    .lineLimit(1).truncationMode(.middle)
+                    .stationText(.body)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, StationSpace.xxs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if highlighted == entry.id {
-                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18))
+                RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.18))
             }
         }
         .accessibilityLabel(entry.isParent ? StationL10n.text("上一级") : entry.name)
@@ -455,35 +474,41 @@ struct PhoneBrowser: View {
 
     private var breadcrumbTrail: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 3) {
+            HStack(spacing: StationSpace.xxs) {
                 ForEach(Array(crumbs.enumerated()), id: \.element) { index, path in
                     if index > 0 {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
                     }
                     let title = path == FileShare.phoneHome ? StationL10n.text("手机存储") : (path as NSString).lastPathComponent
                     if path == model.phonePath {
-                        Text(title).foregroundStyle(.primary).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                            .padding(.horizontal, 4)
+                        Text(title)
+                            .stationText(.label)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, StationSpace.xxs)
                     } else {
                         Button(title) { model.open(path) }
                             .buttonStyle(.plain)
+                            .stationText(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, StationSpace.xxs)
                             .padding(.vertical, 2)
-                            .background { HoverWash(radius: 4) }
+                            .background { HoverWash(radius: StationRadius.xs) }
                             .help(title)
                     }
                 }
             }
         }
-        .frame(height: 22)
-        .font(.callout)
+        .frame(height: 24)
         .help(model.phonePath)
     }
 
     private var placeShortcuts: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: StationSpace.xxs) {
             placeShortcut("下载", FileShare.phoneHome + "/Download")
             placeShortcut("相机", FileShare.phoneHome + "/DCIM/Camera")
             placeShortcut("截图", FileShare.phoneHome + "/Pictures/Screenshots")
@@ -505,20 +530,20 @@ struct PhoneBrowser: View {
         let failed = items.filter { $0.state == .failed }.map(\.displayName)
         let show = (!route.available && slot.value != nil) || !slot.refreshFailure.isEmpty || !notice.isEmpty
             || pending != nil || running || !failed.isEmpty || busy || slot.refreshing || !dragNote.isEmpty
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: StationSpace.xxs) {
             if !route.available && slot.value != nil {
-                Text(StationL10n.text("未连接")).font(.caption).foregroundStyle(StationPalette.caution)
+                Text(StationL10n.text("未连接")).foregroundStyle(StationPalette.caution)
             }
             if !slot.refreshFailure.isEmpty {
-                Text(StationL10n.text(slot.refreshFailure)).font(.caption).foregroundStyle(StationPalette.caution)
+                Text(StationL10n.text(slot.refreshFailure)).foregroundStyle(StationPalette.caution)
             }
             if !notice.isEmpty {
-                Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(notice).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let pending {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     Text(pending.entry.name).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: StationSpace.xxs)
                     Button(StationL10n.text(pending.copy ? "复制到这里" : "移动到这里")) { paste(pending) }
                         .buttonStyle(.bordered).controlSize(.small)
                         .disabled(!route.available || busy)
@@ -526,7 +551,7 @@ struct PhoneBrowser: View {
                 }
             }
             if !dragNote.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     ProgressView(value: dragTotal > 0 ? Double(dragSent) / Double(dragTotal) : nil)
                         .controlSize(.small)
                     Text(dragNote).lineLimit(1).truncationMode(.middle)
@@ -534,7 +559,7 @@ struct PhoneBrowser: View {
                         .monospacedDigit().foregroundStyle(.secondary)
                 }
             } else if running, let active {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     ProgressView(value: active.total > 0 ? Double(active.sent) / Double(active.total) : nil)
                         .controlSize(.small)
                     Text(active.displayName).lineLimit(1).truncationMode(.middle)
@@ -543,9 +568,9 @@ struct PhoneBrowser: View {
                 }
             } else if !failed.isEmpty {
                 Text(StationL10n.format("未完成：{0}", failed.joined(separator: "、")))
-                    .font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
+                    .foregroundStyle(StationPalette.caution).textSelection(.enabled)
             } else if busy || slot.refreshing {
-                HStack(spacing: 8) {
+                HStack(spacing: StationSpace.xs) {
                     ProgressView().controlSize(.small).accessibilityLabel(StationL10n.text("正在更新"))
                     if busy {
                         Button(StationL10n.text("取消")) { cancelMutation() }.controlSize(.small)
@@ -553,22 +578,22 @@ struct PhoneBrowser: View {
                 }
             }
         }
-        .font(.caption)
-        .padding(.horizontal, show ? 12 : 0)
-        .padding(.vertical, show ? 6 : 0)
+        .stationText(.caption)
+        .padding(.horizontal, show ? StationSpace.sm : 0)
+        .padding(.vertical, show ? StationSpace.xs : 0)
         .frame(maxWidth: .infinity, alignment: show ? .leading : .center)
     }
 
     private var actionBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: StationSpace.xs) {
             if selected == [".."], let parent = rows.first(where: \.isParent) {
                 Text(StationL10n.text("上一级")).lineLimit(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: StationSpace.xxs)
                 LibraryButton(title: "上一级", symbol: "arrow.up") { model.open(parent.path) }
                     .controlSize(.small).disabled(busy)
             } else if selectedEntries.count > 1 {
                 Text(StationL10n.format("{0} 个项目", String(selectedEntries.count))).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
+                Spacer(minLength: StationSpace.xxs)
                 if selectedEntries.allSatisfy({ !$0.directory }) {
                     LibraryButton(title: "送到 Mac", symbol: "square.and.arrow.down") { download(selectedEntries) }
                         .controlSize(.small).disabled(busy || !route.available)
@@ -579,9 +604,9 @@ struct PhoneBrowser: View {
                 Image(systemName: entry.symbol).foregroundStyle(entry.directory ? Color.accentColor : .secondary)
                 Text(entry.name).lineLimit(1).truncationMode(.middle)
                 if !entry.directory {
-                    Text(TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary).font(.caption)
+                    Text(TransferBytes.text(entry.size)).monospacedDigit().foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: StationSpace.xxs)
                 LibraryButton(title: "打开", symbol: entry.directory ? "folder" : "eye") { openEntry(entry) }
                     .buttonStyle(.borderedProminent).controlSize(.small).disabled(busy)
                 if !entry.directory && entry.name.lowercased().hasSuffix(".apk") {
@@ -605,9 +630,9 @@ struct PhoneBrowser: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .font(.callout)
-        .padding(.horizontal, 13)
-        .frame(minHeight: 40)
+        .stationText(.caption)
+        .padding(.horizontal, StationSpace.sm)
+        .frame(minHeight: StationMetrics.rowMinHeight)
     }
 
     @ViewBuilder private func actions(_ entry: PhoneEntry) -> some View {
@@ -1240,9 +1265,11 @@ private struct ReceivedFiles: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: StationSpace.xs) {
                 Label(folder.abbreviatedPath, systemImage: "tray.and.arrow.down")
-                    .lineLimit(1).truncationMode(.middle)
+                    .stationText(.bodyStrong)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
                 LibraryButton(title: "在访达中打开", symbol: "folder") {
                     do {
@@ -1251,8 +1278,11 @@ private struct ReceivedFiles: View {
                     } catch { localNotice = error.localizedDescription }
                 }
                 LibraryButton(title: "刷新", symbol: "arrow.clockwise", iconOnly: true) { reload() }
-            }.padding(.horizontal, 12).padding(.vertical, 10)
-            Divider()
+            }
+            .padding(.horizontal, StationSpace.sm)
+            .padding(.vertical, StationSpace.xs)
+            .frame(minHeight: 44)
+            StationRows.groupDivider
             Group {
                 if board.blocked != nil {
                     LibraryMessage(symbol: "folder.badge.questionmark", title: InboxCopy.accessFailed,
@@ -1276,7 +1306,9 @@ private struct ReceivedFiles: View {
             .modifier(FileDragOperations())
             .overlay {
                 if highlighted == "inbox-list" {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                    RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -1300,10 +1332,10 @@ private struct ReceivedFiles: View {
                 .frame(width: 1, height: 1)
             }
             if !dragNote.isEmpty || !notice.isEmpty || !localNotice.isEmpty || board.stale {
-                Divider()
-                VStack(alignment: .leading, spacing: 4) {
+                StationRows.groupDivider
+                VStack(alignment: .leading, spacing: StationSpace.xxs) {
                     if !dragNote.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: StationSpace.xs) {
                             ProgressView(value: dragTotal > 0 ? Double(dragSent) / Double(dragTotal) : nil)
                                 .controlSize(.small)
                             Text(dragNote).lineLimit(1).truncationMode(.middle)
@@ -1312,18 +1344,20 @@ private struct ReceivedFiles: View {
                         }
                     }
                     if !notice.isEmpty {
-                        Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(notice).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     if board.stale {
                         Label(StationL10n.text(board.notice), systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                            .font(.caption).foregroundStyle(StationPalette.caution)
+                            .foregroundStyle(StationPalette.caution)
                             .accessibilityLabel(StationL10n.text(board.notice))
                     }
                     if !localNotice.isEmpty {
-                        Text(localNotice).font(.caption).foregroundStyle(StationPalette.caution).textSelection(.enabled)
+                        Text(localNotice).foregroundStyle(StationPalette.caution).textSelection(.enabled)
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .stationText(.caption)
+                .padding(.horizontal, StationSpace.sm)
+                .padding(.vertical, StationSpace.xs)
             }
         }
         .librarySurface()
@@ -1338,35 +1372,46 @@ private struct ReceivedFiles: View {
     private func row(_ item: InboxRow) -> some View {
         let chosen = board.selected.contains(item.id)
         let directory = board.directories.contains(item.id)
-        return HStack(spacing: 10) {
+        return HStack(spacing: StationSpace.sm) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.id.path))
-                .resizable().frame(width: 22, height: 22)
+                .resizable()
+                .frame(width: StationMetrics.rowIconWidth, height: StationMetrics.rowIconWidth)
                 .accessibilityHidden(true)
-            Text(item.displayName).lineLimit(1).truncationMode(.middle)
-                .font(chosen ? .body.bold() : .body)
-            Spacer(minLength: 8)
+            Text(item.displayName)
+                .stationText(.body, weight: chosen ? .semibold : .regular)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: StationSpace.xs)
             if let date = item.modified {
                 Text(date, format: .dateTime.month().day().hour().minute())
-                    .font(.callout).foregroundStyle(.secondary)
+                    .stationText(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             } else {
-                Text(StationL10n.text(InboxCopy.unknown)).font(.callout).foregroundStyle(.secondary)
+                Text(StationL10n.text(InboxCopy.unknown))
+                    .stationText(.caption)
+                    .foregroundStyle(.secondary)
             }
             Text(directory ? "—" : (item.size.map(TransferBytes.text) ?? StationL10n.text(InboxCopy.unknown)))
-                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(minWidth: 62, alignment: .trailing)
+                .stationText(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 64, alignment: .trailing)
             LibraryButton(title: "在访达中显示", symbol: "magnifyingglass", iconOnly: true) {
                 NSWorkspace.shared.activateFileViewerSelecting([item.id])
             }.controlSize(.small)
         }
-        .padding(.horizontal, 13).padding(.vertical, 8)
+        .padding(.horizontal, StationSpace.sm)
+        .padding(.vertical, StationSpace.xs)
+        .frame(minHeight: StationMetrics.rowMinHeight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .background {
             if highlighted == item.id.path {
-                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18))
+                RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous).fill(Color.accentColor.opacity(0.18))
             } else if chosen {
-                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.10))
+                RoundedRectangle(cornerRadius: StationRadius.xs, style: .continuous).fill(Color.accentColor.opacity(0.10))
             } else {
                 HoverWash(radius: 0)
             }

@@ -8,7 +8,7 @@ struct ScreenActionRow: View {
 
     var body: some View {
         let columns = factor > 1.75 ? 1 : factor > 1.25 ? 2 : includesFiles ? 4 : 3
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: StationSpace.xxs), count: columns), spacing: StationSpace.xxs) {
             ActionTile(title: station.screen.isMirroring ? "关闭投屏" : "打开投屏",
                        symbol: "display", active: station.screen.isMirroring, tint: .primary,
                        enabled: station.screen.isMirroring || station.canStartScreen) {
@@ -47,24 +47,24 @@ struct ControlTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: StationSpace.xxs) {
                 Image(systemName: symbol)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(active ? StationPalette.connected : Color.primary)
                 Text(StationL10n.text(title))
-                    .font(.system(size: 11))
+                    .stationText(.micro)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: StationMetrics.controlTileHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFadeStyle())
         .focused($focused)
         .background {
-            HoverWash(radius: 10, enabled: enabled, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
+            HoverWash(radius: StationRadius.sm, enabled: enabled, alpha: StationChrome.controlHoverAlpha, tracksOutsideKeyWindow: true)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StationRadius.sm, style: .continuous)
                 .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
                 .allowsHitTesting(false)
         }

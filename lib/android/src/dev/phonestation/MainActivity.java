@@ -77,7 +77,7 @@ public final class MainActivity extends StationActivity {
         words.addView(connectionIndicators, indicatorParams);
         localIndicator = signal(connectionIndicators);
         remoteIndicator = signal(connectionIndicators);
-        connectionHint = ui.text(14);
+        connectionHint = ui.text(StationChrome.Metrics.captionSp);
         connectionHint.setTextColor(ui.muted());
         connectionHint.setPadding(0, dp(4), 0, 0);
         words.addView(connectionHint, matchWrap());
@@ -371,7 +371,7 @@ public final class MainActivity extends StationActivity {
         ImageView icon = new ImageView(this);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
-        TextView label = ui.text(14);
+        TextView label = ui.text(StationChrome.Metrics.captionSp);
         label.setIncludeFontPadding(false);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1f);

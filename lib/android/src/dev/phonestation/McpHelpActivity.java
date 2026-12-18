@@ -171,10 +171,10 @@ public final class McpHelpActivity extends StationActivity {
     private void addSection(StationChrome ui, LinearLayout card, McpHelp.Section section) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        int side = ui.dp(16);
+        int side = ui.dp(StationChrome.Metrics.cardPad);
         block.setPadding(side, ui.dp(12), side, ui.dp(12));
 
-        TextView title = ui.text(16);
+        TextView title = ui.text(StationChrome.Metrics.bodySp);
         title.setText(StationText.translate(section.title));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setIncludeFontPadding(false);
@@ -183,7 +183,7 @@ public final class McpHelpActivity extends StationActivity {
         }
         block.addView(title, matchWrap());
 
-        TextView body = ui.text(15);
+        TextView body = ui.text(StationChrome.Metrics.captionSp);
         body.setText(StationText.translate(section.body));
         body.setIncludeFontPadding(false);
         body.setLineSpacing(0f, 1.3f);
