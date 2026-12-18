@@ -26,7 +26,7 @@ TARGET="$(uname -m)-apple-macosx14.0"
 mkdir -p "$ROOT/build/.phone-station"
 GO=$(command -v go || true)
 if [[ -z $GO ]]; then
-  print -u2 -- "找不到 Go。先安装 Go 1.23 或更新版本，再构建 Mac App。"
+  print -u2 -- "找不到 Go。先安装 Go 1.24 或更新版本，再构建 Mac App。"
   exit 1
 fi
 
@@ -206,7 +206,27 @@ wait_all_jobs
 cp "$ROOT/app/mac/Info.plist" "$CONTENTS/Info.plist"
 cp "$ROOT/app/i18n/en.json" "$CONTENTS/Resources/ui-en.json"
 cp -R "$ROOT/app/mac/en.lproj" "$ROOT/app/mac/zh-Hans.lproj" "$CONTENTS/Resources/"
-cp "$ROOT/README.md" "$RESOURCES/README.md"
+mkdir -p "$RESOURCES/docs/assets"
+cp "$ROOT/LICENSE" "$RESOURCES/"
+cp "$ROOT/docs/assets/phone-station.svg" "$RESOURCES/docs/assets/"
+# 首页和手册离线可读，未随包分发的技术文档在仓库中打开。
+python3 - "$ROOT" "$RESOURCES" <<'PY'
+from pathlib import Path
+import re, sys
+
+root, bundle = map(Path, sys.argv[1:])
+guides = (Path("README.md"), Path("docs/usage.md"))
+for guide in guides:
+    def link(match):
+        target = (root / guide.parent / match[1]).resolve().relative_to(root)
+        if target in guides:
+            return match[0]
+        return f"](https://github.com/qx0657/phone-station/blob/main/{target}"
+
+    text = (root / guide).read_text(encoding="utf-8")
+    text = re.sub(r"\]\(([\w./-]+\.md)(?=[#)])", link, text)
+    (bundle / guide).write_text(text, encoding="utf-8")
+PY
 cp "$ROOT/docs/licenses/"*.txt "$RESOURCES/licenses/"
 for name in connect.sh disconnect.sh status.sh mirror.sh camera.sh record.sh screenshot.sh stay-awake.sh torch.sh mcp.sh pair-code.sh android.sh notify.sh shell.sh terminal.sh install-apk.sh uninstall-microphone-driver.sh; do
   cp "$ROOT/scripts/$name" "$RESOURCES/scripts/$name"

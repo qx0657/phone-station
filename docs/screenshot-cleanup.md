@@ -1,6 +1,6 @@
 # 图库截图
 
-日常用法见 [../README.md](../README.md) 的「图库里的截图」。
+日常用法见[图库里的截图](usage.md#图库里的截图)。
 
 手机相册里的截图在 `/storage/emulated/0/Pictures/Screenshots`。文件名是 `Screenshot_日期_时间_<界面>.jpg`，界面名用来分组，不能单独当删除依据。同目录的 mp4 是录屏，没点名就不放进截图的删除名单。
 

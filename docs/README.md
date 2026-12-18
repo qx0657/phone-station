@@ -1,11 +1,12 @@
 # 文档
 
-日常用法在 [../README.md](../README.md)。那篇按事情排：Mac 主窗口、设置和控制中心，Android 应用，然后是共享剪贴板、会话提醒、闪光灯、远程命令与安装、文件、屏幕，最后是准备和连接。无线调试保持写在 Android 应用里。这里是命令表面看不出来的做法：当时怎么验证的、机型上的差异、失败时实际碰到的情况。机型差异写在各篇里，不另开「某台手机」的目录。
+第一次使用请从[快速开始](../README.md#快速开始)连接手机。日常操作、命令参数和恢复方法在[使用手册](usage.md)，连接异常可直接查[故障排查](troubleshooting.md)。下表按组件列出实现、设备差异和验证记录。
 
 界面开发先看 [DESIGN.md 开发约束](../DESIGN.md#开发约束)，页面分工、控制与状态语义以此为准；按 [界面改动验收](validation.md#界面改动验收) 核对受影响情形。配色、字体和共用组件也在 DESIGN.md，原生元数据在 [.impeccable/design.json](../.impeccable/design.json)。产品定位与已定决定在 [PRODUCT.md](../PRODUCT.md)，产品与界面的重构方案在 [redesign.md](redesign.md)。
 
 | 文档 | 对应 | 这篇里有什么 |
 | --- | --- | --- |
+| [usage.md](usage.md) | 日常使用 | 安装、配对、投屏、传文件、接力、外设、远程与 AI 接入 |
 | [architecture.md](architecture.md) | 三端系统与源码 | 组件关系、能力矩阵、身份边界及源码唯一归属 |
 | [phone-system-execution.md](phone-system-execution.md) | 全软件重构执行入口 | 下游 AI 先读「交接入口」，从 Task 01「冻结基线与跨端金样」开始，按任务依赖逐项验收 |
 | [phone-system-audit.md](phone-system-audit.md) | 全软件审计依据 | 架构、实现、交互与发布的审计发现、源码证据和改造优先级 |

@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="384" viewBox="0 0 1280 384" role="img" aria-labelledby="title desc">
+  <title id="title">Phone Station · macOS + Android</title>
+  <desc id="desc">一台笔记本电脑和一部手机，两块屏幕连成同一片日落时分的海湾。</desc>
+  <defs>
+    <linearGradient id="paper" x2="1" y2=".25">
+      <stop stop-color="#f8f6ef"/><stop offset="1" stop-color="#ecefe8"/>
+    </linearGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#7abfc5"/><stop offset=".42" stop-color="#ffdaa1"/>
+      <stop offset=".74" stop-color="#ff9a62"/><stop offset="1" stop-color="#ff784a"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#ffb078"/><stop offset=".2" stop-color="#65b5ba"/>
+      <stop offset=".52" stop-color="#217f93"/><stop offset="1" stop-color="#104766"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="1" y2="0">
+      <stop stop-color="#838d8a"/><stop offset=".025" stop-color="#f9f9f4"/>
+      <stop offset=".12" stop-color="#adb7b5"/><stop offset=".45" stop-color="#dce0dd"/>
+      <stop offset=".85" stop-color="#a5aeab"/><stop offset=".975" stop-color="#fff"/>
+      <stop offset="1" stop-color="#768481"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#1c3034" stop-opacity=".38"/><stop offset="1" stop-color="#1c3034" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="paperEdge"><rect width="1280" height="384" rx="25"/></clipPath>
+    <clipPath id="display">
+      <path d="M570 55h460q10 0 10 10v241H560V65q0-10 10-10Z"/>
+    </clipPath>
+    <clipPath id="phoneDisplay">
+      <rect x="1003" y="98" width="118" height="246" rx="17"/>
+    </clipPath>
+    <g id="contours" fill="none" stroke="#91a9a7" stroke-width="1.15">
+      <path id="line" d="M292 437C504 327 369 186 555 147S691 12 763-60M968 448C1067 322 1107 331 1167 230S1314 180 1352 43"/>
+      <use xlink:href="#line" x="17" y="5"/><use xlink:href="#line" x="34" y="10"/>
+      <use xlink:href="#line" x="51" y="15"/><use xlink:href="#line" x="68" y="20"/>
+      <use xlink:href="#line" x="85" y="25"/><use xlink:href="#line" x="102" y="30"/>
+      <use xlink:href="#line" x="119" y="35"/><use xlink:href="#line" x="136" y="40"/>
+    </g>
+    <path id="pine" d="M0 0l-7 23 4-2-9 19 6-3-11 20 8-3-13 25 9-4-15 26 24-5v13h8V96l24 5-15-26 9 4-13-25 8 3L6 37l6 3-9-19 4 2Z"/>
+    <g id="pines">
+      <use xlink:href="#pine" transform="translate(0 22) scale(.45)"/>
+      <use xlink:href="#pine" transform="translate(15 8) scale(.66)"/>
+      <use xlink:href="#pine" transform="translate(28 27) scale(.4)"/>
+      <use xlink:href="#pine" transform="translate(39 18) scale(.5)"/>
+      <use xlink:href="#pine" transform="translate(55 0) scale(.71)"/>
+    </g>
+    <!-- Both displays look out onto one continuous coastline. -->
+    <g id="bay">
+      <path fill="url(#sky)" d="M550 45h590v173H550z"/>
+      <circle cx="870" cy="151" r="48" fill="#fff6d6"/>
+      <g fill="#fff1d1" opacity=".67">
+        <path d="M565 113q48-6 73-3 31-13 61-6 18-4 34 4l51 5z"/>
+        <path d="M744 137q45-7 67-2l40 2zM927 130l51-5q26-12 60-2l47 7z"/>
+      </g>
+      <path fill="#d97756" d="M529 121l51-12 39 20 43 5 55 24 28-6 46 14 18 10 42 11 31 15H529Z"/>
+      <path fill="#a86359" d="M1134 122l-53 10-23 12-22-3-50 20-22 1-41 15-39 10-26 16h276Z"/>
+      <path fill="#696170" d="M538 137l55-17 42 23 40 7 35 18 34 1 23 10 39 6 32 17H538Z"/>
+      <path fill="#535c70" d="M1140 138l-46 13-14 9-24-4-31 8-32 14-40 5-21 10-31 6-8 4h247Z"/>
+      <path fill="#365268" d="M542 147l56 6 23 9 42 7 38 14 23 4 28 13H542Z"/>
+      <path fill="url(#sea)" d="M550 199h590v160H550z"/>
+      <path d="M550 204h260m-146 7h121m-63 14h96m72-17h218m-197 10h97m-198-6h23m-87 28h80m125-6h144m-185 20h56m-286 15h57m-21-17h48m-92-14h30m164-11h36m-190 60h124m-85-12h44m80-7h64m-8 16h41m-161 8h62m-136 9h56" fill="none" stroke="#fbeac6" stroke-width="1.4" opacity=".48"/>
+      <path fill="#fff1bf" d="M815 199h103l-27 3 14 2-38 2 23 2-55 1 27-4-34-1 17-2zm13 14 62-2 19 2-65 2zm26 5h50l-4 2-64 2zm-30 9 62-3-10 3zm34 6 37-3 3 3zm-16 3h28l-21 2zm22 6 27-1-5 2h-29zm-18 5h24l-7 2h-30zm20 7h21l-6 2h-25zm-10 8h16l-11 2z"/>
+      <path fill="#23445b" d="M1138 163l-39 9-19 12-45 5-22 15-39 3-31 12 13 2 182-1Z"/>
+      <path fill="#185064" d="M545 171l75 13 46 18 45 6 23 12 30 6 20 10H545Z"/>
+      <path fill="#10394c" d="M542 196l67 8 32 17 49 9 27 17 22 5 17 13-213 2Z"/>
+      <g fill="#10394c">
+        <use xlink:href="#pines" transform="translate(561 172) scale(.66)"/>
+        <use xlink:href="#pines" transform="translate(600 195) scale(.4)"/>
+        <use xlink:href="#pines" transform="translate(629 212) scale(.25)"/>
+      </g>
+      <path fill="#0e3448" d="M1140 203l-66 20-26 5-26 17-35 9-20 11-32 7-25 11 41 4h189Z"/>
+      <g fill="#0e3448">
+        <use xlink:href="#pines" transform="translate(1045 205) scale(.45)"/>
+        <use xlink:href="#pines" transform="translate(1002 237) scale(.3)"/>
+        <use xlink:href="#pines" transform="translate(977 248) scale(.27)"/>
+      </g>
+      <g fill="#092739">
+        <path d="M530 238l85 8 66 29 26 2 25 13 40 18H529ZM1140 230l-43 18-26 32-36 12-28 21-69 11v32h202Z"/>
+        <use xlink:href="#pines" transform="translate(555 185) scale(1.14)"/>
+        <use xlink:href="#pines" transform="translate(601 222) scale(.84)"/>
+        <use xlink:href="#pines" transform="translate(659 255) scale(.47)"/>
+        <use xlink:href="#pines" transform="translate(1084 182) scale(1.1)"/>
+        <use xlink:href="#pines" transform="translate(1051 227) scale(.91)"/>
+        <use xlink:href="#pines" transform="translate(1018 264) scale(.65)"/>
+      </g>
+      <g transform="translate(797 260)">
+        <path fill="#fff4d5" d="M0-42v38h-24Q-8-20 0-42zm3 9L16-5H3Z"/>
+        <path fill="#132f3b" d="M-25-2h45l-8 6h-29z"/>
+        <path d="M-17 8h26m-21 4H1m-11 3h5" stroke="#ffe1a9" stroke-width="2"/>
+      </g>
+      <path d="M744 90q7-1 11 6 3-7 11-9m13 21q6-1 9 4 2-6 8-7m137 34q5-1 8 4 2-5 7-6" stroke="#1f4251" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    </g>
+  </defs>
+  <g clip-path="url(#paperEdge)">
+    <rect width="1280" height="384" fill="url(#paper)"/>
+    <use xlink:href="#contours" opacity=".29"/>
+    <use xlink:href="#contours" opacity=".18" transform="translate(-146 -43)"/>
+    <g font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" fill="#102e38">
+      <text x="74" y="154" font-size="104" font-weight="700" letter-spacing="-5" textLength="293" lengthAdjust="spacingAndGlyphs">Phone</text>
+      <text x="74" y="243" font-size="104" font-weight="700" letter-spacing="-5" textLength="320" lengthAdjust="spacingAndGlyphs">Station</text>
+      <text x="80" y="306" font-size="25" font-weight="500" letter-spacing=".7">macOS <tspan fill="#ce572b">+</tspan> Android</text>
+    </g>
+    <path d="M390 109h48l-14-14m14 36h-48l14 14" stroke="#e86835" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="804" cy="332" rx="370" ry="22" fill="url(#shadow)"/>
+    <ellipse cx="1060" cy="351" rx="111" ry="10" fill="url(#shadow)"/>
+    <rect x="548" y="43" width="504" height="282" rx="22" fill="#121e24" stroke="#828c89" stroke-width="3"/>
+    <path d="M502 318h596v6q-4 10-26 10H528q-22 0-26-10Z" fill="#798583"/>
+    <path d="M502 317h596v7q-6 6-26 6H528q-20 0-26-6Z" fill="url(#metal)"/>
+    <path d="M750 317h100q-1 6-8 6h-84q-7 0-8-6Z" fill="#828d8e"/>
+    <g clip-path="url(#display)"><use xlink:href="#bay"/></g>
+    <rect x="990" y="98" width="137" height="254" rx="25" opacity=".13" fill="#0a1f2c"/>
+    <rect x="995" y="90" width="134" height="262" rx="25" fill="#111f25" stroke="#73807e" stroke-width="2.5"/>
+    <path d="M993 137v27m0 12v19m138-41v38" stroke="#263e45" stroke-width="3" stroke-linecap="round"/>
+    <g clip-path="url(#phoneDisplay)"><use xlink:href="#bay"/></g>
+    <path fill="#121e24" d="M763 54h74q-3 0-3 4v5q0 4-5 4h-58q-5 0-5-4v-5q0-4-3-4Z"/>
+    <circle cx="1062" cy="110" r="4.4" fill="#122834"/>
+    <rect x="1040" y="336" width="44" height="3" rx="1.5" fill="#fff" opacity=".9"/>
+  </g>
+</svg>
