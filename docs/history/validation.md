@@ -2,6 +2,22 @@
 
 以下为迁移前的日期、版本、测试与部署记录，叙述中的“当前”“本轮”均指当时。不能据此判断今天运行的版本或把模拟测试当成生产验收。当前规则见 [validation.md](../validation.md)，部署状态见 [发布记录](../releases.md)。
 
+## 2026-12-20 Android 87 内置特权服务与重启自启
+
+在 `main` 未提交工作区（未推送）完成内置特权服务（Android 12+ 回环无线调试 SPAKE2 + TLS 1.3 配对、`STLS` 拉起 UID 2000 守护进程 `dev.phonestation:station_helper`、`DUMP` 保护 `HelperBinderProvider`、独立「自动保持特权服务」开关，以及 Shizuku 13+ 回退），构建并经已有无线 adb 安装 Android 87 至荣耀 `PGT-AN20`（Android 15）。`build/phone-app.apk` 与手机 `base.apk` 的 SHA-256 均为 `2c22bf3232e3a226fc5ff1d7e973bdd5b6c174be155cf48cec5e1ee8af6d69c5`。安装前 `./scripts/check.sh --changed` 通过（28.0 秒，含 `LocalAdbProtocolTest` 与 `BuiltInHelperPolicyTest`）。
+
+在 **Shizuku 完全停止（零进程）** 的条件下实测：
+- **一次性 6 位本机配对**：在「特权服务」页一次配对成功。
+- **应用升级自动交接**：从 Android 86 增量升级到 Android 87 时，`dev.phonestation:station_helper` 在 1 秒内由旧 PID `30204` 自动交接为新 PID `10664`（`uid=2000(shell)`、`PPID=1`），全程零点击。
+- **进程重启自动重连**：86 版修复前在主进程崩溃重启场景中，守护进程成功跨进程重新注册并恢复 `KeeperService` / `FileMcpService`。Android 87 修复了 `FileMcpService.closeLink()` 主线程关套接字导致的 `NetworkOnMainThreadException`，以及 `StationNotifications.enter()` 在 OEM 降级后未重新调用 `startForeground()` 的问题；安装 87 后两项前台服务均持续保持 `isForeground=true`。
+- **完整重启自启验收**：手机手动重启并解锁后（`up 2 min`），在未打开手机工位与未启动 Shizuku 的情况下，`dev.phonestation`（PID `15891`）于 `10:13:57` 自动启动，`KeeperService` 与 `FileMcpService` 进入并保持 `isForeground=true`（开机 2 分钟后复核仍为 `true`），无线调试自动恢复（`adb_wifi_enabled=1`，`192.168.0.100:42333`），本地与远端 MCP 均在线；内置守护进程 `dev.phonestation:station_helper`（PID `16591`、`PPID=1`、`uid=2000(shell)`、`serverVersion=87`）于 `10:14:29`–`10:14:30` 自动拉起注册，Shizuku 进程数为 0。随后 `./scripts/shell.sh --status` 返回 `available: true`、`provider: "builtin"`、`uid: 2000`、`serverVersion: 87`、`paired: true`、`autoKeep: true`；`./scripts/shell.sh --json 'uptime; id; ...'` 返回 `exitCode: 0`（`225–229 ms`）；`./scripts/install-apk.sh --check` 返回退出码 `0`。
+- **重启日志定位与 88 版升级、联动与重启复测**：87 版重启日志显示 `10:14:01` 与 `10:14:09`（开机高负载 `load average: 28`）前两次拉起均在 5 秒超时后退避，第 3 次（`10:14:29`）0.35 秒拉起成功。Android 88 在启动命令前加入 `trap '' HUP;` 防 `adbd` 关闭 `shell:` PTY 时的 `SIGHUP` 竞态、启动后立即关闭临时 TLS 连接，并将冷启动注册等待放宽至 10 秒。经已有无线 adb `192.168.0.100:42333` 执行 `./scripts/android.sh --adb` 增量安装 88 版，手机 `base.apk` 与 `build/phone-app.apk` 一致（`5,945,171` 字节，SHA-256 `abb0a0b101860cc9e84d70b21fbfbb62547fff5a177b7686c0876d5fbb656171`）；在无 Shizuku 状态下完成：
+  - **87→88 自动交接**：守护进程自动由 PID `16591` 切换为 `22688`（`uid=2000(shell)`、`PPID=1`、`v=88`），`KeeperService` 与 `FileMcpService` 均为 `isForeground=true`。
+  - **总开关暂停／恢复联动**：暂停关闭无线调试并停止 `22688`（主进程 `22528` 无崩溃），恢复后自动重开 `adb_wifi_enabled=1`（新端口 `39485`），在同时存在旧端口 `42333` 与新端口 `39485 (2)` 广播下于 `10:33:06.753`–`10:33:06.795`（42 ms）一次拉起新守护进程 PID `23717`，两项前台服务与本地（102 ms）／远程 MCP 均恢复正常。
+  - **88 版重启首次直启**：再次重启并解锁后（`up 2 min`，`load average: 22.54`），`dev.phonestation`（PID `15186`）于 `10:36:56` 自启，`10:36:57.495` 将 `adb_wifi_enabled` 写回 `1`，`10:36:58.338` 远程通道上线，`10:36:58.922`–`10:36:58.946`（24 ms）首次 TLS 连接即发完启动命令并断开，`10:36:59.562` 守护进程 PID `15292`（`PPID=1`、`uid=2000(shell)`、`v=88`）完成注册——**1 次直启、耗时 0.64 秒、零重试**；`10:37:16.357` 本地无线 adb（`39743`）自动重连，本地（184 ms）与已验证远程（206 ms）MCP 均在线，`./scripts/shell.sh --status`、`shell.sh --json` 与 `install-apk.sh --check` 均通过，Shizuku 进程数为 0。
+
+本次未在真机验收：先无 Wi-Fi 开机后再接入可信 Wi-Fi 的恢复。Mac 端与中继 6 未改动。[部署记录](../releases.md#2026-12-20-android-87-与-android-88-内置特权服务实装)
+
 ## 2026-12-13 文件页拖放
 
 Mac 0.1.0 (86) 装在 `/Applications/手机工位.app`，整包 SHA-256 `32a2d72174e19b0f314955ebcd1e861fe654ec2740529794c39a4313de66bbd8`，43,709,846 字节。进程 97672 于 2026-12-13 09:22:28 从这份应用启动。`scripts/check.sh --scope mac` 在安装前通过，耗时 22.4 秒。手机是荣耀 PGT-AN20，adb 只有 `192.168.0.100:40099`。没有跑 `connect.sh`，没有改 `adb_wifi_enabled`。

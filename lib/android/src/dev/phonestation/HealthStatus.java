@@ -45,14 +45,18 @@ final class HealthStatus {
                         boolean remoteConnected, boolean remoteChecking, String remoteLabel) {
         Json issues = Json.arr();
         // Put a blocking dependency first, and report its effects once.
-        boolean needsShizuku = java.util.Arrays.stream(board.rows).anyMatch(row -> "Shizuku".equals(row.title));
-        if (needsShizuku && !shell.get("available").boolValue()) {
+        boolean needsPrivilege = java.util.Arrays.stream(board.rows)
+                .anyMatch(row -> "Shizuku".equals(row.title) || "特权服务".equals(row.title));
+        boolean usesBuiltInRow = java.util.Arrays.stream(board.rows)
+                .anyMatch(row -> "特权服务".equals(row.title));
+        if (needsPrivilege && !shell.get("available").boolValue()) {
             Json label = ClipboardAvailability.present(true, true, true, true, shell, false, "");
+            String prefix = usesBuiltInRow ? "需要特权服务的已开启功能尚未就绪。" : "需要 Shizuku 的已开启功能尚未就绪。";
             add(issues, "shizuku", label.get("status").string(),
-                    "需要 Shizuku 的已开启功能尚未就绪。" + shell.get("reason").string(), "permissions");
+                    prefix + shell.get("reason").string(), "permissions");
         }
         for (PermissionCopy.Row row : board.rows) {
-            if (row.tone != PermissionCopy.Tone.WAITING || "Shizuku".equals(row.title)) { continue; }
+            if (row.tone != PermissionCopy.Tone.WAITING || "Shizuku".equals(row.title) || "特权服务".equals(row.title)) { continue; }
             String impact = PermissionCopy.impact(row);
             add(issues, "permission-" + row.title, row.title + " · " + row.value, impact + row.hint, "permissions");
         }

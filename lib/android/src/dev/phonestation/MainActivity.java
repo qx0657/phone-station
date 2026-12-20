@@ -284,7 +284,7 @@ public final class MainActivity extends StationActivity {
     @Override protected void onResume() {
         super.onResume(); active = true; StationConnectionEvents.add(connectionChanged);
         AlertChannel.ensure(this);
-        if (KeeperStore.isEnabled(this)) { KeeperService.start(this); }
+        if (KeeperService.needed(this)) { KeeperService.start(this); }
         if (KeeperStore.mcpEnabled(this) || RemoteStore.enabled(this)) { FileMcpService.start(this); }
         StationNotifications.restore(this);
         render();

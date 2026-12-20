@@ -119,12 +119,16 @@ final class StationNotifications {
         Shizuku.addBinderDeadListener(shizukuDown);
     }
 
-    /** 服务刚被拉起，必须进前台。已经在前台时只按状态决定要不要改通知。 */
+    /** 服务刚被拉起，必须进前台。已经在前台时也要重新确认前台身份，避免系统降级后长期滞留后台。 */
     static void enter(Service service) {
         boolean first = !isFg(service);
         StationNote note = current(service);
         if (!first && !forceRotate) {
+            int before = token;
             update(service);
+            if (token == before) {
+                reassert(service, note);
+            }
             return;
         }
         boolean rotate = forceRotate || (hidden && (first || !note.wakeKey().equals(hiddenWakeKey)));

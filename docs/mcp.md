@@ -20,13 +20,13 @@
 
 ## Shizuku shell
 
-Shell 使用已运行并授权的 Shizuku 13+。没有服务或授权时拒绝，不回退到应用 UID，也不擅自启动或申请权限。非 root 手机重启后要重新启动 Shizuku，原授权可保留。
+Shell 优先使用正在运行的**内置特权服务**（`provider: "builtin"`，Android 12+ 经本机回环无线调试启动的 UID 2000 守护进程，详情见 [内置特权服务](android.md#内置特权服务与自动保持)），不可用时自动回退到已运行并授权的 Shizuku 13+（`provider: "shizuku"`）。两者都不可用时拒绝，不回退到应用 UID，也不擅自启动 Shizuku 或代授权限。若开启内置「自动保持特权服务」并满足已信任 Wi-Fi、USB 调试与启动管理条件，非 root 手机重启后会自动恢复；仅使用 Shizuku 时重启后仍需重新启动 Shizuku（原授权可保留）。
 
-`station_shell_status` 只读。新客户端用 `station_shell_start` 提交后台任务，再用原编号查询；`station_shell_exec` 留给旧客户端。单次命令默认 10 秒，最长 60 秒，标准输入关闭。提交应答丢失后只查询原编号，不重新执行。优先查询原编号；`missing` 或 `result_unknown` 不证明没执行。
+`station_shell_status` 只读，保持 `available`、`state`、`uid`、`identity`、`serverVersion`、`reason` 兼容，并补充 `provider`（`"builtin" | "shizuku" | "none"`）、`paired` 与 `autoKeep`。新客户端用 `station_shell_start` 提交后台任务，再用原编号查询；`station_shell_exec` 留给旧客户端。单次命令默认 10 秒，最长 60 秒，标准输入关闭。提交应答丢失后只查询原编号，不重新执行。优先查询原编号；`missing` 或 `result_unknown` 不证明没执行。
 
 链路里的 `shell.start` 跑完后直接带回 `exitCode` 和输出。这条结果本身就是完成，不能再按旧任务库查询，否则会得到 `missing` 并在上传前停下。旧任务库里真正的 `missing` 仍然停下，不改提交第二次。参数表和进程组规则见 [历史服务说明](history/mcp-service.md#shizuku-shell)。
 
-目录列表不是 shell 命令。`files_list` 在 Shizuku 13+ 已经以 shell 或 root 运行并完成授权时，由同一个助手进程在内部列出共享存储的一层，不执行 sh，也不执行 ls。目录项不带大小。文件仍带大小和修改时间。助手版本与正在运行的进程不一致、服务没起来、未授权，或这次应答装不下时，仍用应用自己的列表。这条路径不要求远程 shell 权限，也不进入 `Android`、回收站或其他应用的私有目录，不跟随链接。改文件仍用 `files_stat` 的 `targetVersion`。
+目录列表不是 shell 命令。`files_list` 在内置特权服务或 Shizuku 13+ 已经以 shell 或 root 运行并可用时，由同一个助手进程在内部列出共享存储的一层，不执行 sh，也不执行 ls。目录项不带大小。文件仍带大小和修改时间。助手版本与正在运行的进程不一致、服务没起来、未授权，或这次应答装不下时，仍用应用自己的列表。这条路径不要求远程 shell 权限，也不进入 `Android`、回收站或其他应用的私有目录，不跟随链接。改文件仍用 `files_stat` 的 `targetVersion`。
 
 没有本地 adb 连接时，远程安装走 `install-apk.sh` 或 `android.sh --remote`。adb 列表里已经有 device 时走本地 `android.sh` / `android.sh --adb`。远程上传或提交开始后失败，不改走 adb 再装一次。
 

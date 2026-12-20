@@ -9,8 +9,10 @@ public final class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         StationFeatures.initialize(context);
         if (!StationFeatures.master(context)) { return; }
-        if (KeeperStore.isEnabled(context)) {
-            long next = KeeperEngine.tick(context);
+        if (KeeperService.needed(context)) {
+            long wirelessNext = KeeperStore.isEnabled(context) ? KeeperEngine.tick(context) : -1L;
+            long helperNext = BuiltInHelperManager.tick(context);
+            long next = KeeperService.combineDelay(wirelessNext, helperNext);
             if (next >= 0L) {
                 KeeperAlarm.schedule(context, next);
             }

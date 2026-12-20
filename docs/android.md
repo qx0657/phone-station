@@ -37,7 +37,19 @@ USB 调试还开着时，`adbd` 不会停，但这条 TLS 会话已经断了。�
 
 所以盯开关的是手机上的「手机工位」，无线调试保持是它里面的一项。进程不挂在 adb 会话上，`WRITE_SECURE_SETTINGS` 由 adb 授一次，之后自己写 `adb_wifi_enabled`。
 
-手机工位另外也是 Shizuku 的客户端。清单里有 `moe.shizuku.manager.permission.API_V23`，provider 是 `rikka.shizuku.ShizukuProvider`，authority 是 `dev.phonestation.shizuku`。服务在跑时，权限页可以向它申请授权。授权留在 Shizuku 里。构建从 Maven 取 API 13.1.5，放到 `build/third_party/shizuku/`，不入库。`station_shell_exec` 通过 Shizuku 13+ 的 UserService 执行命令，本地和远程 MCP 共用；`station_shell_status` 读取可用状态。亮屏和通知仍走应用自己的权限。文件读写也走应用自己的权限；已经在跑并授权的 Shizuku 13+ 只给目录列表多一条进程内路径，没有服务或授权时仍用原来的列表。不启动 Shizuku，也不申请权限。启动、权限和执行边界见 [mcp.md](mcp.md#shizuku-shell)。
+手机工位现已内置**本机特权服务**（Android 12+ / API 31+），同时保留 Shizuku 13+ 作为兼容回退。
+
+### 内置特权服务与自动保持
+
+在手机「连接设置 → 特权服务」（或「权限与检查 → 特权服务」）可打开 `BuiltInHelperActivity`（受 `FLAG_SECURE` 保护）：
+
+- **一次本机无线配对**：纯 Java 实现 Android 11+ 无线调试配对（Ed25519 SPAKE2 + TLS 1.3 + 公开 API `SSLSockets.exportKeyingMaterial`），仅连接回环 `127.0.0.1`。生成并持久保存的 RSA-2048 私钥经 Android Keystore AES-256-GCM 加密。
+- **自宿主 UID 2000 守护进程**：启动时经回环 TLS ADB（`STLS`）执行 `trap '' HUP; CLASSPATH=... /system/bin/setsid /system/bin/app_process ...` 拉起 `dev.phonestation:station_helper`（`BuiltInHelperMain`，单实例 PID 锁在 `0700` 的 `/data/local/tmp/phone-station-helper/`），直接托管原有 `HelperUserService`（共用剪贴板、shell、手电筒、终端、投屏与快速目录列表）。`trap '' HUP` 防止高负载开机阶段 `adbd` 关闭 PTY 时抢在 `setsid()` 前用 `SIGHUP` 结束子进程；启动后会立即关闭临时 TLS 连接，并最多等待 10 秒完成注册。
+- **鉴权与重连**：守护进程通过受 `android.permission.DUMP` 保护的 `HelperBinderProvider`（`dev.phonestation.helper`）把 `IBinder` 交给主应用；Provider 校验 `callingUid` 必须为 `2000` 或 `0`、常量时间比对进程私密 `reattachToken` 且总开关开启。主应用进程重启后，守护进程经 `ownerToken.linkToDeath` 自动重连；应用升级后，旧守护进程向 `system_server` `PackageManager` 核对新版 APK 路径并自动交接给新版本，无需重新配对。
+- **独立自动保持开关**：「自动保持特权服务」默认关闭，用户配对后按需手动开启。开启后在开机、连上 Wi-Fi、解锁、恢复总开关或守护进程异常退出时按退避表（`0、3 秒、15 秒、60 秒、300 秒`）自动拉起；前提为总开关开启、已配对、`WRITE_SECURE_SETTINGS` 已授予、USB 调试开启且连上已信任 Wi-Fi，且绝不写入 `adb_wifi_enabled=0`。总开关暂停时干净停止内置守护进程并保留配对与自动保持偏好，恢复后按原偏好自动拉起。
+- **内置优先、Shizuku 回退**：`PrivilegedHelper` 优先使用运行中的内置特权服务，不可用时自动回退到已授权的 Shizuku 13+。`station_shell_status` 保持原有字段兼容，并补充 `provider`（`"builtin" | "shizuku" | "none"`）、`paired` 与 `autoKeep`。
+
+Shizuku 客户端兼容保留在包内：清单保留 `moe.shizuku.manager.permission.API_V23` 与 `rikka.shizuku.ShizukuProvider`（authority `dev.phonestation.shizuku`），构建仍从 Maven 取 API 13.1.5 放到 `build/third_party/shizuku/`（不入库）。内置服务与 Shizuku 均不回退到应用 UID，也不自动启动 Shizuku。启动、权限和执行边界见 [mcp.md](mcp.md#shizuku-shell)。
 
 ## 它什么时候写
 
@@ -69,7 +81,7 @@ Wi-Fi 用 `ConnectivityManager.getAllNetworks()`，认 `TRANSPORT_WIFI`，不要
 
 「提醒弹出」默认开。开着时，会话提醒在屏幕上弹出；关掉就只进下拉栏。常驻的「手机工位」那条不走这个开关，仍是低重要程度。系统建好通知通道后不允许应用再改重要程度，所以弹出和不弹出是两条通道，见 [notify.md](notify.md)。
 
-「权限与检查」页优先列出待处理的权限与功能问题，每项说明影响和下一步，能处理的项可进入对应设置；已满足的权限默认折叠，点「已满足的权限」展开或收起。回到页面，或 Shizuku、连接状态变化时只读检查，结果变化才更新列表，展开状态在主题与字号变化时保留。写入系统设置需要在电脑上运行 `./scripts/android.sh --adb` 补权限，权限行本身不能申请。Shizuku 没安装写「未安装」；服务没在跑写「未启动」，点一下打开 Shizuku；服务在跑但还没允许写「未授权」，点一下弹出 Shizuku 的允许。Shizuku 用于 shell 工具和剪贴板后台读取，不可用时计入待处理数量，同一个原因只显示一次。已授权仍写「已授权」。重启后服务要在 Shizuku 里再启动，授权还在。自启动读不到，放在独立的「后台运行」分组，固定写「去设置」，不计入待处理数量。正常等待 Mac 会话也不计入检查问题，完整会话诊断仍保留在 MCP 状态里。文案在 `PermissionCopy`，和打开时机一起在电脑上跑。
+「权限与检查」页优先列出待处理的权限与功能问题，每项说明影响和下一步，能处理的项可进入对应设置；已满足的权限默认折叠，点「已满足的权限」展开或收起。回到页面，或内置特权服务、Shizuku、连接状态变化时只读检查，结果变化才更新列表，展开状态在主题与字号变化时保留。写入系统设置需要在电脑上运行 `./scripts/android.sh --adb` 补权限，权限行本身不能申请。「特权服务」优先反映内置特权服务状态（未配对／未启动／正在启动／运行中），点击进入本机无线配对与自动保持页；已运行并授权的 Shizuku 13+ 也可满足该项并显示为「使用 Shizuku」（页内保留 Shizuku 回退入口）。两者均不可用时计入待处理数量，同一个原因只显示一次。自启动读不到，放在独立的「后台运行」分组，固定写「去设置」，不计入待处理数量。正常等待 Mac 会话也不计入检查问题，完整会话诊断仍保留在 MCP 状态里。文案在 `PermissionCopy` 与 `BuiltInHelperPolicy`，和打开时机一起在电脑上跑。
 
 下拉栏一条常驻通知，渠道 id 是 `keep`，显示名是「手机工位」。重要性低，无声，无角标，不显示时间。点通知打开应用。点「清除」清不掉。
 
@@ -118,7 +130,7 @@ adb 或远程任一实际在线时，标题为正文色「电脑已连接」；�
 
 通知权限安装时已经 `pm grant`。这还不够让会话提醒在屏幕上弹出。这台 MagicOS 会把新建的「提醒」通道从高降到默认，要在该通道里勾上「横幅通知」才锁回去。通道没有声音时，勾选也不会抬上去。`android.sh` 会在重启应用后去勾；已经是高就不点。屏幕锁着或这一页没打开时，脚本说明要到权限页点「通知」再勾。权限页同时看通知权限和这条通道是不是还能弹出。应用里把「提醒弹出」关掉时，不把「不弹出」算成缺权限。细节在 [notify.md](notify.md)。
 
-荣耀的应用启动管理拦自启动。shell 里没能替用户打开这项，应用也读不到开没开。重启后要自己起来，需要在应用启动管理里允许自启动和后台活动。权限页点「自启动」先判断 `Build.BRAND` 或 `Build.MANUFACTURER` 是否为 HONOR（不区分大小写）。仅荣耀手机尝试 `com.hihonor.systemmanager` 的专用入口，优先打开 `startupmgr.ui.StartupNormalAppListActivity`，这是 PGT-AN20 Android 15 上普通应用可用的「应用启动管理」入口。其他品牌直接走 Android 默认应用详情页（`ACTION_APPLICATION_DETAILS_SETTINGS`，带本应用的 `package:` URI）；荣耀的专用入口全部不可用时也回退到此页。应用详情页不可用再尝试系统应用设置列表，仍失败则提示手动查找后台运行或自启动设置。系统设置自己使用的 `appcontrol.activity.StartupAppControlActivity` 要求 `com.hihonor.systemmanager.permission.START_MODULE_UI`，保护级别为 `signature|privileged|preinstalled`，普通应用声明也不能获得；旧代码没有捕获 `SecurityException`，点击后崩溃，看起来像重启应用。53 版改为普通入口优先，并同时处理页面不存在和权限拒绝；保留 AppControl 作为荣耀手机的兼容候选。55 版增加品牌判断和系统默认设置回退。在系统里强行停止之后，进程不会自己回来，需要再打开一次应用。卸载重装后启动管理会回到「自动管理」，此时应用不在前台，电脑上的 MCP 就会断开；要重新改成手动并打开自启动、关联启动和后台活动。系统语言为英文时，这里显示的名字是 Phone Station。开机这条路径没有在这台上重启验证过。
+荣耀的应用启动管理拦自启动。shell 里没能替用户打开这项，应用也读不到开没开。重启后要自己起来，需要在应用启动管理里允许自启动、关联启动和后台活动。权限页点「自启动」先判断 `Build.BRAND` 或 `Build.MANUFACTURER` 是否为 HONOR（不区分大小写）。仅荣耀手机尝试 `com.hihonor.systemmanager` 的专用入口，优先打开 `startupmgr.ui.StartupNormalAppListActivity`，这是 PGT-AN20 Android 15 上普通应用可用的「应用启动管理」入口。其他品牌直接走 Android 默认应用详情页（`ACTION_APPLICATION_DETAILS_SETTINGS`，带本应用的 `package:` URI）；荣耀的专用入口全部不可用时也回退到此页。应用详情页不可用再尝试系统应用设置列表，仍失败则提示手动查找后台运行或自启动设置。系统设置自己使用的 `appcontrol.activity.StartupAppControlActivity` 要求 `com.hihonor.systemmanager.permission.START_MODULE_UI`，保护级别为 `signature|privileged|preinstalled`，普通应用声明也不能获得；旧代码没有捕获 `SecurityException`，点击后崩溃，看起来像重启应用。53 版改为普通入口优先，并同时处理页面不存在和权限拒绝；保留 AppControl 作为荣耀手机的兼容候选。55 版增加品牌判断和系统默认设置回退。在系统里强行停止之后，进程不会自己回来，需要再打开一次应用。卸载重装后启动管理会回到「自动管理」，此时应用不在前台，电脑上的 MCP 就会断开；要重新改成手动并打开自启动、关联启动和后台活动。系统语言为英文时，这里显示的名字是 Phone Station。PGT-AN20 在开启手动启动管理、电池白名单、USB 调试、已信任 Wi-Fi 及内置特权服务自动保持后，已通过真机重启自启验收，见 [2026-12-20 验证记录](history/validation.md#2026-12-20-android-87-内置特权服务与重启自启)。
 
 ## 构建
 
@@ -134,4 +146,4 @@ adb 或远程任一实际在线时，标题为正文色「电脑已连接」；�
 
 ## 历史验证
 
-权限、网络与界面的历次实机验证见 [历史验证记录](history/android.md)；其他机型和手机重启恢复仍需分别验证。
+权限、网络、内置特权服务与界面的历次实机验证见 [历史验证记录](history/android.md) 与 [validation 历史验证记录](history/validation.md#2026-12-20-android-87-内置特权服务与重启自启)；其他机型仍需分别验证。

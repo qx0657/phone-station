@@ -21,7 +21,8 @@ final class PermissionCopy {
         BATTERY,
         ALARM,
         STARTUP,
-        SHIZUKU
+        SHIZUKU,
+        HELPER
     }
 
     enum ShizukuState {
@@ -89,6 +90,7 @@ final class PermissionCopy {
             case "电池优化": return "后台连接和同步可能被系统中断。";
             case "精确闹钟": return "无线调试的后台自动保持可能延迟。";
             case "Shizuku": return "共享剪贴板和远程 shell 不可用。";
+            case "特权服务": return "共享剪贴板、远程 shell、终端和增强投屏不可用。";
             default: return "";
         }
     }
@@ -135,6 +137,62 @@ final class PermissionCopy {
                         Tone.NEUTRAL,
                         Action.STARTUP)
         });
+    }
+
+    static Board present(
+            boolean canWrite,
+            boolean notifications,
+            boolean banner,
+            boolean storage,
+            boolean battery,
+            boolean alarm,
+            boolean wantPopup,
+            ShizukuState shizuku,
+            BuiltInHelperPolicy.Snapshot builtIn) {
+        return new Board(new Row[] {
+                canWrite
+                        ? allowed("写入系统设置")
+                        : missing("写入系统设置", "未允许", "在电脑上运行一次安装。", Action.NONE),
+                notifyRow(notifications, banner, wantPopup),
+                storage
+                        ? allowed("所有文件访问")
+                        : missing("所有文件访问", "未允许", "点这一行，允许所有文件访问。", Action.STORAGE),
+                battery
+                        ? granted("电池优化", "不受限")
+                        : missing("电池优化", "受限", "点这一行，设为不受限制。", Action.BATTERY),
+                alarm
+                        ? allowed("精确闹钟")
+                        : missing("精确闹钟", "未允许", "点这一行，允许闹钟和提醒。", Action.ALARM),
+                helperRow(shizuku, builtIn),
+                new Row(
+                        "自启动",
+                        "去设置",
+                        "到应用启动管理里允许自启动和后台活动。强行停止之后要再打开一次。",
+                        Tone.NEUTRAL,
+                        Action.STARTUP)
+        });
+    }
+
+    private static Row helperRow(ShizukuState shizuku, BuiltInHelperPolicy.Snapshot builtIn) {
+        if (builtIn != null && builtIn.builtInAlive()) {
+            return new Row("特权服务", "内置运行中", "", Tone.HELD, Action.HELPER);
+        }
+        if (shizuku == ShizukuState.GRANTED) {
+            return new Row("特权服务", "Shizuku 已授权", "", Tone.HELD, Action.HELPER);
+        }
+        if (builtIn != null && builtIn.state == BuiltInHelperPolicy.State.STARTING) {
+            return missing("特权服务", "正在启动", "正在经本机无线调试启动内置特权服务。", Action.HELPER);
+        }
+        if (builtIn != null && builtIn.paired) {
+            String hint = builtIn.lastError.isEmpty()
+                    ? "点这一行，启动内置特权服务或开启自动保持。"
+                    : builtIn.lastError;
+            return missing("特权服务", "未启动", hint, Action.HELPER);
+        }
+        if (shizuku == ShizukuState.DENIED) {
+            return missing("特权服务", "未授权", "点这一行，完成本机无线调试配对，或在 Shizuku 里允许。", Action.HELPER);
+        }
+        return missing("特权服务", "未配对", "点这一行，完成本机无线调试配对即可启用，无需安装 Shizuku。", Action.HELPER);
     }
 
     private static Row shizukuRow(ShizukuState state) {

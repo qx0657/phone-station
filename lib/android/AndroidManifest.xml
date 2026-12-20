@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.phonestation"
-    android:versionCode="85"
-    android:versionName="85">
+    android:versionCode="88"
+    android:versionName="88">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -72,6 +72,11 @@
         <activity android:name=".FeaturesActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".SettingsActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".ConnectionActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
+        <activity
+            android:name=".BuiltInHelperActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".PairingActivity" android:exported="false" android:theme="@style/Theme.PhoneStation" />
         <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/Theme.PhoneStation">
             <intent-filter>
@@ -215,6 +220,12 @@
         <provider
             android:name=".MicrophoneProvider"
             android:authorities="dev.phonestation.microphone"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <provider
+            android:name=".HelperBinderProvider"
+            android:authorities="dev.phonestation.helper"
             android:exported="true"
             android:permission="android.permission.DUMP" />
 

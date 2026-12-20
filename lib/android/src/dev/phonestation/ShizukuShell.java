@@ -18,17 +18,17 @@ final class ShizukuShell {
     private ShizukuShell() {}
 
     static Json status(Context context) {
-        PermissionCopy.ShizukuState state = ShizukuLink.read(context);
-        String reason;
-        switch (state) {
-            case ABSENT: reason = "先在手机上安装 Shizuku"; break;
-            case STOPPED: reason = "在手机上启动 Shizuku；重启手机后需要重新启动"; break;
-            case DENIED: reason = "在手机工位的权限页允许使用 Shizuku"; break;
-            default: reason = ""; break;
+        BuiltInHelperPolicy.Snapshot builtIn = BuiltInHelperManager.snapshot(context);
+        if (builtIn.builtInAlive()) {
+            return BuiltInHelperPolicy.shellStatus(
+                    builtIn, PermissionCopy.ShizukuState.ABSENT, -1, -1, "",
+                    HelperBinderProvider.version());
         }
+        PermissionCopy.ShizukuState shizukuState = ShizukuLink.readShizukuOnly(context);
+        String reason = "";
         int uid = -1;
         int version = -1;
-        if (state == PermissionCopy.ShizukuState.GRANTED) {
+        if (shizukuState == PermissionCopy.ShizukuState.GRANTED) {
             try {
                 uid = Shizuku.getUid();
                 version = Shizuku.getVersion();
@@ -38,15 +38,14 @@ final class ShizukuShell {
                     reason = "Shizuku 没有 shell/root 身份";
                 }
             } catch (RuntimeException stopped) {
+                shizukuState = PermissionCopy.ShizukuState.STOPPED;
                 reason = "Shizuku 服务已停止，请在手机上重新启动";
             }
+        } else if (shizukuState == PermissionCopy.ShizukuState.DENIED) {
+            reason = "在手机工位完成内置特权服务配对，或在权限页允许 Shizuku";
         }
-        return Json.obj().put("available", reason.isEmpty())
-                .put("state", state.name().toLowerCase(java.util.Locale.ROOT))
-                .put("uid", uid < 0 ? Json.nul() : Json.num(uid))
-                .put("identity", uid == 2000 ? "shell" : uid == 0 ? "root" : "unavailable")
-                .put("serverVersion", version < 0 ? Json.nul() : Json.num(version))
-                .put("reason", reason);
+        return BuiltInHelperPolicy.shellStatus(
+                builtIn, shizukuState, uid, version, reason, HelperBinderProvider.version());
     }
 
     static Json execute(Context context, ShellRequest request) {

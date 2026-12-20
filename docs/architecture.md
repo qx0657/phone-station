@@ -12,7 +12,7 @@ flowchart LR
   Phone <-->|WSS 控制长连接与手机角色令牌| Relay
   Gateway <-->|WSS 变化订阅| Relay
   Phone --> Files[普通文件与应用能力]
-  Phone --> Shizuku[已授权 Shizuku UserService]
+  Phone --> Shizuku[内置特权服务 / 已授权 Shizuku]
   App --> ADB[本机 adb / scrcpy]
   Phone -->|WSS 视频与音频| Relay
   Relay -->|独立屏幕连接| Gateway
@@ -33,13 +33,13 @@ flowchart LR
 | 功能 | 本地通道 | 远程通道 | 额外条件 |
 |---|---|---|---|
 | 文件、设备状态、应用通知 | Android MCP 经 adb 转发 | 同一 MCP 经中继 | 对应手机权限；手机通知白名单由用户选择 |
-| shell 与 APK 更新 | adb 或 MCP | MCP 后台任务与安装助手 | Shizuku 已运行且已授权；首次安装仍需要现有安装途径。任意 APK 从文件页安装：工具栏「安装 APK」、把本地 `.apk` 拖进手机存储，或对手机上的 `.apk` 选「安装到手机」。控制中心拖文件仍是普通传送。设置里更新手机工位自己的按钮保持原样。`app_install` 安装已经在手机上的包 |
-| Mac 截屏、保持亮屏、手电筒 | 本地脚本 | MCP 控件 | 截屏/手电筒需要 Shizuku；亮屏需要写设置权限 |
-| 交互式 shell | adb 终端 | MCP PTY 会话 | 手机 61+，Shizuku 已运行且授权；Mac 22+ 提供菜单入口 |
-| 投屏、录屏 | adb / scrcpy | 独立 WSS 与原生 Mac 播放/MP4 保存 | Android 63、Mac 25、中继 3；已授权 Shizuku，见 [远程屏幕](history/remote-screen.md) |
+| shell 与 APK 更新 | adb 或 MCP | MCP 后台任务与安装助手 | 内置特权服务或已授权的 Shizuku 13+ 运行中；首次安装仍需要现有安装途径。任意 APK 从文件页安装：工具栏「安装 APK」、把本地 `.apk` 拖进手机存储，或对手机上的 `.apk` 选「安装到手机」。控制中心拖文件仍是普通传送。设置里更新手机工位自己的按钮保持原样。`app_install` 安装已经在手机上的包 |
+| Mac 截屏、保持亮屏、手电筒 | 本地脚本 | MCP 控件 | 截屏/手电筒需要内置特权服务或 Shizuku；亮屏需要写设置权限 |
+| 交互式 shell | adb 终端 | MCP PTY 会话 | 手机 61+，内置特权服务或 Shizuku 已就绪；Mac 22+ 提供菜单入口 |
+| 投屏、录屏 | adb / scrcpy | 独立 WSS 与原生 Mac 播放/MP4 保存 | Android 63、Mac 25、中继 3；操控需内置特权服务或已授权 Shizuku，见 [远程屏幕](history/remote-screen.md) |
 | 灯光跟随声音 | adb | 不提供 | 本机 adb 在线；声音采集另需 macOS 授权 |
 | 手机麦克风 | 本机无线 adb | 不提供 | Mac 专用音频组件、手机授权，见 [手机麦克风](microphone.md) |
-| 自动剪贴板 | MCP | 同一 MCP | 手机后台读取需要 Shizuku；Mac App 持续运行 |
+| 自动剪贴板 | MCP | 同一 MCP | 手机后台读取需要内置特权服务或 Shizuku；Mac App 持续运行 |
 | 回收站 | 同一文件 MCP | 同一 MCP | 不需要 Shizuku。标准模式和增强模式都能用共享存储。`trash_list` 只读；`trash_put`、`trash_restore`、`trash_purge` 会改文件。移入和恢复、彻底删除返回回收项编号。彻底删除要 `confirm: true`。目录是内部存储根下的 `.phonestation-trash`，计入存储，保留 30 天。`files_manage` 的 delete 仍是永久删除。没有在 PGT-AN20 上验证 |
 | 活动记录 | 同一 MCP | 同一 MCP | `activity_list` 只读已有回执，带来源字段。来源写在回执旁的 JSON，不改回执行。剪贴板正文和通知正文不入库。Mac 侧栏「活动记录」和手机活动页读同一份。没有在 PGT-AN20 上验证 |
 | 摄像头 | MCP 查询与拍照请求；本地 adb + scrcpy + OBS 会议输出 | 同一 MCP | `camera_sources` 返回预设镜头说明。`camera_snapshot` 只生成请求回执，目标为 `Pictures/手机工位`，`saved` 为 false。Mac 外设页一键启动或停止 scrcpy 与 OBS 虚拟摄像头；标准模式取景待实现。[摄像头输出方案](redesign.md#117-摄像头系统虚拟摄像头) |

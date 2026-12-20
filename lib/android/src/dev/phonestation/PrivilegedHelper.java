@@ -12,16 +12,17 @@ import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
 
-/** 剪贴板、手电、shell、终端和投屏共用一个非 daemon 进程。没有持有者时解除绑定，进程退出。 */
+/** 剪贴板、手电、shell、终端和投屏共用一个特权进程。优先使用内置特权助手，未启动时回退已授权的 Shizuku。 */
 final class PrivilegedHelper {
     static final long SHELL_IDLE_MS = 30_000L;
-    /** 72 增加目录 LIST。版本和已在跑的助手不同时，Shizuku 会换掉那个进程。 */
-    static final int SERVICE_VERSION = 72;
+    /** 88 忽略 SIGHUP 防开机拉起竞态并放宽冷启动等待；版本和已在跑的助手不同时替换旧进程。 */
+    static final int SERVICE_VERSION = 88;
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final HelperPins pins = new HelperPins();
     private static Connection connection;
     private static Shizuku.UserServiceArgs args;
+    private static boolean usingBuiltIn;
     private static int shellGeneration;
     private static boolean binding;
 
@@ -37,6 +38,20 @@ final class PrivilegedHelper {
             }
             waitForBind();
             forgetIfDead();
+            IBinder builtIn = HelperBinderProvider.binder();
+            if (builtIn != null) {
+                if (!usingBuiltIn && connection != null) {
+                    unbindQuiet();
+                }
+                usingBuiltIn = true;
+                start = pins.acquire(reason);
+                if (start != null) {
+                    pins.acquired();
+                    UsageCounters.shared.helperStart(start);
+                }
+                return builtIn;
+            }
+            usingBuiltIn = false;
             start = pins.acquire(reason);
             if (alive()) {
                 if (start != null) {
@@ -61,7 +76,7 @@ final class PrivilegedHelper {
             Thread.currentThread().interrupt();
             failure = new FileFailure("特权助手连接被中断");
         } catch (RuntimeException stopped) {
-            failure = new FileFailure("特权助手没有连上，请检查手机上的 Shizuku");
+            failure = new FileFailure("特权助手没有连上，请检查手机上的特权服务或 Shizuku");
         }
         synchronized (LOCK) {
             binding = false;
@@ -69,7 +84,7 @@ final class PrivilegedHelper {
                 if (!ok || !pins.holds(reason) || connection != pending) {
                     unbindQuiet();
                     pins.abort(reason);
-                    throw failure != null ? failure : new FileFailure("特权助手没有连上，请检查手机上的 Shizuku");
+                    throw failure != null ? failure : new FileFailure("特权助手没有连上，请检查手机上的特权服务或 Shizuku");
                 }
                 if (start != null) {
                     pins.acquired();
@@ -123,6 +138,10 @@ final class PrivilegedHelper {
 
     static IBinder binder() {
         synchronized (LOCK) {
+            IBinder builtIn = HelperBinderProvider.binder();
+            if (builtIn != null) {
+                return builtIn;
+            }
             forgetIfDead();
             return alive() ? connection.binder : null;
         }
@@ -131,6 +150,20 @@ final class PrivilegedHelper {
     static boolean holds(String reason) {
         synchronized (LOCK) {
             return pins.holds(reason);
+        }
+    }
+
+    static void onBuiltInDied() {
+        synchronized (LOCK) {
+            if (!usingBuiltIn) {
+                return;
+            }
+            usingBuiltIn = false;
+            cancelShellIdle();
+            String stop = pins.stop();
+            if (stop != null) {
+                UsageCounters.shared.helperStop(stop);
+            }
         }
     }
 
@@ -159,6 +192,18 @@ final class PrivilegedHelper {
     }
 
     private static void forgetIfDead() {
+        if (usingBuiltIn) {
+            if (HelperBinderProvider.alive()) {
+                return;
+            }
+            usingBuiltIn = false;
+            cancelShellIdle();
+            String stop = pins.stop();
+            if (stop != null) {
+                UsageCounters.shared.helperStop(stop);
+            }
+            return;
+        }
         if (binding || connection == null || alive()) {
             return;
         }
@@ -172,6 +217,11 @@ final class PrivilegedHelper {
     }
 
     private static void drop(String stopName) {
+        if (usingBuiltIn) {
+            // Built-in daemon stays resident across idle periods so it survives mobile data / Wi-Fi changes;
+            // explicit stop or master pause shuts it down via BuiltInHelperManager.stop().
+            return;
+        }
         unbindQuiet();
         if (stopName != null) {
             UsageCounters.shared.helperStop(stopName);

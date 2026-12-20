@@ -2,6 +2,13 @@
 
 一份源码提交不代表三端都已运行它。每次发布记录源码提交、组件版本、产物 SHA-256、检查结果、安装结果及服务恢复结果。真实部署回执保存在私有运维记录中，不提交凭据或个人配置。
 
+## 2026-12-20 Android 87 与 Android 88 内置特权服务实装
+
+在 `main` 工作区（未提交、未推送）新增 Android 内置特权服务（Android 12+ 回环无线调试配对 + `STLS` 自宿主 UID 2000 守护进程 + 独立「自动保持特权服务」开关，保留 Shizuku 13+ 回退），并修复 `FileMcpService.closeLink()` 主线程关套接字崩溃及 `StationNotifications.enter()` 前台状态重申。Mac 应用与中继 6 未改。
+
+- **Android 87（已于同日安装并完成重启自启验收）**：荣耀 `PGT-AN20`（Android 15）通过本地无线 adb 增量安装 Android 87，手机 `base.apk` 与当时 `build/phone-app.apk` 的 SHA-256 均为 `2c22bf3232e3a226fc5ff1d7e973bdd5b6c174be155cf48cec5e1ee8af6d69c5`。安装前 `./scripts/check.sh --changed` 通过（28.0 秒）。在 Shizuku 完全停止状态下完成一次 6 位本机配对、86→87 自动交接及完整重启自启验收（重启后 `KeeperService` / `FileMcpService` 均为 `isForeground=true`，`dev.phonestation:station_helper` 以 `uid=2000(shell)`、`PPID=1` 自动恢复，`./scripts/shell.sh --status`、`shell.sh --json` 与 `install-apk.sh --check` 均通过）。
+- **Android 88（已增量安装至手机并完成暂停／恢复与重启首次直启验收）**：针对 87 版开机高负载下前两次拉起超时的问题，88 版在启动命令前加入 `trap '' HUP;` 防 PTY 关闭 `SIGHUP` 竞态、启动后立即关闭临时 TLS 连接，并将冷启动注册等待由 5 秒放宽至 10 秒。安装前 `./scripts/check.sh --changed` 通过（27.9 秒，含 `LocalAdbProtocolTest` 与 `BuiltInHelperPolicyTest`）。经已有无线 adb `192.168.0.100:42333` 执行 `./scripts/android.sh --adb` 增量安装成功，保留应用数据（`firstInstallTime=2026-12-12 15:26:39`，`lastUpdateTime=2026-12-20 10:31:25`）。手机 `base.apk` 与本机 `build/phone-app.apk` 字节一致：大小 `5,945,171` 字节，SHA-256 `abb0a0b101860cc9e84d70b21fbfbb62547fff5a177b7686c0876d5fbb656171`。`WRITE_SECURE_SETTINGS`、`CHANGE_WIFI_MULTICAST_STATE` 与 `MANAGE_EXTERNAL_STORAGE` 均保持已授权。安装后 `dev.phonestation` 切至进程 `22528`，`KeeperService` 与 `FileMcpService` 均为 `isForeground=true`；内置守护进程在无 Shizuku 状态下自动完成 87→88 交接（PID `16591` → `22688`，`PPID=1`、`uid=2000(shell)`、`v=88`）。随后真机复测总开关暂停／恢复联动（主进程 `22528` 无崩溃，守护进程先停后一次拉起为新 PID `23717`，TLS 仅 42 ms，两项前台服务与本地/远程链路均恢复）以及完整重启自启（`load average: 22.54` 下 `dev.phonestation` PID `15186` 自启，`10:36:58.922` 首次 TLS 连接 24 ms 断开，`10:36:59.562` 守护进程 PID `15292` 完成注册，**1 次直启、0.64 秒、零重试**，本地 184 ms 与已验证远程 206 ms 均在线，`./scripts/shell.sh --status`、`shell.sh --json` 与 `install-apk.sh --check` 均通过，Shizuku 进程数为 0）。尚未真机验收：先无 Wi-Fi 开机后再接入可信 Wi-Fi 的恢复。详见 [验证记录](history/validation.md#2026-12-20-android-87-内置特权服务与重启自启)。
+
 ## 2026-12-14 重构批次没有发布
 
 这一批只停在测试构建。没有正式签名，没有设备资料，三端安装包和逐批开关走查记为待验。没有发布，没有切流，没有替换正在使用的 Mac 应用。

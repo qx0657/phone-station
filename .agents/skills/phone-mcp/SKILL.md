@@ -37,7 +37,7 @@ JSON
 
 有编号的操作在提交前预存编号，服务分配的编号收到即保留。断线、超时或回执不明时，用原编号查询 `task_status`、`station_operation_status` 或对应脚本，必要时只读核实实际状态。`missing`、`result_unknown` 不能证明未执行。没有回执的变更也不自动重试。
 
-- [Shell](../../../docs/mcp.md#shizuku-shell) 只用已运行且授权的 Shizuku 13+，不代启动、申请权限或回退到应用 UID。可用 `./scripts/shell.sh '<手机命令>'`，查询用 `--job-status <编号>`。直接发后台任务时预存 32 位小写十六进制 jobId。v2 若直接返回退出码和输出就按该结果验收。核对执行身份、退出码、超时、输出完整性及预期效果。
+- [Shell](../../../docs/mcp.md#shizuku-shell) 优先使用运行中的内置特权服务，其次使用已运行且授权的 Shizuku 13+，不代启动 Shizuku、代授权限或回退到应用 UID。可用 `./scripts/shell.sh '<手机命令>'`，查询用 `--job-status <编号>`。直接发后台任务时预存 32 位小写十六进制 jobId。v2 若直接返回退出码和输出就按该结果验收。核对执行身份、退出码、超时、输出完整性及预期效果。
 - 仅需要[交互终端](../../../docs/remote-ops.md#远程交互终端)时用 `scripts/terminal.sh`。预存 sessionId，创建一次，每次输入前记录连续序号。应答丢失只读原会话的 nextInputSequence，不重发输入或重建失效会话。按关闭要求或授权验证范围清理。
 - [APK 安装](../../../docs/remote-ops.md)保留应用数据，签名冲突不自动卸载。手机已有 APK 用 `app_install`。更新本仓应用时已有 adb 连接走 `scripts/android.sh --adb`，无本地连接用 `scripts/android.sh --remote`，首次安装需本地途径。其他电脑 APK 远程安装用 `scripts/install-apk.sh`，支持单包或完整 base + split。远程脚本缺网关或钥匙串助手时用 `scripts/build-mac-app.sh` 构建，远程操作不主动 connect。
 - 远程上传或提交后不改走 adb 重装。用 `scripts/install-apk.sh --status <编号>` 跟进。`verified` 仅证明 APK 一致，`completed: true` 才表示流程完成。自更新分别核对后台、按要求打开的主页和远程恢复。手动打开不能证明自动恢复成功。
@@ -46,7 +46,7 @@ JSON
 
 只执行明确要求的动作。用状态工具核实可用性和实际结果，断线后不自动重放。完整 adb 和灯光跟随声音限本机，[远程投录屏](../../../docs/history/remote-screen.md)走独立 WSS。
 
-- [远程控件](../../../docs/remote-controls.md)中亮屏需要写系统设置权限，截屏和开灯需 Shizuku。用控件管理手电筒，远程 shell 无法持灯。安全画面可能黑屏，不绕过 FLAG_SECURE。
+- [远程控件](../../../docs/remote-controls.md)中亮屏需要写系统设置权限，截屏和开灯需内置特权服务或 Shizuku。用控件管理手电筒，远程 shell 无法持灯。安全画面可能黑屏，不绕过 FLAG_SECURE。
 - 远程截屏前保存 UUID requestId，后台 jobId 去掉连字符。按原任务的路径、版本和大小读取 PNG，核对大小、SHA-256 和可解码性，保存到 Mac 后仅释放本次临时文件。应答丢失查原任务或 `station_screen_capture_status`，恢复原图，不重拍。
 - `camera_sources` 只读。拍照 `camera_snapshot` 需要手机端确认，核对回执和 `Pictures/手机工位` 中目标文件。
 - [响铃找手机](../../../docs/notify.md#响铃找手机)用 `device_control` 的 `find_phone` 和 `on`，核实 findPhone 的 available、ringing 和 until。超时只查状态，不改勿扰或改发会话提醒。

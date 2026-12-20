@@ -1,8 +1,8 @@
 # 远程 shell 与安装升级
 
-Android 64 起需在手机开启「Shell 与安装」，APK 上传和核验还需「文件读取」「文件修改」。Android 65 的入口在「权限与检查 → 远程权限」；64 的入口在「MCP 服务 → 远程通道」。这些权限默认关闭，由手机单独授权；与 Shizuku 的系统授权同时满足才可使用。详见 [远程安全与授权](security.md)。
+Android 64 起需在手机开启「Shell 与安装」，APK 上传和核验还需「文件读取」「文件修改」。Android 65 的入口在「权限与检查 → 远程权限」；64 的入口在「MCP 服务 → 远程通道」。这些权限默认关闭，由手机单独授权；与手机端特权服务（内置特权服务或已授权的 Shizuku 13+）同时满足才可使用。详见 [远程安全与授权](security.md)。
 
-已配置的远程中继负责传输，手机上的 Shizuku 13+ 提供 shell 权限。以下入口经本机网关共享队列固定调用中继，不运行 `adb connect`、`adb shell` 或本地 adb 转发，也不需要菜单栏 App 保持打开。复用已有 HTTPS 地址、SPKI 指纹及钥匙串凭据，不打印令牌。手机工位需要已有 MCP 文件工具和 `station_shell_*`（37 版起）。
+已配置的远程中继负责传输，手机上的内置特权服务（Android 12+ 本机回环无线调试自宿主守护进程，优先）或 Shizuku 13+ 提供 shell 权限。以下入口经本机网关共享队列固定调用中继，不运行 `adb connect`、`adb shell` 或本地 adb 转发，也不需要菜单栏 App 保持打开。复用已有 HTTPS 地址、SPKI 指纹及钥匙串凭据，不打印令牌。手机工位需要已有 MCP 文件工具和 `station_shell_*`（37 版起）。
 
 ## 使用
 
@@ -106,7 +106,7 @@ go -C lib/remote-gateway test -race ./...
 zsh -n scripts/android.sh scripts/install-apk.sh scripts/shell.sh scripts/build-mac-app.sh
 ```
 
-非 root 手机重启后仍需重新启动 Shizuku；这不是远程中继能代替的权限。此流程继续只在荣耀 PGT-AN20（Android 15）上开放已验证的设备操作。
+非 root 手机若启用内置「自动保持特权服务」（见 [内置特权服务与自动保持](android.md#内置特权服务与自动保持)）并满足已信任 Wi-Fi、USB 调试与启动管理条件，重启后可自动恢复 UID 2000 守护进程；仅使用 Shizuku 时重启后仍需重新启动 Shizuku。此流程继续只在荣耀 PGT-AN20（Android 15）上开放已验证的设备操作。
 
 ## 历史验证
 

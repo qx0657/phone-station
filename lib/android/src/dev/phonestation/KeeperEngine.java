@@ -108,6 +108,23 @@ final class KeeperEngine {
         return -1L;
     }
 
+    /** 为内置特权服务临时拉起无线调试；不改动自动保持无线调试的开关，也不写回 0。 */
+    static synchronized boolean enableWirelessForHelper(Context context) {
+        Context app = context.getApplicationContext();
+        if (!StationFeatures.master(app) || !canWrite(app) || !adbEnabled(app) || wifiHandle(app) == -1L) {
+            return false;
+        }
+        if (wifiAdbEnabled(app)) {
+            return true;
+        }
+        try {
+            return UsageCounters.noteWrite(Settings.Global.putInt(app.getContentResolver(), WIFI_ADB, 1));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "helper wireless write failed", error);
+            return false;
+        }
+    }
+
     /** 写回当前值，确认这个应用的 uid 能改这个设置。已经是 1 时不会把开关关掉。 */
     static boolean probeWrite(Context context) {
         int current = Settings.Global.getInt(context.getContentResolver(), WIFI_ADB, 0);

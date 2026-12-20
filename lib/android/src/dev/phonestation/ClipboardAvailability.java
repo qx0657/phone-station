@@ -23,9 +23,16 @@ final class ClipboardAvailability {
         if (shared) {
             if (!shell.get("available").boolValue()) {
                 String state = shell.get("state").string();
-                title = "stopped".equals(state) ? "Shizuku 未启动"
-                        : "denied".equals(state) ? "Shizuku 未授权"
-                        : "absent".equals(state) ? "Shizuku 未安装" : "Shizuku 不可用";
+                String provider = shell.get("provider") == null ? "" : shell.get("provider").string();
+                if ("builtin".equals(provider)) {
+                    title = "特权服务未启动";
+                } else if ("none".equals(provider)) {
+                    title = "absent".equals(state) ? "特权服务未配对" : "特权服务未启动";
+                } else {
+                    title = "stopped".equals(state) ? "Shizuku 未启动"
+                            : "denied".equals(state) ? "Shizuku 未授权"
+                            : "absent".equals(state) ? "Shizuku 未安装" : "Shizuku 不可用";
+                }
                 reason = shell.get("reason").string();
                 action = "permissions";
             } else if (!mcp) {

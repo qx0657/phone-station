@@ -7,11 +7,13 @@ import android.content.Intent;
 public final class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (!KeeperStore.isEnabled(context)) {
+        if (!StationFeatures.master(context) || !KeeperService.needed(context)) {
             KeeperAlarm.cancel(context);
             return;
         }
-        long next = KeeperEngine.tick(context);
+        long wirelessNext = KeeperStore.isEnabled(context) ? KeeperEngine.tick(context) : -1L;
+        long helperNext = BuiltInHelperManager.tick(context);
+        long next = KeeperService.combineDelay(wirelessNext, helperNext);
         if (next >= 0L) {
             KeeperAlarm.schedule(context, next);
         }

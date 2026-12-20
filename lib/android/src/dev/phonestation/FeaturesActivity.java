@@ -46,7 +46,7 @@ public final class FeaturesActivity extends StationActivity {
             for (String key : FeaturePolicy.groupKeys(category)) { add(card, key); }
             if ("files".equals(category)) { ui.paragraph(card, "文件修改包含永久删除，删除的文件不进回收站。"); }
             if ("commands".equals(category)) {
-                ui.paragraph(card, "使用已启动并授权的 Shizuku 执行命令和安装应用。远程安装还需允许文件读取和修改。");
+                ui.paragraph(card, "使用内置特权服务或已授权的 Shizuku 执行命令和安装应用。远程安装还需允许文件读取和修改。");
             }
         }
         if (!focused) {

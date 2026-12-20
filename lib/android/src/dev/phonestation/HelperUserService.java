@@ -29,6 +29,12 @@ public final class HelperUserService extends Binder {
         screen = new ScreenUserService(context, false);
     }
 
+    /** Stops transient PTY/screen child processes when the host process restarts; never kills detached install jobs. */
+    void releaseTransient() {
+        terminal.releaseChild();
+        screen.releaseChild();
+    }
+
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         if (code == DESTROY) {

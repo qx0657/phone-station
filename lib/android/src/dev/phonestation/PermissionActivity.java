@@ -134,7 +134,8 @@ public final class PermissionActivity extends StationActivity {
         key.append(remoteSummary);
         for (PermissionCopy.Row row : board.rows) {
             key.append(row.title).append(row.value).append(row.tone);
-            if ("Shizuku".equals(row.title) && row.tone == PermissionCopy.Tone.WAITING) {
+            if (("Shizuku".equals(row.title) || "特权服务".equals(row.title))
+                    && row.tone == PermissionCopy.Tone.WAITING) {
                 shizukuPending = true;
             }
         }
@@ -193,7 +194,7 @@ public final class PermissionActivity extends StationActivity {
 
     private void openIssue(Json issue) {
         String id = issue.get("id").string();
-        if ("shizuku".equals(id)) { openShizuku(); return; }
+        if ("shizuku".equals(id)) { startActivity(new Intent(this, BuiltInHelperActivity.class)); return; }
         if ("notification-apps".equals(id)) { startActivity(new Intent(this, NotificationAppsActivity.class)); return; }
         if ("notification-access".equals(id) || "notification-listener".equals(id)) {
             start(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); return;
@@ -309,6 +310,9 @@ public final class PermissionActivity extends StationActivity {
                 return;
             case SHIZUKU:
                 openShizuku();
+                return;
+            case HELPER:
+                startActivity(new Intent(this, BuiltInHelperActivity.class));
                 return;
             case NONE:
             default:

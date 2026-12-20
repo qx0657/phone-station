@@ -19,6 +19,7 @@ public final class ConnectionActivity extends StationActivity {
     private StationChrome.Control keep;
     private StationChrome.Control wireless;
     private StationChrome.Notice notice;
+    private StationChrome.Link helperLink;
     private StationChrome.Link remoteLink;
     private TextView usbSetting;
     private StationChrome.Link checksLink;
@@ -103,6 +104,10 @@ public final class ConnectionActivity extends StationActivity {
         ui.paragraph(link, "掉线后自动尝试恢复；手动关闭无线调试会同时关闭自动保持。");
         ui.hairline(link, 16);
         usbSetting = ui.valueRow(link, "USB 调试");
+        ui.hairline(link, 16);
+        helperLink = ui.statusLinkRow(link, R.drawable.ic_status_permission, "内置特权服务",
+                "免 Shizuku 自动拉起与守护",
+                view -> startActivity(new Intent(this, BuiltInHelperActivity.class)));
         notice = ui.notice(link);
         notice.view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
@@ -175,8 +180,10 @@ public final class ConnectionActivity extends StationActivity {
     @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 
     private void stopKeeping() {
-        stopService(new Intent(this, KeeperService.class));
-        KeeperAlarm.cancel(this);
+        if (!KeeperService.needed(this)) {
+            stopService(new Intent(this, KeeperService.class));
+            KeeperAlarm.cancel(this);
+        }
         StationNotifications.connectionChanged();
     }
     private void changeWireless(boolean enabled) {
@@ -225,6 +232,7 @@ public final class ConnectionActivity extends StationActivity {
         keep.setEnabled(StationFeatures.master(this) && !wirelessBusy);
         paintNotice(copy);
         paintCheck(usbSetting, "开".equals(copy.usb) ? "已开启" : "已关闭", "开".equals(copy.usb));
+        paintHelper();
         paintRemote();
         if (checksExpanded) { paintChecks(copy); }
         if (usageExpanded) { paintUsage(); }
@@ -320,6 +328,14 @@ public final class ConnectionActivity extends StationActivity {
         int tone = manualMessage.isEmpty() ? toneColor(copy) : getColor(R.color.error);
         notice.view.setTextColor(tone);
         notice.fill.setColor((tone & 0x00FFFFFF) | 0x1A000000);
+    }
+    private void paintHelper() {
+        BuiltInHelperPolicy.Snapshot snap = BuiltInHelperManager.snapshot(this);
+        String label = BuiltInHelperPolicy.shortLabel(snap);
+        boolean ready = snap.anyAvailable();
+        helperLink.value.setText(StationText.translate(label));
+        helperLink.value.setTextColor(ready ? ui.held() : snap.paired ? ui.waiting() : ui.muted());
+        ui.paintOn(helperLink.mark, ready);
     }
     private void paintRemote() {
         boolean enabled = RemoteStore.enabled(this);

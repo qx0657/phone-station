@@ -41,6 +41,10 @@ python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import check; check.req
 print -r -- "检查打开时机…"
 javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/KeeperPolicy.java" \
+  "$here/src/dev/phonestation/LocalAdbSpake2.java" \
+  "$here/src/dev/phonestation/LocalAdbKeyMaterial.java" \
+  "$here/src/dev/phonestation/LocalAdbWire.java" \
+  "$here/src/dev/phonestation/BuiltInHelperPolicy.java" \
   "$here/src/dev/phonestation/WirelessBeacon.java" \
   "$here/src/dev/phonestation/WirelessControl.java" \
   "$here/src/dev/phonestation/InstallRecovery.java" \
@@ -152,6 +156,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/src/dev/phonestation/LinkSnapshots.java" \
   "$here/src/dev/phonestation/LinkRemote.java" \
   "$here/test/KeeperPolicyTest.java" \
+  "$here/test/LocalAdbProtocolTest.java" \
+  "$here/test/BuiltInHelperPolicyTest.java" \
   "$here/test/WirelessBeaconTest.java" \
   "$here/test/WirelessControlTest.java" \
   "$here/test/InstallRecoveryTest.java" \
@@ -228,6 +234,8 @@ javac --release 17 -classpath "$websocket_cp:$zxing_cp" -d "$work/policy" \
   "$here/test/VisualPolicyTest.java" \
   "$here/test/HomeHeroLayoutTest.java"
 java -cp "$work/policy" dev.phonestation.KeeperPolicyTest
+java -cp "$work/policy" dev.phonestation.LocalAdbProtocolTest
+(cd "$repo" && java -cp "$work/policy" dev.phonestation.BuiltInHelperPolicyTest)
 java -cp "$work/policy" dev.phonestation.WirelessBeaconTest
 java -cp "$work/policy" dev.phonestation.WirelessControlTest
 java -cp "$work/policy" dev.phonestation.InstallRecoveryTest

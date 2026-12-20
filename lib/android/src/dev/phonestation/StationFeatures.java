@@ -93,6 +93,7 @@ final class StationFeatures {
             FindPhone.close(context);
             SharedClipboard.close(); PhoneNotifications.state(context);
             StationBridge.closeJobs(); PrivilegedHelper.release(HelperPins.SHELL);
+            BuiltInHelperManager.stop(context);
             context.stopService(new Intent(context, KeeperService.class));
             KeeperAlarm.cancel(context); FileMcpService.stop(context);
             // Restore only the snapshot created by this application.
@@ -106,7 +107,8 @@ final class StationFeatures {
             if (wireless != WirelessControl.Result.APPLIED && wireless != WirelessControl.Result.UNCHANGED) {
                 android.util.Log.w(KeeperEngine.TAG, "resume wireless skipped: " + wireless);
             }
-            if (KeeperStore.isEnabled(context)) { KeeperService.start(context); }
+            if (KeeperService.needed(context)) { KeeperService.start(context); }
+            BuiltInHelperManager.tick(context);
             if (KeeperStore.mcpEnabled(context) || RemoteStore.enabled(context)) { FileMcpService.start(context); }
             noteCapabilities(context);
         }

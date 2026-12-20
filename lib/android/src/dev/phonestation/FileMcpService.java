@@ -107,7 +107,7 @@ public final class FileMcpService extends Service {
         // 升级助手可直接拉起 MCP；保持服务也按原偏好恢复，不依赖界面或升级广播。
         if (!restoredKeeper) {
             restoredKeeper = true;
-            if (KeeperStore.isEnabled(this)) { KeeperService.start(this); }
+            if (KeeperService.needed(this)) { KeeperService.start(this); }
         }
         if (server != null && (!KeeperStore.mcpEnabled(this)
                 || !RemoteStore.permissionRevision(this).equals(serverRevision))) {
@@ -332,13 +332,29 @@ public final class FileMcpService extends Service {
     }
 
     private void closeLink() {
-        closeDirect();
+        DirectClient client = directClient;
+        directClient = null;
         LinkPort port = linkPort;
         linkPort = null;
         currentLink = null;
         LinkPairing.install(null);
-        if (port != null) {
-            port.close();
+        if (client == null && port == null) {
+            return;
+        }
+        Runnable closer = () -> {
+            if (client != null) {
+                try { client.stop(); } catch (RuntimeException ignored) {}
+            }
+            if (port != null) {
+                try { port.close(); } catch (RuntimeException ignored) {}
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Thread thread = new Thread(closer, "station-link-close");
+            thread.setDaemon(true);
+            thread.start();
+        } else {
+            closer.run();
         }
     }
 

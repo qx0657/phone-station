@@ -48,21 +48,23 @@ final class FeatureReadiness {
     static PermissionCopy.Board board(android.content.Context context, String feature) {
         PermissionProbe facts = PermissionProbe.read(context);
         java.util.Set<String> required = new java.util.HashSet<>();
+        boolean helperKeep = LocalAdbStore.autoKeep(context) && LocalAdbStore.paired(context);
         if (feature != null && !feature.isEmpty()) { addPermissions(required, feature); }
         else if (StationFeatures.master(context)) {
             for (String key : FeaturePolicy.KEYS) { if (StationFeatures.selected(context, key)) { addPermissions(required, key); } }
-            if (KeeperStore.isEnabled(context)) { required.add("写入系统设置"); required.add("精确闹钟"); }
-            if (KeeperStore.isEnabled(context) || KeeperStore.mcpEnabled(context) || RemoteStore.enabled(context)) {
+            if (KeeperStore.isEnabled(context) || helperKeep) { required.add("写入系统设置"); required.add("精确闹钟"); }
+            if (KeeperStore.isEnabled(context) || helperKeep || KeeperStore.mcpEnabled(context) || RemoteStore.enabled(context)) {
                 required.add("电池优化"); required.add("自启动"); required.add("通知");
             }
         }
         return PermissionCopy.relevant(PermissionCopy.present(facts.canWrite, facts.notifications,
                 facts.banner, facts.storage, facts.battery, facts.alarm,
-                StationFeatures.selected(context, "alerts") && KeeperStore.alertPops(context), ShizukuLink.read(context)), required);
+                StationFeatures.selected(context, "alerts") && KeeperStore.alertPops(context),
+                ShizukuLink.readShizukuOnly(context), BuiltInHelperManager.snapshot(context)), required);
     }
     private static void addPermissions(java.util.Set<String> required, String key) {
         if (needsStorage(key)) { required.add("所有文件访问"); }
-        if (needsShizuku(key)) { required.add("Shizuku"); }
+        if (needsShizuku(key)) { required.add("特权服务"); }
         if ("awake".equals(key)) { required.add("写入系统设置"); }
         if ("alerts".equals(key)) { required.add("通知"); }
     }

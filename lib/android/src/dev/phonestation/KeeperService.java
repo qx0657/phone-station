@@ -28,16 +28,23 @@ public final class KeeperService extends Service {
     private boolean probed;
     private long lastBeaconMs;
 
+    static boolean needed(Context context) {
+        return KeeperStore.isEnabled(context)
+                || (LocalAdbStore.autoKeep(context) && LocalAdbStore.paired(context));
+    }
+
     static void start(Context context) {
-        if (!StationFeatures.master(context)) { return; }
+        if (!StationFeatures.master(context) || !needed(context)) { return; }
         Intent intent = new Intent(context, KeeperService.class);
         try {
             context.startForegroundService(intent);
         } catch (RuntimeException error) {
             android.util.Log.w(KeeperEngine.TAG, "start service failed", error);
-            long next = KeeperEngine.tick(context);
-            if (next >= 0L) {
-                KeeperAlarm.schedule(context, next);
+            long next = KeeperStore.isEnabled(context) ? KeeperEngine.tick(context) : -1L;
+            long helperNext = BuiltInHelperManager.tick(context);
+            long combined = combineDelay(next, helperNext);
+            if (combined >= 0L) {
+                KeeperAlarm.schedule(context, combined);
             }
         }
     }
@@ -46,7 +53,7 @@ public final class KeeperService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         StationNotifications.attachKeeper(this);
         StationNotifications.enter(this);
-        if (!StationFeatures.master(this) || !KeeperStore.isEnabled(this)) {
+        if (!StationFeatures.master(this) || !needed(this)) {
             shutdown();
             return START_NOT_STICKY;
         }
@@ -81,20 +88,28 @@ public final class KeeperService extends Service {
     }
 
     private void onTick() {
-        if (!StationFeatures.master(this) || !KeeperStore.isEnabled(this)) {
+        if (!StationFeatures.master(this) || !needed(this)) {
             shutdown();
             return;
         }
-        long next = KeeperEngine.tick(this);
+        long wirelessNext = KeeperStore.isEnabled(this) ? KeeperEngine.tick(this) : -1L;
+        long helperNext = BuiltInHelperManager.tick(this);
+        long next = combineDelay(wirelessNext, helperNext);
         if (next < 0L) {
-            shutdown();
-            return;
+            // Helper auto-keep may be idle waiting for Wi-Fi or already running; stay alive in foreground.
+            next = BuiltInHelperPolicy.PERIODIC_MS;
         }
         KeeperAlarm.schedule(this, next);
         handler.removeCallbacks(tickTask);
         handler.postDelayed(tickTask, next);
         StationNotifications.update(this);
         LinkDeviceNote.now(this);
+    }
+
+    static long combineDelay(long a, long b) {
+        if (a < 0L) { return b; }
+        if (b < 0L) { return a; }
+        return Math.min(a, b);
     }
 
     private void shutdown() {
@@ -122,7 +137,12 @@ public final class KeeperService extends Service {
         screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                handler.post(() -> maybeBeacon());
+                handler.post(() -> {
+                    maybeBeacon();
+                    if (intent != null && Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+                        BuiltInHelperManager.tick(KeeperService.this);
+                    }
+                });
             }
         };
         IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_ON);
